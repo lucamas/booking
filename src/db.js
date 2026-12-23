@@ -128,6 +128,10 @@ ALTER TABLE payments
   ALTER COLUMN player DROP NOT NULL,
   ADD COLUMN membership_id int REFERENCES memberships,
   ADD CONSTRAINT one_reason CHECK (num_nonnulls(booking_id, membership_id) = 1);
+`, `
+-- L'accesso di un giocatore può indicare la sua scheda: la tariffa segue la tessera e users.cat non si usa più.
+ALTER TABLE users ADD COLUMN person_id int CONSTRAINT users_person_fk REFERENCES people ON DELETE SET NULL;
+CREATE UNIQUE INDEX users_person ON users (person_id) WHERE person_id IS NOT NULL;
 `];
 
 export function connect(url) {
