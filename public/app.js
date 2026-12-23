@@ -17,11 +17,11 @@ const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [] }
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
-const U = { tab: 'cal', conf: 'set', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1 };
+const U = { tab: 'cal', conf: '', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1 };
 const staff = () => ME && ME.role !== 'giocatore';
 const boss = () => ME?.role === 'gestore';
-/** Sezione aperta della configurazione: la segreteria ha solo gli accessi. */
-const conf = () => U.tab !== 'conf' ? '' : boss() ? U.conf : 'users';
+/** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
+const conf = () => U.tab !== 'conf' ? '' : U.conf || (boss() && S.cfg && !S.cfg.checked ? 'set' : 'sum');
 
 async function call(method, path, body) {
   let r;
@@ -70,15 +70,12 @@ const GEAR = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke
 function gear() {
   if (!staff() || ME.must_change || !S.cfg) return '';
   const todo = boss() && !S.cfg.checked, l = 'Configurazione' + (todo ? ': tariffe da controllare' : '');
-  return `<button class="gear${todo ? ' todo' : ''}" id="gear" data-a="tab" data-v="conf" ${on(U.tab === 'conf')} aria-label="${l}" title="${l}">${GEAR}</button>`;
+  return `<button class="gear${todo ? ' todo' : ''}" id="gear" data-a="tab" data-v="${U.tab === 'conf' ? 'cal' : 'conf'}" ${on(U.tab === 'conf')} aria-label="${l}" title="${l}">${GEAR}</button>`;
 }
-function vSeg() {
-  const tabs = [['cal', 'Calendario'], ['sum', 'Riepilogo']];
-  return `<nav aria-label="Sezioni">${tabs.map(([k, l]) => `<button data-a="tab" data-v="${k}" ${on(U.tab === k)}>${l}</button>`).join('')}</nav>` + ({ cal: vCal, sum: vSum, conf: vConf })[U.tab]();
-}
+const vSeg = () => U.tab === 'conf' ? vConf() : vCal();
 function vConf() {
-  const k = conf(), secs = boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['users', 'Accessi']] : [];
-  return `<h2 style="margin-bottom:12px">Configurazione</h2>${secs.length ? `<div class="chips" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` : ''}` + ({ set: vSet, names: vNames, users: vUsers })[k]();
+  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi']] : []), ['users', 'Accessi']];
+  return `<div class="bar"><h2>Configurazione</h2><button data-a="tab" data-v="cal">Torna al calendario</button></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno">${x}</div>`;
 function vCal() {
@@ -282,7 +279,7 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; if (conf() === 'users') await load(); draw(); },
+  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (conf() === 'users') await load(); draw(); },
   async conf(e) { U.conf = e.v; if (conf() === 'users') await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
@@ -300,7 +297,7 @@ const ACT = {
   async pay(e) { const b = cur(), i = +e.i; put((await post(at(b) + '/pay', { rev: b.rev, i, paid: b.pl[i].paid !== shares(b)[i] })).b); await refresh(); },
   async payall() { const b = cur(); put((await post(at(b) + '/pay', { rev: b.rev, all: true })).b); await refresh(); },
   async noshow() { const b = cur(); put((await post(at(b) + '/noshow', { rev: b.rev })).b); },
-  async del() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev }); hide(); await refresh(); toast(refund({ ...b, st: 'annullata' }) ? 'Annullata. Ci sono quote da restituire: le trovi nel Riepilogo.' : 'Prenotazione annullata.', r.op); },
+  async del() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev }); hide(); await refresh(); toast(refund({ ...b, st: 'annullata' }) ? 'Annullata. Ci sono quote da restituire: le trovi nel Riepilogo, dall’ingranaggio.' : 'Prenotazione annullata.', r.op); },
   async delall() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev, following: true }); hide(); await refresh(); toast(r.n > 1 ? `Annullate ${r.n} prenotazioni` : 'Prenotazione annullata.', r.op); },
   async undo() { const op = undoOp; if (!op) return; undoOp = null; $('#toast').hidden = true; await post('/api/undo', { op }); await refresh(); toast('Ripristinata.'); },
   async cfg(e) { await saveCfg(e.k, e.v); },
@@ -346,7 +343,7 @@ async function run(fn) {
 }
 const FORMS = {
   async login(d) { ME = (await post('/api/login', d)).user; S = empty(); // niente dati di chi era entrato prima
-    U.tab = 'cal'; U.conf = 'set'; U.date = U.pday = today(); await refresh(); },
+    U.tab = 'cal'; U.conf = ''; U.date = U.pday = today(); await refresh(); },
   async password(d) { await post('/api/password', d); ME.must_change = false; hide(); await refresh(); toast('Password cambiata'); },
 };
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, k = f.dataset.f; if (!k) return;
