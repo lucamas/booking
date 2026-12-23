@@ -8,7 +8,7 @@ Le prenotazioni stanno in un unico database, quindi tutti vedono lo stesso calen
 | Ruolo | Può |
 |---|---|
 | Gestore | Tutto, compresi orari, tariffe e accessi del personale |
-| Segreteria | Prenotare, spostare, annullare, incassare, vedere il riepilogo, creare gli accessi dei giocatori |
+| Segreteria | Prenotare, spostare, annullare, incassare, vedere il riepilogo, tenere l'anagrafica delle persone, creare gli accessi dei giocatori |
 | Giocatore | Vedere gli orari liberi, prenotare e disdire le proprie prenotazioni |
 
 ## Avvio in locale
@@ -58,6 +58,9 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 
 - `public/rules.js`: campi, durate, prezzi e quote. Lo usano sia il server sia le pagine.
 - `public/app.js`: le pagine di segreteria e giocatore. Riepilogo, orari, tariffe, nomi e accessi stanno in Configurazione, dietro l'ingranaggio in alto.
+- `public/cf.js`: calcolo e controllo del codice fiscale, omocodia compresa.
+- `src/luoghi.json`: comuni, anche soppressi, e Stati esteri con il loro codice. Si aggiorna con `tools/luoghi.mjs`, di solito una volta l'anno.
+  Dati da [python-codicefiscale](https://github.com/fabiocaccamo/python-codicefiscale), licenza MIT, copyright Fabio Caccamo.
 - `src/api.js`: le operazioni, con i permessi di ogni ruolo.
 - `src/db.js`: tabelle. Il vincolo `no_overlap` impedisce due prenotazioni sovrapposte anche se arrivano insieme.
 - Ogni installazione serve un solo circolo.

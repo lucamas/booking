@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { connect, migrate } from '../src/db.js';
 import { createApp, firstUser } from '../src/server.js';
 import * as R from '../public/rules.js';
+import * as CF from '../public/cf.js';
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/test/.test(new URL(url).pathname)) throw new Error('Imposta TEST_DATABASE_URL su un database con "test" nel nome: i test lo svuotano.');
@@ -186,4 +187,57 @@ test('se non è cambiato nulla il calendario non viene riletto, altrimenti sì',
   assert.equal((await desk('/api/bookings', form({ court: 'p1', start: 1200 }))).status, 200);
   assert.ok((await desk(p + '&v=' + a.v)).b.length > a.b.length);
   assert.ok((await anna('/api/play?v=' + g.v)).b);
+});
+
+test('codice fiscale: calcolo, controllo e omocodia', () => {
+  const c = (surname, name, sex, birth, code) => CF.compute({ surname, name, sex, birth, code });
+  assert.equal(c('Rossi', 'Mario', 'M', '1980-01-01', 'H501'), 'RSSMRA80A01H501U');
+  assert.equal(c('Rossi', 'Maria', 'F', '1980-01-01', 'H501').slice(0, 11), 'RSSMRA80A41');
+  assert.equal(c('Fo', 'Gianfranco', 'M', '1999-12-31', 'Z112').slice(0, 11), 'FOXGFR99T31');
+  assert.equal(c('D’Àngelo', 'Al', 'M', '2001-05-09', 'F205').slice(0, 11), 'DNGLAX01E09');
+  assert.equal(c('Rossi', 'Mario', 'M', '1980-01-01', ''), '');
+  assert.ok(!CF.valid('RSSMRA80A01H501A'));
+  const omo = 'RSSMRA80A01H50M', full = omo + CF.check(omo);
+  assert.ok(CF.valid(full)); assert.ok(CF.matches(full, 'RSSMRA80A01H501U')); assert.ok(!CF.matches(full, 'RSSMRA80A01H502V'));
+});
+
+test('persone: inserimento, codice calcolato dal server, doppioni, ricerca ed eliminazione', async () => {
+  const find = async q => (await desk('/api/people/search', { q })).people;
+  assert.equal((await anna('/api/people/search', { q: '' })).status, 403);
+  assert.equal((await anna('/api/people', { surname: 'X', name: 'Y' })).status, 403);
+  const [roma] = (await desk('/api/places', { q: 'roma', birth: '1980-01-01' })).places;
+  assert.equal(roma.code, 'H501');
+  const mario = { surname: ' De  Rossi ', name: 'Mario', sex: 'M', birth: '1980-01-01', place: roma, phone: '+39 333 123 4567', email: 'mario@example.com' };
+  const r = await desk('/api/people', mario), p = r.person;
+  assert.equal(r.status, 200); assert.equal(p.surname, 'De Rossi'); assert.equal(p.cf, 'DRSMRA80A01H501S'); assert.equal(p.birth, '1980-01-01');
+  assert.equal((await desk('/api/people', mario)).status, 409);
+  for (const bad of [{ surname: '' }, { name: '123' }, { birth: '2999-01-01' }, { birth: '1980-02-30' }, { place: { code: 'H501', label: 'Milano (MI)' } }, { email: 'mario' }, { cf: 'RSSMRA80A01H501A' }, { sex: 'X' }])
+    assert.equal((await desk('/api/people', { ...mario, ...bad })).status, 400, JSON.stringify(bad));
+  // Bastano nome e cognome: il codice resta vuoto e più persone possono averlo vuoto.
+  for (const name of ['Uno', 'Due']) assert.equal((await desk('/api/people', { surname: 'Incompleto', name })).person.cf, '');
+  for (const q of ['rossi mario', 'DRSMRA80', '3331234567', '333 123', 'mario@example']) assert.equal((await find(q))[0]?.id, p.id, q);
+  assert.equal((await find('100%')).length, 0);
+  const u = await desk('/api/people/' + p.id, { ...p, cf: '', birth: '1981-01-01' });
+  assert.equal(u.person.cf.slice(6, 8), '81');
+  assert.equal((await desk('/api/people/' + p.id, { ...p })).status, 409, 'copia vecchia rifiutata');
+  assert.equal((await desk(`/api/people/${p.id}/delete`, { rev: u.person.rev })).status, 200);
+  assert.equal((await find('de rossi')).length, 0);
+  assert.ok(!JSON.stringify((await pool.query('SELECT * FROM audit')).rows).includes('DRSMRA'), 'il registro non conserva i dati personali');
+});
+
+test('luoghi: il comune di allora prima di quello di oggi, e gli Stati esteri', async () => {
+  const find = async (q, birth) => (await desk('/api/places', { q, birth })).places;
+  assert.equal((await find('sovizzo', '2000-01-01'))[0].code, 'I879');
+  assert.equal((await find('sovizzo', '2025-01-01'))[0].code, 'M436');
+  assert.equal((await find('forli'))[0].label, 'Forlì (FC)');
+  assert.ok((await find('cina')).some(p => p.code === 'Z210'));
+  assert.equal((await find('samone')).filter(p => p.exact).length, 2);
+});
+
+test('l’aggiornamento conserva i dati già inseriti', async () => {
+  const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
+  await pool.query('DROP TABLE people; DELETE FROM schema_version WHERE v = 2');
+  await migrate(pool);
+  assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
+  assert.equal((await desk('/api/people/search', { q: '' })).total, 0);
 });

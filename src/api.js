@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import * as R from '../public/rules.js';
+import * as CF from '../public/cf.js';
 import * as A from './auth.js';
+import { findPlaces, getPlace } from './places.js';
 import { tx } from './db.js';
 
 export class Fail extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -84,6 +86,40 @@ async function lockUser(c, me, id) {
   mayManage(me, u.role);
   return u;
 }
+
+// ---------- persone ----------
+const PERSON = 'id, surname, name, sex, birth, birth_code, birth_place, cf, email, phone, rev';
+const person = r => { const { birth_code: code, birth_place: label, ...p } = r; return { ...p, birth: p.birth ?? '', place: code ? getPlace(code, label) ?? { code, label, t: [] } : null }; };
+function readPerson(q) {
+  const one = v => typeof v === 'string' ? v.replace(/\s+/g, ' ') : v;
+  const p = { surname: text(one(q.surname), 60, 'Scrivi il cognome.'), name: text(one(q.name), 60, 'Scrivi il nome.'), sex: pick(q.sex ?? '', ['', 'M', 'F'], 'Sesso') };
+  if (!CF.letters(p.surname) || !CF.letters(p.name)) throw bad('Scrivi nome e cognome in lettere.');
+  p.birth = q.birth || null;
+  if (p.birth && !CF.isBirth(p.birth, R.today())) throw bad('Data di nascita non valida.');
+  const pl = q.place ? getPlace(q.place.code, q.place.label) : null;
+  if (q.place && !pl) throw bad('Scegli il luogo di nascita dall’elenco.');
+  p.birth_code = pl?.code ?? ''; p.birth_place = pl?.label ?? '';
+  p.email = text(q.email, 120, '');
+  if (p.email && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/.test(p.email)) throw bad('Indirizzo email non valido.');
+  p.phone = phone(q.phone);
+  // Vuoto = da calcolare. Scritto a mano = quello della tessera, che in caso di omocodia è diverso.
+  p.cf = CF.clean(q.cf) || CF.compute({ ...p, code: p.birth_code });
+  if (p.cf && !CF.valid(p.cf)) throw bad('Il codice fiscale non è valido: ricontrolla lettere e numeri.');
+  p.search = [...CF.words(p.surname), ...CF.words(p.name), p.cf, p.email.toUpperCase(), p.phone.replace(/\D/g, '')].join(' ');
+  return p;
+}
+async function sameCf(c, p, id = 0) {
+  const x = p.cf && (await c.query('SELECT surname, name FROM people WHERE cf = $1 AND id <> $2', [p.cf, id])).rows[0];
+  if (x) throw new Fail(409, `Questo codice fiscale è già di ${x.surname} ${x.name}.`);
+}
+async function lockPerson(c, id, rev) {
+  const p = (await c.query('SELECT id, rev FROM people WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+  if (!p) throw new Fail(404, 'Persona non trovata.');
+  if (p.rev !== rev) throw new Fail(409, 'Qualcun altro ha appena modificato questa persona. Chiudi e riaprila.');
+  return p;
+}
+/** Nel registro resta chi ha fatto cosa, non i dati personali: così eliminare una persona li elimina davvero. */
+const logPerson = (c, me, action, id) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { person: id }]);
 
 /**
  * Impronta delle ultime modifiche: se non cambia, le pagine aperte non rileggono tutto il calendario ogni volta.
@@ -240,6 +276,38 @@ export const routes = {
       return { user: u, temp };
     });
   }],
+
+  // --- persone ---
+  // Ricerca con POST: nomi e codici fiscali non finiscono negli indirizzi registrati dall'hosting.
+  'POST /api/people/search': [STAFF, async ({ pool, q }) => {
+    const ws = text(q.q, 120, '').split(/\s+/).filter(Boolean).slice(0, 8);
+    // Un numero di telefono si trova anche scritto con spazi o trattini.
+    const digits = ws.join('').replace(/^\+/, '').replace(/[./-]/g, ''), keys = /^\d{5,}$/.test(digits) ? [digits] : ws.flatMap(w => w.includes('@') ? [w.toUpperCase()] : CF.words(w));
+    const esc = keys.map(k => '%' + k.replace(/[\\%_]/g, '\\$&') + '%');
+    const r = (await pool.query(`SELECT ${PERSON}, count(*) OVER () AS n FROM people WHERE search LIKE ALL ($1::text[]) ORDER BY lower(surname), lower(name), id LIMIT 200`, [esc])).rows;
+    return { total: r[0]?.n ?? 0, people: r.map(({ n, ...p }) => person(p)) };
+  }],
+  'POST /api/places': [STAFF, async ({ q }) => ({ places: findPlaces(text(q.q, 80, ''), CF.isBirth(q.birth, R.today()) ? q.birth : '') })],
+  'POST /api/people': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
+    const p = readPerson(q), ks = Object.keys(p);
+    await sameCf(c, p);
+    const row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING ${PERSON}`, Object.values(p))).rows[0];
+    await logPerson(c, me, 'persona inserita', row.id);
+    return { person: person(row) };
+  })],
+  'POST /api/people/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const old = await lockPerson(c, id, q.rev), p = readPerson(q);
+    await sameCf(c, p, old.id);
+    const row = (await c.query(`UPDATE people SET ${Object.keys(p).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING ${PERSON}`, [old.id, ...Object.values(p)])).rows[0];
+    await logPerson(c, me, 'persona modificata', row.id);
+    return { person: person(row) };
+  })],
+  'POST /api/people/:id/delete': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const p = await lockPerson(c, id, q.rev);
+    await c.query('DELETE FROM people WHERE id = $1', [p.id]);
+    await logPerson(c, me, 'persona eliminata', p.id);
+    return {};
+  })],
 
   // --- giocatore: degli altri vede solo gli orari occupati ---
   'GET /api/play': [['giocatore'], async ({ pool, me, q }) => {

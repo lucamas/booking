@@ -72,6 +72,24 @@ CREATE TABLE audit (
 );
 CREATE INDEX ON audit (booking_id);
 CREATE INDEX ON audit (op);
+`, `
+-- Anagrafica: solo nome e cognome sono obbligatori, il resto si può completare dopo.
+CREATE TABLE people (
+  id serial PRIMARY KEY,
+  surname text NOT NULL,
+  name text NOT NULL,
+  sex text NOT NULL DEFAULT '' CHECK (sex IN ('','M','F')),
+  birth date,
+  birth_code text NOT NULL DEFAULT '',
+  birth_place text NOT NULL DEFAULT '',
+  cf text NOT NULL DEFAULT '',
+  email text NOT NULL DEFAULT '',
+  phone text NOT NULL DEFAULT '',
+  search text NOT NULL,
+  rev int NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX people_cf ON people (cf) WHERE cf <> '';
 `];
 
 export function connect(url) {
