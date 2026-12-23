@@ -57,7 +57,7 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 ## Com'è fatto
 
 - `public/rules.js`: campi, durate, prezzi e quote. Lo usano sia il server sia le pagine.
-- `public/app.js`: le pagine di segreteria e giocatore. Riepilogo, orari, tariffe, nomi e accessi stanno in Configurazione, dietro l'ingranaggio in alto.
+- `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Persone e Configurazione, che contiene riepilogo, orari, tariffe, nomi e accessi.
 - `public/cf.js`: calcolo e controllo del codice fiscale, omocodia compresa.
 - `src/luoghi.json`: comuni, anche soppressi, e Stati esteri con il loro codice. Si aggiorna con `tools/luoghi.mjs`, di solito una volta l'anno.
   Dati da [python-codicefiscale](https://github.com/fabiocaccamo/python-codicefiscale), licenza MIT, copyright Fabio Caccamo.

@@ -50,7 +50,7 @@ async function load() {
     const from = add(U.date, -7), to = add(U.date, 14);
     next = { ...await read(`/api/state?from=${from}&to=${to}`), from, to };
     if (conf() === 'users') next.users = (await get('/api/users')).users;
-    if (conf() === 'people') Object.assign(next, await post('/api/people/search', { q: U.who }));
+    if (U.tab === 'people') Object.assign(next, await post('/api/people/search', { q: U.who }));
   } else next = await read('/api/play');
   if (n !== loadN || me !== ME) return false; // superata da una lettura più recente
   const old = JSON.stringify(S);
@@ -69,15 +69,24 @@ function pic(sp){
 
 // ---------- segreteria ----------
 const GEAR = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.1l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.27-2.9l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
-function gear() {
+const ico = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+/** Le funzioni della segreteria, una per icona nella banda blu: [sezione, nome, icona]. Le prossime si aggiungono qui. */
+const FUNCS = [
+  ['cal', 'Calendario', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/>')],
+  ['people', 'Persone', ico('<circle cx="9" cy="8" r="3.8"/><path d="M2 20.5c0-3.9 3.1-6.3 7-6.3s7 2.4 7 6.3M16 4.5a3.8 3.8 0 0 1 0 7M18.3 14.8c2.3.8 3.7 2.8 3.7 5.7"/>')],
+  ['conf', 'Configurazione', GEAR],
+];
+function nav() {
   if (!staff() || ME.must_change || !S.cfg) return '';
-  const todo = boss() && !S.cfg.checked, l = 'Configurazione' + (todo ? ': tariffe da controllare' : '');
-  return `<button class="gear${todo ? ' todo' : ''}" id="gear" data-a="tab" data-v="${U.tab === 'conf' ? 'cal' : 'conf'}" ${on(U.tab === 'conf')} aria-label="${l}" title="${l}">${GEAR}</button>`;
+  return FUNCS.map(([k, l, i]) => {
+    const todo = k === 'conf' && boss() && !S.cfg.checked, t = l + (todo ? ': tariffe da controllare' : '');
+    return `<button class="ic${todo ? ' todo' : ''}" id="nav-${k}" data-a="tab" data-v="${k}"${U.tab === k ? ' aria-current="page"' : ''} aria-label="${t}" title="${t}">${i}</button>`;
+  }).join('');
 }
-const vSeg = () => U.tab === 'conf' ? vConf() : vCal();
+const vSeg = () => ({ cal: vCal, people: vPeople, conf: vConf })[U.tab]();
 function vConf() {
-  const k = conf(), secs = [['sum', 'Riepilogo'], ['people', 'Persone'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi']] : []), ['users', 'Accessi']];
-  return `<div class="bar"><h2>Configurazione</h2><button data-a="tab" data-v="cal">Torna al calendario</button></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, people: vPeople, users: vUsers })[k]();
+  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi']] : []), ['users', 'Accessi']];
+  return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno">${x}</div>`;
 function vCal() {
@@ -146,7 +155,7 @@ function vUsers() {
 const itD = k => k.split('-').reverse().join('/');
 function vPeople() {
   const { people: ps, total } = S;
-  return `<div class="bar"><h3>Persone</h3><input class="find" id="pfind" type="search" placeholder="Cerca una persona" aria-label="Cerca per nome, telefono, email o codice fiscale" value="${esc(U.who)}"><button class="main" data-a="person-new">Nuova persona</button></div>
+  return `<div class="bar"><h2>Persone</h2><input class="find" id="pfind" type="search" placeholder="Cerca una persona" aria-label="Cerca per nome, telefono, email o codice fiscale" value="${esc(U.who)}"><button class="main" data-a="person-new">Nuova persona</button></div>
  ${ps.length ? `<div class="users"><table><thead><tr><th>Cognome e nome</th><th>Nascita</th><th>Codice fiscale</th><th>Telefono</th><th>Email</th></tr></thead><tbody>${ps.map(p => `<tr><td><button class="link" data-a="person" data-id="${p.id}">${esc(p.surname)} ${esc(p.name)}</button></td><td>${p.birth ? itD(p.birth) : ''}</td><td>${p.cf || '<span class="mut">Da completare</span>'}</td><td>${esc(p.phone)}</td><td>${esc(p.email)}</td></tr>`).join('')}</tbody></table></div>${total > ps.length ? `<p class="mut" style="margin-top:12px">Sono le prime ${ps.length} di ${total}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${U.who.trim() ? 'Nessuna persona trovata' : 'Nessuna persona inserita'}</h3><p class="mut">${U.who.trim() ? 'Controlla la ricerca o inseriscila con “Nuova persona”.' : 'Inizia con “Nuova persona”.'}</p></div>`}`;
 }
@@ -346,7 +355,8 @@ function refocus(root, id, sel) { const el = id && root.querySelector('#' + CSS.
 function draw() {
   const a = document.activeElement, f = a?.id, sel = caret(a); // prima di ridisegnare anche l'intestazione
   $('#club').textContent = document.title = S.cfg && ME ? S.cfg.name : 'Prenotazione campi';
-  $('#who').innerHTML = ME ? `<span>${esc(ME.name)}</span><span class="row">${gear()}${ME.must_change ? '' : '<button data-a="pw">Cambia password</button>'}<button data-a="logout">Esci</button></span>` : '';
+  $('#nav').innerHTML = ME ? nav() : '';
+  $('#who').innerHTML = ME ? `<span>${esc(ME.name)}</span><span class="row">${ME.must_change ? '' : '<button data-a="pw">Cambia password</button>'}<button data-a="logout">Esci</button></span>` : '';
   if (!ME) { app.innerHTML = `<form class="login" data-f="login"><h2>Accedi</h2><label>Nome utente<input name="login" id="l-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label><label>Password<input name="password" id="l-pass" type="password" autocomplete="current-password" required></label><p class="err" role="alert"></p><button class="main">Entra</button><p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria.</p></form>`; return; }
   if (ME.must_change) { app.innerHTML = `<div class="login"><div><h2>Scegli la tua password</h2><p class="mut" style="margin-top:6px">Quella che hai usato è provvisoria.</p></div></div>`; app.firstChild.insertAdjacentHTML('beforeend', pwForm()); return; }
   const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
@@ -372,8 +382,8 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['users', 'people'].includes(conf())) await load(); draw(); },
-  async conf(e) { U.conf = e.v; if (['users', 'people'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
+  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (U.tab === 'people' || conf() === 'users') await load(); draw(); },
+  async conf(e) { U.conf = e.v; if (conf() === 'users') await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
   slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id }; show(); }, x() { hide(); },
