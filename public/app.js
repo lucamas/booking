@@ -1,6 +1,6 @@
 import * as R from './rules.js';
 import * as CF from './cf.js';
-const { COURTS, SPORTS, TYPES, ROLES, CATS, court, hm, day, add, today, split, shares, due, refund, live, clash } = R;
+const { COURTS, SPORTS, TYPES, ROLES, court, hm, day, add, today, split, shares, due, refund, live, clash } = R;
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -14,7 +14,7 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], mycards: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
@@ -151,7 +151,7 @@ function vNames() {
 }
 function vUsers() {
   return `<div class="bar"><h3>Accessi</h3><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
- <div class="users"><table><thead><tr><th>Nome</th><th>Nome utente</th><th>Ruolo</th><th>Telefono</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr class="${u.active ? '' : 'off'}"><td>${esc(u.name)}</td><td>${esc(u.login)}</td><td>${ROLES[u.role]}${u.role === 'giocatore' ? ', ' + CATS[u.cat].toLowerCase() : ''}${u.active ? '' : ', disattivato'}</td><td>${esc(u.phone)}</td><td><button data-a="user" data-id="${u.id}" aria-label="Modifica ${esc(u.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>`;
+ <div class="users"><table><thead><tr><th>Nome</th><th>Nome utente</th><th>Ruolo</th><th>In anagrafica</th><th>Telefono</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr class="${u.active ? '' : 'off'}"><td>${esc(u.name)}</td><td>${esc(u.login)}</td><td>${ROLES[u.role]}${u.active ? '' : ', disattivato'}</td><td>${u.person ? `${esc(u.who)}, ${u.card ? 'Socio' : 'Frequentatore'}` : u.role === 'giocatore' ? '<span class="mut">Da collegare</span>' : ''}</td><td>${esc(u.phone)}</td><td><button data-a="user" data-id="${u.id}" aria-label="Modifica ${esc(u.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 // ---------- persone ----------
@@ -184,6 +184,7 @@ async function openSell(p) {
   D = { k: 'sell', list: [], sel: -1, types: on, f: { person: p ?? null, name: p ? p.surname + ' ' + p.name : '', type: (on.find(t => t.expires >= start) ?? on[0])?.id, start } };
   show();
 }
+const userWho = u => !u.person ? 'Senza collegamento paga la tariffa esterno.' : u.card ? `Socio fino al ${itD(u.card)}: paga la tariffa socio.` : 'Frequentatore: paga la tariffa esterno finché non ha una tessera.';
 const sellType = () => D.types.find(t => t.id === D.f.type);
 const sellWho = p => !p ? 'Se non c’è, inseriscila prima in Persone.' : p.card_last ? `Ha già una tessera fino al ${itD(p.card_last)}: la nuova parte dal giorno dopo.` : 'Ora è Frequentatore: con la tessera diventa Socio.';
 const sellSum = () => { const t = sellType(), s = D.f.start; return `<b>${eur(t.price)}</b><br>${!R.isDate(s) ? 'Scegli da quando vale.' : s > t.expires ? `<span class="err">Questa tessera scade il ${itD(t.expires)}, prima dell’inizio.</span>` : `Valida dal ${itD(s)} al ${itD(t.expires)}`}`; };
@@ -218,8 +219,8 @@ function showCf() {
 // ---------- ricerca del luogo di nascita ----------
 let placeN = 0, placeT;
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ form: '#f-name', sell: '#s-name', person: '#p-place' }[D.k]);
-/** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nella prenotazione e nella vendita. */
+const box = () => $({ form: '#f-name', sell: '#s-name', user: '#u-person', person: '#p-place' }[D.k]);
+/** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l) return;
   const y = k => k.slice(0, 4), note = t => { if (!D.p.birth ? !t.at(-1)[1] : CF.existed(t, D.p.birth)) return ''; const [a, z] = t.at(-1); return z ? 'fino al ' + y(z) : 'dal ' + y(a); };
@@ -240,7 +241,10 @@ function searchBooker() {
 }
 function chooseBooker(p) {
   clearTimeout(placeT); placeN++;
-  if (D.k === 'sell') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
+  if (D.k === 'user') {
+    const u = D.u; D.f.name = p.surname + ' ' + p.name;
+    Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
+  } else if (D.k === 'sell') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
   else Object.assign(D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
   D.list = []; D.sel = -1;
   if (D.k === 'form') act(check); else show();
@@ -277,7 +281,7 @@ function vPlay() {
   const mine = S.b.filter(b => b.mine && live(b) && R.instant(b.date, b.start + b.dur) > Date.now()), owed = S.b.filter(b => b.mine && b.st === 'tardiva' && due(b));
   return `<div class="play"><section><h2>Prenota un campo</h2><div class="sports" role="group" aria-label="Sport">${Object.entries(SPORTS).map(([k, s]) => { const q = COURTS.filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>
  <h3>${longD(U.pday)}</h3><div class="days" role="group" aria-label="Giorno">${ds.map(k => `<button data-a="pday" data-v="${k}" ${on(k === U.pday)} ${C.closed.includes(k) ? 'disabled' : ''} aria-label="${longD(k)}${C.closed.includes(k) ? ', chiuso' : ''}">${k === today() ? 'Oggi' : fmt(k, { weekday: 'short' })}<b>${day(k).getUTCDate()}</b>${C.closed.includes(k) ? 'chiuso' : fmt(k, { month: 'short' })}</button>`).join('')}</div>
- ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${eur(R.price(C, U.sport, ME.cat, f.t, C.sp[U.sport].dur))}<br><span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
+ ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${eur(R.price(C, U.sport, R.catOn(S.mycards, U.pday), f.t, C.sp[U.sport].dur))}<br><span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
  <aside><h3 style="margin:0 0 8px">Le mie prenotazioni</h3>${mine.map(b => `<div class="mine"><b>${SPORTS[b.sport].n}, ${cn(b.court)}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}, ${due(b) ? 'da pagare al circolo ' + eur(due(b)) : 'pagata'}<br>${b.st === 'ok' && R.instant(b.date, b.start) > Date.now() ? `<button data-a="pcancel" data-id="${b.id}" class="danger">Disdici</button>` : ''}</div>`).join('') || '<p class="mut">Nessuna prenotazione. Scegli un’ora libera per iniziare.</p>'}${owed.map(b => `<div class="mine"><b>Disdetta tardiva</b><br>${longD(b.date)}, ${hm(b.start)}<br>Resta da pagare ${eur(due(b))}</div>`).join('')}</aside></div>`;
 }
 
@@ -324,11 +328,11 @@ function vDlg() {
   if (D.k === 'play') {
     const can = d => freeAt(D.sport, D.date, d).find(f => f.t === D.t), ds = R.playerDurations(C, D.sport).filter(can); if (!ds.includes(D.dur)) D.dur = ds[0];
     const dur = D.dur, f = ds.length ? can(dur) : null; if (!f) return `<h2 id="dt">Ora non più disponibile</h2><p style="margin:12px 0">Qualcuno l’ha appena prenotata. Scegli un’altra ora.</p><button class="main" data-a="x">Torna alle ore libere</button>`;
-    if (!f.cs.some(c => c.id === D.court)) D.court = f.cs[0].id; const pr = R.price(C, D.sport, ME.cat, D.t, dur);
+    if (!f.cs.some(c => c.id === D.court)) D.court = f.cs[0].id; const pr = R.price(C, D.sport, R.catOn(S.mycards, D.date), D.t, dur);
     return `<h2 id="dt">${SPORTS[D.sport].n}, ore ${hm(D.t)}</h2><p>${longD(D.date)}, fino alle ${hm(D.t + dur)}</p><h3 style="margin-top:16px">Scegli il campo</h3><div class="pick">${f.cs.map(c => `<button data-a="pc" data-v="${c.id}" ${on(c.id === D.court)}>${pic(c.sp)}<span>${cn(c.id)}</span>${c.sp[1] ? '<small>tennis e calcio a 5</small>' : ''}</button>`).join('')}</div>
   ${ds.length > 1 ? `<label style="margin-bottom:14px">Durata<select id="d-dur">${opts(ds.map(d => [d, d + ' minuti']), dur)}</select></label>` : ''}${SPORTS[D.sport].pl[1] ? `<label style="margin-bottom:14px">Giocatori<select id="d-np">${opts(SPORTS[D.sport].pl.map(n => [n, n]), D.np)}</select></label>` : ''}
-  <p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, D.np)[0])} a testa<br><span class="small">Tariffa ${ME.cat}${D.t + dur > C.luci && C.sp[D.sport].l ? ', luci comprese' : ''}. Si paga al circolo, ognuno la sua quota.</span></p>
-  <p class="mut small" style="margin-bottom:14px">Prenoti a nome di ${esc(ME.name)}. Disdetta gratuita fino a ${C.free} ore prima.</p>
+  <p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, D.np)[0])} a testa<br><span class="small">Tariffa ${R.catOn(S.mycards, D.date)}${D.t + dur > C.luci && C.sp[D.sport].l ? ', luci comprese' : ''}. Si paga al circolo, ognuno la sua quota.</span></p>
+  <p class="mut small" style="margin-bottom:14px">Prenoti a nome di ${esc(S.who || ME.name)}. Disdetta gratuita fino a ${C.free} ore prima.</p>
   <div class="row"><button class="main" data-a="pbook">Conferma la prenotazione</button><button data-a="x">Indietro</button></div>`;
   }
   if (D.k === 'done') { const b = D.b; return `<div class="row" style="flex-wrap:nowrap;gap:20px"><div style="width:84px;flex:none">${pic(court(b.court).sp)}</div><div><h2 id="dt">Campo prenotato</h2><p style="margin:10px 0 16px"><b>${cn(b.court)}, ${SPORTS[b.sport].n.toLowerCase()}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}<br>${eur(b.price)} da pagare al circolo</p></div></div><button class="main" data-a="x">Fatto</button>`; }
@@ -342,7 +346,7 @@ function vDlg() {
   <label class="w">Nome e cognome<input id="u-name" maxlength="60" autocomplete="off" value="${esc(u.name)}"></label>
   ${u.id ? '' : `<label class="w">Nome utente o email<input id="u-login" maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(u.login)}"></label>`}
   ${me ? '' : `<label>Ruolo<select id="u-role">${opts(roles, u.role)}</select></label>`}
-  ${u.role === 'giocatore' ? `<label>Tariffa<select id="u-cat">${opts(Object.entries(CATS), u.cat)}</select></label>` : ''}
+  ${u.role === 'giocatore' ? `<div class="w combo"><label for="u-person">Persona in anagrafica</label><input id="u-person" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(D.f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="u-who" placeholder="Cerca in anagrafica"><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="u-who" class="mut small">${userWho(u)}</p></div>` : ''}
   <label class="w">Telefono (facoltativo)<input id="u-phone" type="tel" maxlength="25" autocomplete="off" value="${esc(u.phone)}"></label></div>
   <div class="row"><button class="main" data-a="user-save">${u.id ? 'Salva' : 'Crea accesso'}</button>${u.id && !me ? `<button data-a="user-reset">Nuova password</button><button class="${u.active ? 'danger' : ''}" data-a="user-active">${u.active ? 'Disattiva' : 'Riattiva'}</button>` : ''}${close}</div>`;
   }
@@ -469,9 +473,10 @@ const ACT = {
   checked: () => saveCfg('checked', true),
   async 'close-add'() { const v = $('#newclose').value; if (!v) return; const n = await saveCfg('close-add', v); toast(n ? `Chiusura aggiunta: ${n === 1 ? 'c’è 1 prenotazione' : `ci sono ${n} prenotazioni`} da spostare` : 'Chiusura aggiunta'); },
 
-  'user-new'() { D = { k: 'user', u: { name: '', login: '', phone: '', role: 'giocatore', cat: 'socio', active: true } }; show(); },
-  user(e) { const u = S.users.find(u => u.id === +e.id); D = { k: 'user', title: u.name, u: { ...u } }; show(); },
-  async 'user-save'() { const u = D.u, r = await post('/api/users' + (u.id ? '/' + u.id : ''), u); if (u.id === ME.id) ME.name = r.user.name; if (r.temp) { D = { k: 'temp', ...r }; show(); } else { hide(); toast('Salvato'); } await refresh(); },
+  'user-new'() { D = { k: 'user', list: [], sel: -1, f: { name: '' }, u: { name: '', login: '', phone: '', role: 'giocatore', person: null, active: true } }; show(); },
+  user(e) { const u = S.users.find(u => u.id === +e.id); D = { k: 'user', list: [], sel: -1, title: u.name, f: { name: u.who ?? '' }, u: { ...u } }; show(); },
+  async 'user-save'() { const u = D.u; if (u.role === 'giocatore' && !u.person && D.f.name.trim()) { $('#u-person').focus(); throw new Error('Scegli la persona dall’elenco, oppure svuota la casella.'); }
+    const r = await post('/api/users' + (u.id ? '/' + u.id : ''), u); if (u.id === ME.id) ME.name = r.user.name; if (r.temp) { D = { k: 'temp', ...r }; show(); } else { hide(); toast('Salvato'); } await refresh(); },
   async 'user-active'() { const u = S.users.find(x => x.id === D.u.id), r = await post('/api/users/' + u.id, { ...u, active: !u.active }); hide(); await refresh(); toast(r.user.active ? 'Accesso riattivato' : 'Accesso disattivato'); },
   async 'user-reset'() { D = { k: 'temp', ...await post(`/api/users/${D.u.id}/reset`) }; show(); },
 
@@ -622,6 +627,7 @@ document.addEventListener('input', e => {
     // Cambiando chi prenota può cambiare la tariffa.
     if (D.f.person || D.f.id) { const d = D; clearTimeout(catT); catT = setTimeout(() => D === d && check(), 250); }
     D.f.person = null; t.maxLength = 60; $('#f-who').textContent = ''; searchBooker(); }
+  if (t.id === 'u-person') { D.f.name = t.value; D.u.person = D.u.card = null; $('#u-who').textContent = userWho(D.u); searchBooker(); }
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
   if (t.id === 'pfind') { U.who = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 'mfind') { U.card = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
@@ -639,7 +645,7 @@ document.addEventListener('input', e => {
 });
 let findT, catT;
 dlg.addEventListener('keydown', e => {
-  if (!['p-place', 'f-name', 's-name'].includes(e.target.id) || !D.list?.length) return;
+  if (!['p-place', 'f-name', 's-name', 'u-person'].includes(e.target.id) || !D.list?.length) return;
   if (D.k === 'form' && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito
   const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showList(); }
@@ -650,13 +656,13 @@ dlg.addEventListener('keydown', e => {
 dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell') && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell' || e.target.id === 'u-person' && D?.k === 'user') && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
   if (id === 'cdate' && t.value) act(() => goto(t.value));
   else if (id === 'd-np' || id === 'd-dur') { D[id.slice(2)] = +t.value; show(); }
-  else if (id === 'u-role' || id === 'u-cat') { D.u[id.slice(2)] = t.value; show(); }
+  else if (id === 'u-role') { D.u.role = t.value; D.list = []; show(); }
   else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }
   else if (id === 't-active') D.t.active = t.value === 'true';
   else if (t.dataset.pl !== undefined) { act(async () => { const { b } = await post(at(cur()) + '/player', { rev: cur().rev, i: +t.dataset.pl, n: t.value }); const was = cur().price; S.b = S.b.map(x => x.id === b.id ? b : x); draw(); if (b.price !== was) { show(); toast(`Ora vale la tariffa ${b.cat}: il prezzo passa da ${eur(was)} a ${eur(b.price)}.`); } }); }

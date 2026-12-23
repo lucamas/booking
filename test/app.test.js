@@ -38,8 +38,13 @@ before(async () => {
   server = createApp(pool).listen(0); await new Promise(r => server.once('listening', r));
   base = 'http://127.0.0.1:' + server.address().port;
   boss = await enter('capo', 'provvisoria-1', 'password-del-capo');
-  const mk = async (login, role, cat = 'socio') => { const r = await boss('/api/users', { login, name: login, role, cat }); assert.equal(r.status, 200); return enter(login, r.temp, 'password-' + login); };
-  desk = await mk('segreteria', 'segreteria'); anna = await mk('anna', 'giocatore'); marco = await mk('marco', 'giocatore', 'esterno');
+  const mk = async (login, role, person = null) => { const r = await boss('/api/users', { login, name: login, role, person }); assert.equal(r.status, 200); return enter(login, r.temp, 'password-' + login); };
+  desk = await mk('segreteria', 'segreteria'); marco = await mk('marco', 'giocatore');
+  // Anna è socia: il suo accesso è collegato a una scheda con la tessera.
+  const { person } = await boss('/api/people', { surname: 'Socia', name: 'Anna' }), start = R.today(), expires = R.add(start, 100);
+  const { type } = await boss('/api/card-types', { name: 'Iniziale', price: 0, expires });
+  assert.equal((await boss('/api/memberships', { person: person.id, type: type.id, start, price: 0, end: expires })).status, 200);
+  anna = await mk('anna', 'giocatore', person.id);
 });
 after(async () => { server.closeAllConnections(); server.close(); await pool.end(); });
 
@@ -322,9 +327,31 @@ test('tariffa: segue la tessera di chi prenota, data per data', async () => {
   assert.deepEqual([a.cat, m.cat, m.price], ['socio', 'socio', 1200]);
 });
 
+test('accesso collegato: la tariffa del giocatore segue la tessera della sua scheda', async () => {
+  const w = R.add(R.today(), 3), f = { court: 's1', sport: 'squash', date: w, dur: 60, np: 2 }, t0 = R.today();
+  const p = (await desk('/api/people', { surname: 'Collegata', name: 'Rita' })).person;
+  const r = await desk('/api/users', { login: 'rita', name: 'Rita', role: 'giocatore', person: p.id }), rita = await enter('rita', r.temp, 'password-rita');
+  assert.equal(r.user.who, 'Collegata Rita'); assert.equal(r.user.card, null);
+  assert.equal((await desk('/api/users', { login: 'rita2', name: 'Rita', role: 'giocatore', person: p.id })).status, 409, 'una persona, un accesso');
+  assert.equal((await desk('/api/users', { login: 'rita3', name: 'Rita', role: 'giocatore', person: 999999 })).status, 409);
+  const a = (await rita('/api/play', { ...f, start: 600 })).b;
+  assert.deepEqual([a.cat, a.price, a.name, a.person], ['esterno', 1400, 'Collegata Rita', p.id]);
+  const v = (await rita('/api/play')).v, { type } = await boss('/api/card-types', { name: 'Breve', price: 0, expires: w });
+  const { card } = await desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 0, end: w });
+  assert.deepEqual((await rita('/api/play?v=' + v)).mycards, [{ s: t0, e: w }]);
+  assert.equal((await rita('/api/play', { ...f, start: 660 })).b.price, 1000);
+  assert.equal((await rita('/api/play', { ...f, date: R.add(w, 1), start: 660 })).b.price, 1400, 'dopo la scadenza');
+  // Tolto il collegamento torna esterno, anche con la pagina già aperta.
+  const v2 = (await rita('/api/play')).v;
+  assert.equal((await desk('/api/users/' + r.user.id, { ...r.user, person: null })).status, 200);
+  assert.deepEqual((await rita('/api/play?v=' + v2)).mycards, []);
+  assert.equal((await rita('/api/play', { ...f, start: 720, cat: 'socio' })).b.price, 1400);
+  assert.equal((await desk(`/api/memberships/${card.id}/cancel`, {})).status, 200);
+});
+
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
-  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; DROP TABLE memberships, card_types; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
+  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; DROP TABLE memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);

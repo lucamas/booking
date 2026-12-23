@@ -28,8 +28,8 @@ export async function openSession(db, userId) {
 }
 export async function sessionUser(db, token) {
   if (!token) return null;
-  const r = await db.query(`SELECT u.id, u.login, u.name, u.phone, u.role, u.cat, u.must_change
-    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active`, [sha(token)]);
+  const r = await db.query(`SELECT u.id, u.login, u.name, u.phone, u.role, u.person_id, p.surname || ' ' || p.name AS who, u.must_change
+    FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN people p ON p.id = u.person_id WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active`, [sha(token)]);
   return r.rows[0] || null;
 }
 export const closeSession = (db, token) => db.query('DELETE FROM sessions WHERE token_hash = $1', [sha(token)]);

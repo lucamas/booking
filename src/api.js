@@ -76,16 +76,20 @@ function readForm(cfg, q) {
  */
 async function tariffs(db, person, name, dates, old) {
   if (!person) return dates.map(() => old?.type === 'gioco' && !old.person && old.name === name ? old.cat : 'esterno');
-  const cards = (await db.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok'`, [person])).rows;
-  return dates.map(d => cards.some(m => m.s <= d && d <= m.e) ? 'socio' : 'esterno');
+  const cards = await cardsOf(db, person);
+  return dates.map(d => R.catOn(cards, d));
 }
+const cardsOf = async (db, person) => person ? (await db.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok'`, [person])).rows : [];
 const readNp = q => int(q.np, 1, 20, 'Numero di giocatori');
 
 // ---------- utenti ----------
-const USER = 'id, login, name, phone, role, cat, must_change, active';
+const USER = `id, login, name, phone, role, must_change, active, person_id AS person,
+  (SELECT p.surname || ' ' || p.name FROM people p WHERE p.id = users.person_id) AS who,
+  (SELECT max(end_date) FROM memberships m WHERE m.person_id = users.person_id AND m.st = 'ok' AND (now() AT TIME ZONE '${R.TZ}')::date BETWEEN start_date AND end_date) AS card`;
 const readUser = q => ({
   name: text(q.name, 60, 'Scrivi nome e cognome.'), phone: phone(q.phone),
-  role: pick(q.role, Object.keys(R.ROLES), 'Ruolo'), cat: pick(q.cat, Object.keys(R.CATS), 'Tariffa'),
+  role: pick(q.role, Object.keys(R.ROLES), 'Ruolo'),
+  person: q.role === 'giocatore' && q.person != null ? int(q.person, 1, 2 ** 31 - 1, 'Persona') : null,
 });
 /** La segreteria gestisce solo i giocatori; gli accessi del personale li gestisce il gestore. */
 const mayManage = (me, role) => { if (role !== 'giocatore' && me.role !== 'gestore') throw new Fail(403, 'Solo il gestore può gestire gli accessi del personale.'); };
@@ -305,8 +309,8 @@ export const routes = {
     const u = readUser(q), login = text(q.login, 80, 'Scrivi il nome utente.').toLowerCase(), temp = A.tempPassword();
     mayManage(me, u.role);
     if (!/^[a-z0-9._@+-]{3,80}$/.test(login)) throw bad('Il nome utente deve avere almeno 3 caratteri: lettere, numeri, punto, trattino o un indirizzo email.');
-    const r = await pool.query(`INSERT INTO users (login, name, phone, role, cat, pass) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (login) DO NOTHING RETURNING ${USER}`,
-      [login, u.name, u.phone, u.role, u.cat, await A.hash(temp)]);
+    const r = await pool.query(`INSERT INTO users (login, name, phone, role, person_id, pass) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (login) DO NOTHING RETURNING ${USER}`,
+      [login, u.name, u.phone, u.role, u.person, await A.hash(temp)]);
     if (!r.rows[0]) throw new Fail(409, 'Questo nome utente è già in uso.');
     return { user: r.rows[0], temp };
   }],
@@ -315,7 +319,9 @@ export const routes = {
     mayManage(me, u.role);
     if (old.id === me.id && (u.role !== old.role || !active)) throw new Fail(409, 'Non puoi togliere l’accesso o cambiare ruolo a te stesso.');
     if (!active) await c.query('DELETE FROM sessions WHERE user_id = $1', [old.id]);
-    return { user: (await c.query(`UPDATE users SET name=$2, phone=$3, role=$4, cat=$5, active=$6 WHERE id = $1 RETURNING ${USER}`, [old.id, u.name, u.phone, u.role, u.cat, active])).rows[0] };
+    // Nel registro, così la pagina già aperta del giocatore rilegge i prezzi.
+    if (old.person !== u.person) await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'accesso collegato', { user: old.id, person: u.person }]);
+    return { user: (await c.query(`UPDATE users SET name=$2, phone=$3, role=$4, person_id=$5, active=$6 WHERE id = $1 RETURNING ${USER}`, [old.id, u.name, u.phone, u.role, u.person, active])).rows[0] };
   })],
   'POST /api/users/:id/reset': [STAFF, async ({ pool, me, id }) => {
     const temp = A.tempPassword(), pass = await A.hash(temp);
@@ -420,13 +426,13 @@ export const routes = {
   'GET /api/play': [['giocatore'], async ({ pool, me, q }) => {
     const t = R.today(), v = t + await version(pool);
     if (q.v === v) return { same: true };
-    const cfg = await config(pool);
+    const cfg = await config(pool), cards = await cardsOf(pool, me.person_id);
     const r = await pool.query(`SELECT ${COLS} FROM bookings WHERE date >= $1 AND (user_id = $3 OR date <= $2) AND st <> 'annullata' ORDER BY date, start_min`, [t, R.add(t, cfg.adv), me.id]);
-    return { v, cfg, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
+    return { v, cfg, mycards: cards, who: me.who, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
   'POST /api/play': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
-    const cfg = await config(c), f = { ...readForm(cfg, { ...q, type: 'gioco' }), cat: me.cat }, t = R.today();
+    const cfg = await config(c), f = readForm(cfg, { ...q, type: 'gioco' }), t = R.today();
     f.date = date(q.date);
     if (!R.playerDurations(cfg, f.sport).includes(f.dur)) throw bad('Durata non disponibile.');
     if (f.date > R.add(t, cfg.adv)) throw bad(`Puoi prenotare fino a ${cfg.adv} giorni prima.`);
@@ -434,7 +440,10 @@ export const routes = {
     if (cfg.closed.includes(f.date)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
     const np = pick(q.np, R.SPORTS[f.sport].pl, 'Numero di giocatori');
     if (await findClash(c, f)) throw new Fail(409, 'Qualcuno ha appena prenotato questo campo. Scegline un altro.');
-    return { b: { ...await insert(c, randomUUID(), me, { ...f, name: me.name, phone: me.phone, by: me.id, price: R.price(cfg, f.sport, me.cat, f.start, f.dur), pl: players(me.name, np) }), mine: true } };
+    // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.
+    const who = await booker(c, { type: 'gioco', person: me.person_id }), name = who ? fullName(who) : me.name;
+    f.cat = R.catOn(await cardsOf(c, me.person_id), f.date);
+    return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: me.phone, by: me.id, price: R.price(cfg, f.sport, f.cat, f.start, f.dur), pl: players(name, np) }), mine: true } };
   })],
   'POST /api/play/:id/cancel': [['giocatore'], async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id);

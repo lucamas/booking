@@ -14,7 +14,6 @@ export const SPORTS = {
 };
 export const TYPES = { gioco: 'Prenotazione', lezione: 'Lezione', torneo: 'Torneo', manutenzione: 'Manutenzione' };
 export const ROLES = { gestore: 'Gestore', segreteria: 'Segreteria', giocatore: 'Giocatore' };
-export const CATS = { socio: 'Socio', esterno: 'Esterno' };
 
 // Valori di partenza: durate decise da Luca, tutto il resto è di esempio finché il gestore non lo conferma.
 export const defaultConfig = () => ({
@@ -57,6 +56,8 @@ export function instant(date, min) {
 export const isLate = (cfg, b, now = Date.now()) => instant(b.date, b.start) - now < cfg.free * 36e5;
 
 // ---------- prezzi e quote ----------
+/** Tariffa in un certo giorno: socio con una tessera valida, altrimenti esterno. cards = [{s, e}], primo e ultimo giorno. */
+export const catOn = (cards, date) => cards.some(m => m.s <= date && date <= m.e) ? 'socio' : 'esterno';
 export function price(cfg, sport, cat, start, dur) {
   const r = cfg.sp[sport], e = r[(start >= cfg.sera ? 's' : 'g') + (cat === 'socio' ? 's' : 'e')];
   return Math.round(e * 100 * dur / r.dur / 50) * 50 + (start + dur > cfg.luci ? Math.round(r.l * 100) : 0);

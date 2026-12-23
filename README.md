@@ -64,5 +64,5 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 - `src/api.js`: le operazioni, con i permessi di ogni ruolo.
 - `src/db.js`: tabelle. Il vincolo `no_overlap` impedisce due prenotazioni sovrapposte anche se arrivano insieme.
 - La categoria di una persona non si scrive: è Socio chi ha una tessera (`memberships`) valida oggi, altrimenti Frequentatore.
-- La tariffa di una prenotazione fatta dalla segreteria segue chi prenota: socio se quel giorno ha una tessera valida, altrimenti esterno. I giocatori che prenotano da soli hanno la tariffa scelta nel loro accesso.
+- La tariffa segue chi prenota: socio se quel giorno ha una tessera valida, altrimenti esterno. Per i giocatori che prenotano da soli conta la persona collegata al loro accesso; senza collegamento sono esterni.
 - Ogni installazione serve un solo circolo.

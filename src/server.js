@@ -30,7 +30,7 @@ async function readBody(req) {
 
 export function createApp(pool, { secure = false, trustProxy = false } = {}) {
   const tries = A.limiter();
-  const publicUser = u => ({ name: u.name, login: u.login, role: u.role, cat: u.cat, must_change: u.must_change, id: u.id });
+  const publicUser = u => ({ name: u.name, login: u.login, role: u.role, must_change: u.must_change, id: u.id });
 
   async function login(req, q) {
     const name = String(q.login ?? '').trim().toLowerCase().slice(0, 80), pass = String(q.password ?? '').slice(0, 200);
@@ -86,6 +86,8 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
     } catch (e) {
       if (e instanceof Fail) return send(e.status, { error: e.message });
       // Due richieste nello stesso istante: il database ne accetta una sola.
+      if (e.constraint === 'users_person') return send(409, { error: 'Questa persona è già collegata a un altro accesso.' });
+      if (e.constraint === 'users_person_fk') return send(409, { error: 'La persona scelta non è più in anagrafica.' });
       if (e.constraint === 'one_card') return send(409, { error: 'Questa persona ha già una tessera valida in quel periodo.' });
       if (e.code === '23P01' || e.code === '40P01') return send(409, { error: 'Il campo è stato appena occupato da un’altra prenotazione.' });
       if (e.code === '23505' && e.constraint === 'people_cf') return send(409, { error: 'Esiste già una persona con questo codice fiscale.' });
