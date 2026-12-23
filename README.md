@@ -57,7 +57,7 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 ## Com'è fatto
 
 - `public/rules.js`: campi, durate, prezzi e quote. Lo usano sia il server sia le pagine.
-- `public/app.js`: le pagine di segreteria e giocatore. Orari, tariffe, nomi e accessi stanno in Configurazione, dietro l'ingranaggio in alto.
+- `public/app.js`: le pagine di segreteria e giocatore. Riepilogo, orari, tariffe, nomi e accessi stanno in Configurazione, dietro l'ingranaggio in alto.
 - `src/api.js`: le operazioni, con i permessi di ogni ruolo.
 - `src/db.js`: tabelle. Il vincolo `no_overlap` impedisce due prenotazioni sovrapposte anche se arrivano insieme.
 - Ogni installazione serve un solo circolo.
