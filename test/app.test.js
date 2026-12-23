@@ -167,6 +167,18 @@ test('impostazioni: valori sbagliati rifiutati, chiusure rispettate', async () =
   assert.equal((await anna('/api/play', { court: 's1', sport: 'squash', date: x, start: 600, dur: 60, np: 2 })).status, 409);
 });
 
+test('nomi di circolo e campi: li cambia solo il gestore e le prenotazioni restano al loro posto', async () => {
+  const { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 1260 }));
+  assert.equal((await desk('/api/config', { key: 'courts.p2', value: 'Centrale' })).status, 403);
+  assert.equal((await boss('/api/config', { key: 'courts.p2', value: '   ' })).status, 400);
+  assert.equal((await boss('/api/config', { key: 'courts.p2', value: ' Centrale ' })).status, 200);
+  assert.equal((await boss('/api/config', { key: 'name', value: 'Circolo Nuovo' })).status, 200);
+  const s = await state();
+  assert.equal(s.cfg.name, 'Circolo Nuovo'); assert.equal(s.cfg.courts.p2, 'Centrale');
+  assert.equal(s.b.find(x => x.id === b.id).court, 'p2');
+  assert.equal((await anna('/api/play')).cfg.courts.p2, 'Centrale');
+});
+
 test('se non è cambiato nulla il calendario non viene riletto, altrimenti sì', async () => {
   const p = `/api/state?from=${D}&to=${D}`, a = await desk(p), g = await anna('/api/play');
   assert.deepEqual(await desk(p + '&v=' + a.v), { status: 200, same: true });

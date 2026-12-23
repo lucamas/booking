@@ -17,8 +17,11 @@ const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [] }
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
-const U = { tab: 'cal', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1 };
+const U = { tab: 'cal', conf: 'set', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1 };
 const staff = () => ME && ME.role !== 'giocatore';
+const boss = () => ME?.role === 'gestore';
+/** Sezione aperta della configurazione: la segreteria ha solo gli accessi. */
+const conf = () => U.tab !== 'conf' ? '' : boss() ? U.conf : 'users';
 
 async function call(method, path, body) {
   let r;
@@ -45,7 +48,7 @@ async function load() {
   if (staff()) {
     const from = add(U.date, -7), to = add(U.date, 14);
     next = { ...await read(`/api/state?from=${from}&to=${to}`), from, to };
-    if (U.tab === 'users') next.users = (await get('/api/users')).users;
+    if (conf() === 'users') next.users = (await get('/api/users')).users;
   } else next = await read('/api/play');
   if (n !== loadN || me !== ME) return false; // superata da una lettura più recente
   const old = JSON.stringify(S);
@@ -63,19 +66,27 @@ function pic(sp){
  return `<svg viewBox="0 0 60 100" aria-hidden="true"><rect width="60" height="100" rx="3" fill="${multi?'#2b7539':col}"/><g fill="none" stroke="#fff" stroke-width="1.6">${multi?`<g opacity=".95">${C}</g><g stroke="#e2ee4e">${T}</g>`:g[sp[0]]}</g>${multi?'':'<rect x=".6" y=".6" width="58.8" height="98.8" rx="2.6" fill="none" stroke="#fff" stroke-opacity=".45"/>'}</svg>`}
 
 // ---------- segreteria ----------
+const GEAR = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.1l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.27-2.9l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+function gear() {
+  if (!staff() || ME.must_change || !S.cfg) return '';
+  const todo = boss() && !S.cfg.checked, l = 'Configurazione' + (todo ? ': tariffe da controllare' : '');
+  return `<button class="gear${todo ? ' todo' : ''}" id="gear" data-a="tab" data-v="conf" ${on(U.tab === 'conf')} aria-label="${l}" title="${l}">${GEAR}</button>`;
+}
 function vSeg() {
-  const tabs = [['cal', 'Calendario'], ['sum', 'Riepilogo'], ['users', 'Accessi'], ...(ME.role === 'gestore' ? [['set', 'Orari e tariffe']] : [])];
-  return (S.cfg.checked ? '' : `<div class="note"><b>Orari, tariffe e disdetta sono valori di esempio.</b> ${ME.role === 'gestore' ? 'Controllali prima di usare i prezzi con i clienti.' : 'Il gestore deve ancora controllarli.'}${ME.role === 'gestore' ? `<div class="row">${U.tab === 'set' ? '<button data-a="checked">Ho controllato, sono giusti</button>' : '<button data-a="tab" data-v="set">Controlla orari e tariffe</button>'}</div>` : ''}</div>`)
-    + `<nav aria-label="Sezioni">${tabs.map(([k, l]) => `<button data-a="tab" data-v="${k}" ${on(U.tab === k)}>${l}</button>`).join('')}</nav>` + ({ cal: vCal, sum: vSum, set: vSet, users: vUsers })[U.tab]();
+  const tabs = [['cal', 'Calendario'], ['sum', 'Riepilogo']];
+  return `<nav aria-label="Sezioni">${tabs.map(([k, l]) => `<button data-a="tab" data-v="${k}" ${on(U.tab === k)}>${l}</button>`).join('')}</nav>` + ({ cal: vCal, sum: vSum, conf: vConf })[U.tab]();
+}
+function vConf() {
+  const k = conf(), secs = boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['users', 'Accessi']] : [];
+  return `<h2 style="margin-bottom:12px">Configurazione</h2>${secs.length ? `<div class="chips" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` : ''}` + ({ set: vSet, names: vNames, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno">${x}</div>`;
 function vCal() {
   const C = S.cfg, bs = S.b.filter(b => b.date === U.date && live(b)), cs = COURTS.filter(c => U.filter === 'tutti' || c.sp.includes(U.filter));
   let h = dateBar(`<input class="find" id="find" type="search" placeholder="Cerca un nome" aria-label="Cerca un nome" value="${esc(U.find)}"><button class="main" data-a="new">Nuova prenotazione</button>`);
   h += `<div class="chips" role="group" aria-label="Filtra per sport">${[['tutti', 'Tutti i campi'], ...Object.entries(SPORTS).map(([k, s]) => [k, s.n])].map(([k, l]) => `<button data-a="filter" data-v="${k}" ${on(U.filter === k)}>${l}</button>`).join('')}</div>`;
-  h += '<p class="mut small" style="margin-bottom:10px">Trascina una prenotazione per spostarla. Dal telefono tienila premuta, poi trascina.</p>';
   const shut = C.closed.includes(U.date);
-  if (shut && !bs.length) return h + `<div class="closed"><h3>Circolo chiuso</h3><p class="mut">I giorni di chiusura si cambiano in Orari e tariffe.</p></div>`;
+  if (shut && !bs.length) return h + `<div class="closed"><h3>Circolo chiuso</h3><p class="mut">${boss() ? 'I giorni di chiusura si cambiano in Configurazione.' : 'I giorni di chiusura li cambia il gestore.'}</p></div>`;
   if (shut) h += `<p class="err" style="margin-bottom:10px">Circolo chiuso, ma ${bs.length === 1 ? 'resta 1 prenotazione' : `restano ${bs.length} prenotazioni`} da spostare o annullare.</p>`;
   const A = Math.floor(Math.min(C.open, ...bs.map(b => b.start)) / 60) * 60, Z = Math.max(C.close, ...bs.map(b => b.start + b.dur)), H = px(Z - A);
   h += `<div class="cal" id="cal" data-from="${A}" tabindex="0" aria-label="Calendario dei campi"><div class="grid" style="grid-template-columns:52px repeat(${cs.length},minmax(116px,1fr));min-width:${52 + 116 * cs.length}px"><div class="ch corner"></div>`;
@@ -117,15 +128,18 @@ function vSet() {
   const hours = [...Array(49).keys()].map(i => [i * 30, hm(i * 30)]);
   const t = (k, l) => `<label>${l}<select id="${id(k)}" data-cfg="${k}">${opts(hours, C[k])}</select></label>`;
   const n = (k, l, v, s = .5) => `<label>${l}<input type="number" min="0" step="${s}" inputmode="decimal" id="${id(k)}" data-cfg="${k}" value="${v}"></label>`;
-  const x = (k, l, v) => `<label>${l}<input maxlength="40" id="${id(k)}" data-cfg="${k}" value="${esc(v)}"></label>`;
-  return `<h2>Orari e tariffe</h2><p class="mut">Ogni valore si salva appena esci dalla casella e vale per tutti. Il prezzo vale per la durata indicata; per durate più lunghe cresce in proporzione. I prezzi già prenotati restano uguali.</p>
+  return `${C.checked ? '' : '<div class="note"><b>Orari, tariffe e disdetta sono valori di esempio.</b> Controllali prima di usare i prezzi con i clienti.<div class="row"><button data-a="checked">Ho controllato, sono giusti</button></div></div>'}<p class="mut">Ogni valore si salva appena esci dalla casella e vale per tutti. Il prezzo vale per la durata indicata; per durate più lunghe cresce in proporzione. I prezzi già prenotati restano uguali.</p>
  <div class="set">${t('open', 'Apertura')}${t('close', 'Chiusura')}${t('sera', 'Tariffa serale dalle')}${t('luci', 'Luci dalle')}${n('adv', 'Giorni di anticipo', C.adv, 1)}${n('free', 'Disdetta gratuita (ore)', C.free, 1)}</div>
  ${Object.entries(SPORTS).map(([k, s]) => { const p = 'sp.' + k + '.', r = C.sp[k]; return `<div class="sh" style="--c:var(--${k})"><i></i><h3>${s.n}</h3></div><div class="set">${n(p + 'dur', 'Durata minima (minuti)', r.dur, 30)}<label>Il giocatore può allungare<select id="${id(p + 'ext')}" data-cfg="${p}ext">${opts([['true', 'Sì'], ['false', 'No']], r.ext)}</select></label>${n(p + 'gs', 'Giorno, socio €', r.gs)}${n(p + 'ge', 'Giorno, esterno €', r.ge)}${n(p + 'ss', 'Sera, socio €', r.ss)}${n(p + 'se', 'Sera, esterno €', r.se)}${n(p + 'l', 'Luci €', r.l)}</div>`; }).join('')}
- <h3>Giorni di chiusura</h3><div class="row" style="margin:10px 0 26px">${C.closed.map(k => `<button data-a="cfg" data-k="close-del" data-v="${k}" aria-label="Togli la chiusura di ${longD(k)}">${fmt(k, { day: 'numeric', month: 'long', year: 'numeric' })} ×</button>`).join('')}<input type="date" id="newclose" style="width:auto" aria-label="Nuovo giorno di chiusura"><button data-a="close-add">Aggiungi</button></div>
- <h3>Nomi</h3><div class="set">${x('name', 'Circolo', C.name)}${COURTS.map(c => x('courts.' + c.id, 'Campo ' + (COURTS.indexOf(c) + 1), C.courts[c.id])).join('')}</div>`;
+ <h3>Giorni di chiusura</h3><div class="row" style="margin:10px 0 26px">${C.closed.map(k => `<button data-a="cfg" data-k="close-del" data-v="${k}" aria-label="Togli la chiusura di ${longD(k)}">${fmt(k, { day: 'numeric', month: 'long', year: 'numeric' })} ×</button>`).join('')}<input type="date" id="newclose" style="width:auto" aria-label="Nuovo giorno di chiusura"><button data-a="close-add">Aggiungi</button></div>`;
+}
+function vNames() {
+  const C = S.cfg, x = (k, l, v) => `<label>${l}<input maxlength="40" autocomplete="off" id="c-${k.replaceAll('.', '-')}" data-cfg="${k}" value="${esc(v)}"></label>`;
+  return `<p class="mut">Ogni nome si salva appena esci dalla casella e compare subito nel calendario e ai giocatori. Le prenotazioni già fatte restano al loro posto.</p>
+ <div class="names"><h3>Nome del circolo</h3>${x('name', 'Circolo', C.name)}<h3>Nomi dei campi</h3>${COURTS.map(c => `<div class="nm">${pic(c.sp)}${x('courts.' + c.id, c.sp.map(k => SPORTS[k].n).join(' e '), C.courts[c.id])}</div>`).join('')}</div>`;
 }
 function vUsers() {
-  return `<div class="bar"><h2>Accessi</h2><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
+  return `<div class="bar"><h3>Accessi</h3><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
  <div class="users"><table><thead><tr><th>Nome</th><th>Nome utente</th><th>Ruolo</th><th>Telefono</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr class="${u.active ? '' : 'off'}"><td>${esc(u.name)}</td><td>${esc(u.login)}</td><td>${ROLES[u.role]}${u.role === 'giocatore' ? ', ' + CATS[u.cat].toLowerCase() : ''}${u.active ? '' : ', disattivato'}</td><td>${esc(u.phone)}</td><td><button data-a="user" data-id="${u.id}" aria-label="Modifica ${esc(u.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -170,7 +184,7 @@ function vDlg() {
   <label class="${g ? '' : 'w'}">${g ? 'Nome di chi prenota' : 'Descrizione'}<input id="f-name" maxlength="60" autocomplete="off" value="${esc(f.name)}"></label>
   ${g ? `<label class="w">Telefono (facoltativo)<input id="f-phone" type="tel" maxlength="25" autocomplete="off" value="${esc(f.phone)}"></label>` : ''}
   ${f.id ? '' : `<label class="w">Ripeti ogni settimana<select id="f-weeks">${opts([[1, 'No, solo questa volta'], ...[4, 8, 12, 16, 24].map(n => [n, 'Per ' + n + ' settimane'])], f.weeks)}</select></label>`}</div>
-  ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa</p>` : ''}
+  ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa${C.checked ? '' : '<br><span class="small">Tariffa di esempio: il gestore deve ancora controllarla.</span>'}</p>` : ''}
   <p id="ferr" class="${k.err ? 'err' : 'mut'}" role="alert" style="margin-bottom:14px">${esc(k.msg)}</p>
   <div class="row"><button class="main" data-a="save" ${k.dates.length ? '' : 'disabled'}>${f.id ? 'Salva' : k.dates.length > 1 ? `Prenota ${k.dates.length} date` : 'Prenota'}</button>${close}</div>`;
   }
@@ -180,6 +194,7 @@ function vDlg() {
     return `<h2 id="dt">${esc(b.name)}</h2><p>${SPORTS[b.sport].n}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono <a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione fissa settimanale' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: restano quote da restituire.</span>' })[b.st] || ''}</p>
   ${q.length ? `<div class="row" style="margin:16px 0 8px;justify-content:space-between"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(b.price)}</h3>${due(b) ? '<button data-a="payall">Segna tutti pagati</button>' : ''}</div>${b.pl.map((p, i) => { const over = p.paid > q[i], ok = p.paid === q[i]; return `<div class="pl"><input data-pl="${i}" id="pl-${i}" maxlength="60" aria-label="Nome del giocatore ${i + 1}" value="${esc(p.n)}"><span>${eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid)}</span><button data-a="pay" data-i="${i}" ${on(ok)} aria-label="${esc(p.n)}: ${over ? 'segna come restituito' : ok ? 'pagato, segna come non pagato' : 'segna come pagato'}">${over ? 'Da rendere' : ok ? (b.st === 'annullata' ? 'A posto' : 'Pagato') : 'Da pagare'}</button></div>`; }).join('')}` : ''}
   <div class="row" style="margin-top:18px">${live(b) ? `<button class="main" data-a="edit">Modifica o sposta</button>${b.type === 'gioco' ? `<button data-a="noshow">${b.st === 'assente' ? 'Si sono presentati' : 'Non presentati'}</button>` : ''}<button class="danger" data-a="del">Annulla${b.series ? ' solo questa' : ' prenotazione'}</button>${b.series ? '<button class="danger" data-a="delall">Annulla questa e le successive</button>' : ''}` : b.st === 'tardiva' ? '<button class="danger" data-a="del">Non far pagare la quota</button>' : ''}${close}</div>
+  ${live(b) ? '<p class="mut small" style="margin-top:12px">Per spostarla puoi anche trascinarla nel calendario. Dal telefono tienila premuta, poi trascina.</p>' : ''}
   <details data-log="${b.id}"><summary>Chi l’ha modificata</summary><ul class="log"><li>Caricamento…</li></ul></details>`;
   }
   if (D.k === 'play') {
@@ -240,15 +255,16 @@ function openForm(o) {
 const caret = el => { try { return el && el.selectionStart !== null ? [el.selectionStart, el.selectionEnd] : null; } catch { return null; } };
 function refocus(root, id, sel) { const el = id && root.querySelector('#' + CSS.escape(id)); if (!el) return; el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(...sel); } catch { /* caselle senza cursore */ } }
 function draw() {
+  const a = document.activeElement, f = a?.id, sel = caret(a); // prima di ridisegnare anche l'intestazione
   $('#club').textContent = document.title = S.cfg && ME ? S.cfg.name : 'Prenotazione campi';
-  $('#who').innerHTML = ME ? `<span>${esc(ME.name)}</span><span class="row">${ME.must_change ? '' : '<button data-a="pw">Cambia password</button>'}<button data-a="logout">Esci</button></span>` : '';
+  $('#who').innerHTML = ME ? `<span>${esc(ME.name)}</span><span class="row">${gear()}${ME.must_change ? '' : '<button data-a="pw">Cambia password</button>'}<button data-a="logout">Esci</button></span>` : '';
   if (!ME) { app.innerHTML = `<form class="login" data-f="login"><h2>Accedi</h2><label>Nome utente<input name="login" id="l-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label><label>Password<input name="password" id="l-pass" type="password" autocomplete="current-password" required></label><p class="err" role="alert"></p><button class="main">Entra</button><p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria.</p></form>`; return; }
   if (ME.must_change) { app.innerHTML = `<div class="login"><div><h2>Scegli la tua password</h2><p class="mut" style="margin-top:6px">Quella che hai usato è provvisoria.</p></div></div>`; app.firstChild.insertAdjacentHTML('beforeend', pwForm()); return; }
-  const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft, a = document.activeElement, f = a?.id, sel = caret(a);
+  const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
   app.innerHTML = staff() ? vSeg() : vPlay();
   const c2 = $('#cal'); if (c2) { if (pos) c2.scrollTo(...pos); else c2.scrollTop = Math.max(0, px(Math.min(R.clock().min, 1020) - S.cfg.open - 60)); }
   if (days && $('.days')) $('.days').scrollLeft = days;
-  if (!dlg.open) refocus(app, f, sel);
+  if (!dlg.open) refocus(document, f, sel);
 }
 function show() {
   const a = document.activeElement, f = a?.id, sel = caret(a), open = !!dlg.querySelector('details[open]'), h = vDlg();
@@ -266,7 +282,8 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; if (e.v === 'users') await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
+  async tab(e) { U.tab = e.v; if (conf() === 'users') await load(); draw(); },
+  async conf(e) { U.conf = e.v; if (conf() === 'users') await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
   slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id }; show(); }, x() { hide(); },
@@ -329,7 +346,7 @@ async function run(fn) {
 }
 const FORMS = {
   async login(d) { ME = (await post('/api/login', d)).user; S = empty(); // niente dati di chi era entrato prima
-    U.tab = 'cal'; U.date = U.pday = today(); await refresh(); },
+    U.tab = 'cal'; U.conf = 'set'; U.date = U.pday = today(); await refresh(); },
   async password(d) { await post('/api/password', d); ME.must_change = false; hide(); await refresh(); toast('Password cambiata'); },
 };
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, k = f.dataset.f; if (!k) return;
