@@ -33,6 +33,14 @@ Le tabelle si creano e si aggiornano da sole all'avvio.
 
 Il repository non contiene password né dati del circolo: vanno solo nelle variabili dell'hosting e nel database.
 
+## Versione di sviluppo su Render
+
+`render.yaml` crea app e database nel piano gratuito, a Francoforte. Su Render: **New > Blueprint**, scegli questo repository
+e il ramo `main`, poi scrivi `ADMIN_PASSWORD` (almeno 10 caratteri). Ogni modifica unita a `main` va online quando i test passano.
+
+Limiti del piano gratuito: il database scade 30 giorni dopo la creazione e non ha copie di sicurezza; l'app si ferma
+dopo 15 minuti senza visite e impiega circa un minuto a ripartire. Usarla solo con dati di prova.
+
 ## Test
 
 I test svuotano il database indicato, che deve avere "test" nel nome.
