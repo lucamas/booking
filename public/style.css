@@ -115,6 +115,8 @@ header .who .gear[aria-pressed=true]{background:var(--ball);border-color:var(--b
 #p-list div{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:44px;padding:8px 12px;cursor:pointer}
 #p-list div:hover,#p-list [aria-selected=true]{background:var(--pan)}#p-list [aria-selected=true]{box-shadow:inset 3px 0 0 var(--act)}
 #p-list small{color:var(--mut);white-space:nowrap}
+.town{display:grid;grid-template-columns:5.5em minmax(0,1fr) 4.5em;gap:12px}.up{text-transform:uppercase}
+#f-who:not(:empty){margin-top:4px}
 .cf{letter-spacing:.06em;font-weight:600!important;text-transform:uppercase}
 #perr:not(:empty){margin-bottom:14px}
 button.link{border:0;background:none;padding:0 4px;min-height:32px;color:var(--act);text-decoration:underline;font-size:inherit}

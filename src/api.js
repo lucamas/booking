@@ -21,8 +21,8 @@ const text = (v, max, empty) => {
 const phone = v => { const s = text(v, 25, ''); if (s && !/^\+?[\d\s./-]{5,}$/.test(s)) throw bad('Numero di telefono non valido.'); return s; };
 const password = v => { if (typeof v !== 'string' || v.length < 10 || v.length > 200) throw bad('La password deve avere almeno 10 caratteri.'); return v; };
 
-const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, pl, st, series, user_id AS by, rev`;
-const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', pl: 'pl', st: 'st' };
+const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, pl, st, series, user_id AS by, person_id AS person, rev`;
+const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', pl: 'pl', st: 'st', person: 'person_id' };
 const val = (k, v) => k === 'pl' ? JSON.stringify(v) : v;
 const config = async (db, lock = '') => (await db.query(`SELECT data FROM config WHERE id = 1 ${lock}`)).rows[0].data;
 const players = (name, n) => Array.from({ length: n }, (_, i) => ({ n: i ? 'Giocatore ' + (i + 1) : name, paid: 0 }));
@@ -88,7 +88,15 @@ async function lockUser(c, me, id) {
 }
 
 // ---------- persone ----------
-const PERSON = 'id, surname, name, sex, birth, birth_code, birth_place, cf, email, phone, rev';
+const PERSON = 'id, surname, name, sex, birth, birth_code, birth_place, cf, address, cap, city, prov, email, phone, rev';
+const fullName = p => p.surname + ' ' + p.name;
+/** Chi prenota, se scelto dall'anagrafica: il nome è quello della scheda. */
+async function booker(c, q) {
+  if (q.type !== 'gioco' || q.person == null) return null;
+  const p = (await c.query('SELECT id, surname, name FROM people WHERE id = $1 FOR SHARE', [int(q.person, 1, 2 ** 31 - 1, 'Persona')])).rows[0];
+  if (!p) throw new Fail(409, 'La persona scelta non è più in anagrafica: riscrivi il nome.');
+  return p;
+}
 const person = r => { const { birth_code: code, birth_place: label, ...p } = r; return { ...p, birth: p.birth ?? '', place: code ? getPlace(code, label) ?? { code, label, t: [] } : null }; };
 function readPerson(q) {
   const one = v => typeof v === 'string' ? v.replace(/\s+/g, ' ') : v;
@@ -99,6 +107,9 @@ function readPerson(q) {
   const pl = q.place ? getPlace(q.place.code, q.place.label) : null;
   if (q.place && !pl) throw bad('Scegli il luogo di nascita dall’elenco.');
   p.birth_code = pl?.code ?? ''; p.birth_place = pl?.label ?? '';
+  p.address = text(one(q.address), 120, ''); p.city = text(one(q.city), 80, '');
+  p.cap = text(q.cap, 12, ''); p.prov = text(q.prov, 2, '').toUpperCase();
+  if (p.prov && !/^[A-Z]{2}$/.test(p.prov)) throw bad('Per la provincia servono due lettere, per esempio BG.');
   p.email = text(q.email, 120, '');
   if (p.email && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/.test(p.email)) throw bad('Indirizzo email non valido.');
   p.phone = phone(q.phone);
@@ -113,7 +124,7 @@ async function sameCf(c, p, id = 0) {
   if (x) throw new Fail(409, `Questo codice fiscale è già di ${x.surname} ${x.name}.`);
 }
 async function lockPerson(c, id, rev) {
-  const p = (await c.query('SELECT id, rev FROM people WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+  const p = (await c.query('SELECT id, rev, surname, name, phone FROM people WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
   if (!p) throw new Fail(404, 'Persona non trovata.');
   if (p.rev !== rev) throw new Fail(409, 'Qualcun altro ha appena modificato questa persona. Chiudi e riaprila.');
   return p;
@@ -159,8 +170,8 @@ export const routes = {
     const cfg = await config(c), f = readForm(cfg, q), g = f.type === 'gioco';
     if (!Array.isArray(q.dates) || !q.dates.length || q.dates.length > 24) throw bad('Scegli il giorno.');
     const dates = [...new Set(q.dates.map(date))].sort();
-    const name = text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
-    const base = { ...f, name, phone: phone(q.phone), price: g ? R.price(cfg, f.sport, f.cat, f.start, f.dur) : 0, pl: g ? players(name, readNp(q)) : [], series: dates.length > 1 ? randomUUID() : null };
+    const who = await booker(c, q), name = who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
+    const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), price: g ? R.price(cfg, f.sport, f.cat, f.start, f.dur) : 0, pl: g ? players(name, readNp(q)) : [], series: dates.length > 1 ? randomUUID() : null };
     const op = randomUUID(), out = [];
     for (const d of dates) {
       if (cfg.closed.includes(d)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
@@ -174,7 +185,9 @@ export const routes = {
     const cfg = await config(c), b = await lockBooking(c, +id, q.rev), f = readForm(cfg, q), g = f.type === 'gioco';
     if (!R.live(b)) throw new Fail(409, 'Questa prenotazione è stata disdetta.');
     f.date = date(q.date);
-    f.name = text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
+    const who = await booker(c, q);
+    f.person = who?.id ?? null;
+    f.name = who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
     f.phone = phone(q.phone);
     const moved = b.date !== f.date || b.start !== f.start || b.court !== f.court;
     if (cfg.closed.includes(f.date) && b.date !== f.date) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
@@ -203,7 +216,7 @@ export const routes = {
   'POST /api/bookings/:id/player': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
     pl[i].n = text(q.n, 60, '') || 'Giocatore ' + (i + 1);
-    return { b: await change(c, randomUUID(), me, 'modificata', b, i ? { pl } : { pl, name: pl[0].n }) };
+    return { b: await change(c, randomUUID(), me, 'modificata', b, i ? { pl } : { pl, name: pl[0].n, ...(pl[0].n !== b.name && { person: null }) }) };
   })],
   'POST /api/bookings/:id/noshow': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev);
@@ -230,7 +243,8 @@ export const routes = {
       const x = await findClash(c, o, o.id);
       if (x) throw new Fail(409, 'Non si può ripristinare. ' + clashText(cfg, x));
       const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st } = o;
-      await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, pl, st });
+      const person = o.person ? (await c.query('SELECT id FROM people WHERE id = $1 FOR SHARE', [o.person])).rows[0]?.id ?? null : null; // nel frattempo può essere stata eliminata
+      await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, person });
     }
     return { n: rows.length };
   })],
@@ -284,8 +298,13 @@ export const routes = {
     // Un numero di telefono si trova anche scritto con spazi o trattini.
     const digits = ws.join('').replace(/^\+/, '').replace(/[./-]/g, ''), keys = /^\d{5,}$/.test(digits) ? [digits] : ws.flatMap(w => w.includes('@') ? [w.toUpperCase()] : CF.words(w));
     const esc = keys.map(k => '%' + k.replace(/[\\%_]/g, '\\$&') + '%');
-    const r = (await pool.query(`SELECT ${PERSON}, count(*) OVER () AS n FROM people WHERE search LIKE ALL ($1::text[]) ORDER BY lower(surname), lower(name), id LIMIT 200`, [esc])).rows;
+    const r = (await pool.query(`SELECT ${PERSON}, count(*) OVER () AS n FROM people WHERE search LIKE ALL ($1::text[]) ORDER BY lower(surname), lower(name), id LIMIT $2`, [esc, int(q.max ?? 200, 1, 200, 'Numero')])).rows;
     return { total: r[0]?.n ?? 0, people: r.map(({ n, ...p }) => person(p)) };
+  }],
+  'GET /api/people/:id': [STAFF, async ({ pool, id }) => {
+    const r = (await pool.query(`SELECT ${PERSON} FROM people WHERE id = $1`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!r) throw new Fail(404, 'Persona non trovata.');
+    return { person: person(r) };
   }],
   'POST /api/places': [STAFF, async ({ q }) => ({ places: findPlaces(text(q.q, 80, ''), CF.isBirth(q.birth, R.today()) ? q.birth : '') })],
   'POST /api/people': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
@@ -299,6 +318,12 @@ export const routes = {
     const old = await lockPerson(c, id, q.rev), p = readPerson(q);
     await sameCf(c, p, old.id);
     const row = (await c.query(`UPDATE people SET ${Object.keys(p).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING ${PERSON}`, [old.id, ...Object.values(p)])).rows[0];
+    // Nome e telefono corretti valgono anche per le prenotazioni da oggi in poi; quelle passate restano com'erano.
+    const was = fullName(old), now = fullName(row);
+    if (was !== now || old.phone !== row.phone) {
+      const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE person_id = $1 AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today()])).rows;
+      for (const b of bs) await change(c, op, me, 'scheda aggiornata', b, { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl: b.pl.map((x, i) => i ? x : { ...x, n: now }) });
+    }
     await logPerson(c, me, 'persona modificata', row.id);
     return { person: person(row) };
   })],
