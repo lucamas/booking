@@ -1,0 +1,112 @@
+import http from 'node:http';
+import { readFileSync, readdirSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { connect, migrate } from './db.js';
+import * as A from './auth.js';
+import { routes, Fail } from './api.js';
+
+const PUB = new URL('../public/', import.meta.url);
+const MIME = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' };
+const files = new Map();
+for (const dir of ['', 'fonts/']) for (const f of readdirSync(new URL(dir, PUB))) {
+  const type = MIME[f.split('.').pop()];
+  if (type) files.set('/' + dir + f, { type, body: readFileSync(new URL(dir + f, PUB)) });
+}
+files.set('/', files.get('/index.html'));
+
+const table = Object.entries(routes).map(([k, [roles, fn]]) => {
+  const [method, path] = k.split(' ');
+  return { method, re: new RegExp('^' + path.replace(':id', '(\\d{1,9})') + '$'), roles, fn };
+});
+
+async function readBody(req) {
+  let n = 0; const parts = [];
+  for await (const p of req) { if ((n += p.length) > 32768) throw new Fail(413, 'Richiesta troppo grande.'); parts.push(p); }
+  let q;
+  try { q = JSON.parse(Buffer.concat(parts).toString() || '{}'); } catch { throw new Fail(400, 'Richiesta non valida.'); }
+  if (!q || typeof q !== 'object' || Array.isArray(q)) throw new Fail(400, 'Richiesta non valida.');
+  return q;
+}
+
+export function createApp(pool, { secure = false, trustProxy = false } = {}) {
+  const tries = A.limiter();
+  const publicUser = u => ({ name: u.name, login: u.login, role: u.role, cat: u.cat, must_change: u.must_change, id: u.id });
+
+  async function login(req, q) {
+    const name = String(q.login ?? '').trim().toLowerCase().slice(0, 80), pass = String(q.password ?? '').slice(0, 200);
+    const ip = trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
+    const keys = [['a:' + ip + ':' + name, 8], ['i:' + ip, 60], ['l:' + name, 100]];
+    if (keys.some(([k, max]) => tries.full(k, max))) throw new Fail(429, 'Troppi tentativi. Riprova tra un quarto d’ora.');
+    for (const [k] of keys) tries.add(k); // contati prima della verifica, così le richieste in parallelo non aggirano il limite
+    const u = (await pool.query('SELECT * FROM users WHERE login = $1 AND active', [name])).rows[0];
+    if (!await A.verify(pass, u?.pass)) throw new Fail(401, 'Nome utente o password non corretti.');
+    tries.clear(keys[0][0]);
+    return { user: publicUser(u), cookie: await A.openSession(pool, u.id) };
+  }
+
+  async function api(req, url) {
+    const token = /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
+    // Una pagina di un altro sito non può inviare questa intestazione a nome dell'utente.
+    if (req.method === 'POST' && req.headers['x-app'] !== '1') throw new Fail(403, 'Richiesta non consentita.');
+    const q = req.method === 'POST' ? await readBody(req) : Object.fromEntries(url.searchParams);
+    const at = req.method + ' ' + url.pathname;
+    if (at === 'POST /api/login') return login(req, q);
+    if (at === 'POST /api/logout') { if (token) await A.closeSession(pool, token); return { cookie: '' }; }
+    const me = await A.sessionUser(pool, token);
+    if (at === 'GET /api/me') return { user: me && publicUser(me) };
+    if (!me) throw new Fail(401, 'Accedi per continuare.');
+    if (me.must_change && at !== 'POST /api/password') throw new Fail(403, 'Prima scegli una nuova password.');
+    for (const r of table) {
+      const m = r.method === req.method && r.re.exec(url.pathname);
+      if (!m) continue;
+      if (!r.roles.includes(me.role)) throw new Fail(403, 'Non hai il permesso per questa operazione.');
+      return r.fn({ pool, me, q, id: m[1], token });
+    }
+    throw new Fail(404, 'Pagina non trovata.');
+  }
+
+  return http.createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    if (secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+    try {
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname === '/healthz') { await pool.query('SELECT 1'); return send(200, { ok: true }); }
+      if (url.pathname.startsWith('/api/')) {
+        const { cookie, ...out } = await api(req, url);
+        if (cookie !== undefined) res.setHeader('Set-Cookie', A.cookie(cookie, secure));
+        return send(200, out);
+      }
+      const f = files.get(url.pathname);
+      if (!f || !['GET', 'HEAD'].includes(req.method)) return send(404, { error: 'Pagina non trovata.' });
+      res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : 'no-cache' });
+      res.end(req.method === 'HEAD' ? undefined : f.body);
+    } catch (e) {
+      if (e instanceof Fail) return send(e.status, { error: e.message });
+      // Due richieste nello stesso istante: il database ne accetta una sola.
+      if (e.code === '23P01' || e.code === '40P01') return send(409, { error: 'Il campo è stato appena occupato da un’altra prenotazione.' });
+      console.error(e);
+      send(500, { error: 'Errore del server. Riprova tra poco.' });
+    }
+  });
+}
+
+/** Il primo accesso si crea dalle variabili d'ambiente, solo se non esiste ancora nessun utente. */
+export async function firstUser(pool, login = 'gestore', pass) {
+  if ((await pool.query('SELECT 1 FROM users LIMIT 1')).rows.length) return;
+  if (!pass || pass.length < 10) { console.warn('Nessun utente: imposta ADMIN_PASSWORD (almeno 10 caratteri) e riavvia per creare il primo accesso.'); return; }
+  await pool.query(`INSERT INTO users (login, name, role, pass) VALUES ($1, 'Gestore', 'gestore', $2) ON CONFLICT DO NOTHING`, [login.toLowerCase(), await A.hash(pass)]);
+  console.log(`Creato il primo accesso: ${login.toLowerCase()}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { DATABASE_URL, PORT = 3000, ADMIN_LOGIN, ADMIN_PASSWORD, NODE_ENV } = process.env;
+  if (!DATABASE_URL) { console.error('Manca DATABASE_URL.'); process.exit(1); }
+  const prod = NODE_ENV === 'production', pool = connect(DATABASE_URL);
+  await migrate(pool);
+  await firstUser(pool, ADMIN_LOGIN || undefined, ADMIN_PASSWORD);
+  const server = createApp(pool, { secure: prod, trustProxy: prod }).listen(PORT, () => console.log(`In ascolto sulla porta ${PORT}`));
+  process.on('SIGTERM', () => server.close(() => pool.end().then(() => process.exit(0))));
+}

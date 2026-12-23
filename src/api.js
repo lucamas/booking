@@ -1,0 +1,277 @@
+import { randomUUID } from 'node:crypto';
+import * as R from '../public/rules.js';
+import * as A from './auth.js';
+import { tx } from './db.js';
+
+export class Fail extends Error { constructor(status, message) { super(message); this.status = status; } }
+const bad = m => new Fail(400, m);
+
+// ---------- controlli sui dati in arrivo ----------
+const pick = (v, list, what) => { if (!list.includes(v)) throw bad(`${what} non valido.`); return v; };
+const int = (v, a, z, what) => { if (!Number.isInteger(v) || v < a || v > z) throw bad(`${what} non valido.`); return v; };
+const date = v => { if (!R.isDate(v)) throw bad('Scegli un giorno valido.'); return v; };
+const text = (v, max, empty) => {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (!s && empty) throw bad(empty);
+  if (s.length > max) throw bad(`Testo troppo lungo: al massimo ${max} caratteri.`);
+  return s;
+};
+const phone = v => { const s = text(v, 25, ''); if (s && !/^\+?[\d\s./-]{5,}$/.test(s)) throw bad('Numero di telefono non valido.'); return s; };
+const password = v => { if (typeof v !== 'string' || v.length < 10 || v.length > 200) throw bad('La password deve avere almeno 10 caratteri.'); return v; };
+
+const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, pl, st, series, user_id AS by, rev`;
+const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', pl: 'pl', st: 'st' };
+const val = (k, v) => k === 'pl' ? JSON.stringify(v) : v;
+const config = async (db, lock = '') => (await db.query(`SELECT data FROM config WHERE id = 1 ${lock}`)).rows[0].data;
+const players = (name, n) => Array.from({ length: n }, (_, i) => ({ n: i ? 'Giocatore ' + (i + 1) : name, paid: 0 }));
+
+const log = (c, op, user, action, before, after) => c.query(
+  'INSERT INTO audit (op, user_id, action, booking_id, before, after) VALUES ($1,$2,$3,$4,$5,$6)',
+  [op, user.id, action, after?.id ?? null, before && JSON.stringify(before), after && JSON.stringify(after)]);
+
+async function insert(c, op, user, b) {
+  const ks = Object.keys(FIELDS).filter(k => k in b), cols = ks.map(k => FIELDS[k]).concat('series', 'user_id');
+  const vs = ks.map(k => val(k, b[k])).concat(b.series ?? null, b.by ?? null);
+  const row = (await c.query(`INSERT INTO bookings (${cols}) VALUES (${vs.map((_, i) => '$' + (i + 1))}) RETURNING ${COLS}`, vs)).rows[0];
+  await log(c, op, user, 'inserita', null, row);
+  return row;
+}
+async function change(c, op, user, action, old, patch) {
+  const ks = Object.keys(patch), vs = ks.map(k => val(k, patch[k]));
+  const row = (await c.query(`UPDATE bookings SET ${ks.map((k, i) => `${FIELDS[k]} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING ${COLS}`, [old.id, ...vs])).rows[0];
+  await log(c, op, user, action, old, row);
+  return row;
+}
+/** Legge e blocca una prenotazione, rifiutando se nel frattempo qualcun altro l'ha cambiata. */
+async function lockBooking(c, id, rev) {
+  const b = (await c.query(`SELECT ${COLS} FROM bookings WHERE id = $1 FOR UPDATE`, [int(id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+  if (!b) throw new Fail(404, 'Prenotazione non trovata.');
+  if (rev !== undefined && b.rev !== rev) throw new Fail(409, 'Qualcun altro ha appena modificato questa prenotazione. Controlla e riprova.');
+  return b;
+}
+async function findClash(c, b, skip = 0) {
+  return (await c.query(`SELECT ${COLS} FROM bookings WHERE court = $1 AND date = $2 AND start_min < $3 AND start_min + dur > $4
+    AND st IN ('ok','assente') AND id <> $5 ORDER BY start_min LIMIT 1`, [b.court, b.date, b.start + b.dur, b.start, skip])).rows[0];
+}
+const clashText = (cfg, x) => `${cfg.courts[x.court]} è già occupato dalle ${R.hm(x.start)} alle ${R.hm(x.start + x.dur)}: ${x.name}, ${R.SPORTS[x.sport].n.toLowerCase()}.`;
+
+function readForm(cfg, q) {
+  const type = pick(q.type, Object.keys(R.TYPES), 'Tipo'), ct = R.court(q.court);
+  if (!ct) throw bad('Campo non valido.');
+  let sport = q.sport;
+  if (!ct.sp.includes(sport)) {
+    if (type === 'gioco' || type === 'lezione') throw bad('Questo campo non è adatto allo sport scelto.');
+    sport = ct.sp[0];
+  }
+  const f = { type, court: ct.id, sport, start: int(q.start, 0, 1410, 'Inizio'), dur: int(q.dur, 30, 1440, 'Durata'), cat: pick(q.cat, Object.keys(R.CATS), 'Tariffa') };
+  const why = R.timeProblem(cfg, f);
+  if (why) throw bad(why);
+  return f;
+}
+const readNp = q => int(q.np, 1, 20, 'Numero di giocatori');
+
+// ---------- utenti ----------
+const USER = 'id, login, name, phone, role, cat, must_change, active';
+const readUser = q => ({
+  name: text(q.name, 60, 'Scrivi nome e cognome.'), phone: phone(q.phone),
+  role: pick(q.role, Object.keys(R.ROLES), 'Ruolo'), cat: pick(q.cat, Object.keys(R.CATS), 'Tariffa'),
+});
+/** La segreteria gestisce solo i giocatori; gli accessi del personale li gestisce il gestore. */
+const mayManage = (me, role) => { if (role !== 'giocatore' && me.role !== 'gestore') throw new Fail(403, 'Solo il gestore può gestire gli accessi del personale.'); };
+async function lockUser(c, me, id) {
+  const u = (await c.query(`SELECT ${USER} FROM users WHERE id = $1 FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+  if (!u) throw new Fail(404, 'Accesso non trovato.');
+  mayManage(me, u.role);
+  return u;
+}
+
+const STAFF = ['gestore', 'segreteria'], ALL = [...STAFF, 'giocatore'];
+
+/** Ogni voce: [ruoli ammessi, funzione({pool, me, q, id})]. q = dati della richiesta. */
+export const routes = {
+  // --- segreteria ---
+  'GET /api/state': [STAFF, async ({ pool, q }) => {
+    const from = date(q.from), to = date(q.to);
+    if (to < from || R.add(from, 62) < to) throw bad('Periodo non valido.');
+    const [cfg, b, cash] = await Promise.all([config(pool),
+      pool.query(`SELECT ${COLS} FROM bookings WHERE date BETWEEN $1 AND $2 ORDER BY date, start_min, id`, [from, to]),
+      pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, sum(amount) AS sum FROM payments
+        WHERE (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to])]);
+    // Le annullate servono solo se c'è ancora denaro da restituire.
+    return { cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x)), cash: Object.fromEntries(cash.rows.map(r => [r.date, r.sum])) };
+  }],
+  'POST /api/check': [STAFF, async ({ pool, q }) => {
+    const cfg = await config(pool), f = readForm(cfg, q), d0 = date(q.date), weeks = int(q.weeks ?? 1, 1, 24, 'Numero di settimane');
+    const free = [], busy = [];
+    for (let i = 0; i < weeks; i++) {
+      const d = R.add(d0, i * 7);
+      if (cfg.closed.includes(d)) { busy.push({ date: d, why: 'Quel giorno il circolo è chiuso.' }); continue; }
+      const x = await findClash(pool, { ...f, date: d }, q.id || 0);
+      if (x) busy.push({ date: d, why: clashText(cfg, x) }); else free.push(d);
+    }
+    return { free, busy };
+  }],
+  'POST /api/bookings': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
+    const cfg = await config(c), f = readForm(cfg, q), g = f.type === 'gioco';
+    if (!Array.isArray(q.dates) || !q.dates.length || q.dates.length > 24) throw bad('Scegli il giorno.');
+    const dates = [...new Set(q.dates.map(date))].sort();
+    const name = text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
+    const base = { ...f, name, phone: phone(q.phone), price: g ? R.price(cfg, f.sport, f.cat, f.start, f.dur) : 0, pl: g ? players(name, readNp(q)) : [], series: dates.length > 1 ? randomUUID() : null };
+    const op = randomUUID(), out = [];
+    for (const d of dates) {
+      if (cfg.closed.includes(d)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
+      const x = await findClash(c, { ...f, date: d });
+      if (x) throw new Fail(409, clashText(cfg, x));
+      out.push(await insert(c, op, me, { ...base, date: d }));
+    }
+    return { b: out };
+  })],
+  'POST /api/bookings/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const cfg = await config(c), b = await lockBooking(c, +id, q.rev), f = readForm(cfg, q), g = f.type === 'gioco';
+    if (!R.live(b)) throw new Fail(409, 'Questa prenotazione è stata disdetta.');
+    f.date = date(q.date);
+    f.name = text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
+    f.phone = phone(q.phone);
+    const moved = b.date !== f.date || b.start !== f.start || b.court !== f.court;
+    if (cfg.closed.includes(f.date) && b.date !== f.date) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
+    const x = await findClash(c, f, b.id);
+    if (x) throw new Fail(409, clashText(cfg, x));
+    // Il prezzo già concordato resta, se non cambia nulla che lo determina.
+    const same = ['type', 'sport', 'cat', 'dur', 'start'].every(k => b[k] === f[k]);
+    f.price = !g ? 0 : same ? b.price : R.price(cfg, f.sport, f.cat, f.start, f.dur);
+    const np = g ? readNp(q) : 0, gone = b.pl.slice(np).find(p => p.paid);
+    if (gone) throw new Fail(409, `${gone.n} ha già pagato: prima segna la quota come non pagata.`);
+    f.pl = g ? players(f.name, np).map((p, i) => b.pl[i] ? { n: i ? b.pl[i].n : f.name, paid: b.pl[i].paid } : p) : [];
+    const op = randomUUID();
+    return { b: await change(c, op, me, moved ? 'spostata' : 'modificata', b, f), moved, op };
+  })],
+  'POST /api/bookings/:id/pay': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const b = await lockBooking(c, +id, q.rev), qs = R.shares(b), pl = structuredClone(b.pl);
+    const which = q.all ? pl.map((_, i) => i).filter(i => pl[i].paid < qs[i]) : [int(q.i, 0, pl.length - 1, 'Giocatore')];
+    for (const i of which) {
+      const now = q.all || q.paid ? qs[i] : 0, diff = now - pl[i].paid;
+      if (!diff) continue;
+      pl[i].paid = now;
+      await c.query('INSERT INTO payments (booking_id, player, amount, user_id) VALUES ($1,$2,$3,$4)', [b.id, i, diff, me.id]);
+    }
+    return { b: await change(c, randomUUID(), me, 'pagamento', b, { pl }) };
+  })],
+  'POST /api/bookings/:id/player': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
+    pl[i].n = text(q.n, 60, '') || 'Giocatore ' + (i + 1);
+    return { b: await change(c, randomUUID(), me, 'modificata', b, i ? { pl } : { pl, name: pl[0].n }) };
+  })],
+  'POST /api/bookings/:id/noshow': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const b = await lockBooking(c, +id, q.rev);
+    if (!R.live(b) || b.type !== 'gioco') throw new Fail(409, 'Questa prenotazione è stata disdetta.');
+    const st = b.st === 'assente' ? 'ok' : 'assente';
+    return { b: await change(c, randomUUID(), me, st === 'ok' ? 'presenti' : 'non presentati', b, { st }) };
+  })],
+  'POST /api/bookings/:id/cancel': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const b = await lockBooking(c, +id, q.rev), op = randomUUID();
+    if (b.st === 'annullata') throw new Fail(409, 'Questa prenotazione è già annullata.');
+    const all = q.following && b.series
+      ? (await c.query(`SELECT ${COLS} FROM bookings WHERE series = $1 AND date >= $2 AND st IN ('ok','assente') ORDER BY id FOR UPDATE`, [b.series, b.date])).rows : [b];
+    for (const x of all) await change(c, op, me, 'annullata', x, { st: 'annullata' });
+    return { n: all.length, op };
+  })],
+  // Ripristina uno spostamento o un annullamento appena fatto.
+  'POST /api/undo': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
+    if (!/^[0-9a-f-]{36}$/.test(q.op)) throw bad('Operazione non valida.');
+    const rows = (await c.query(`SELECT action, before, after FROM audit WHERE op = $1 AND user_id = $2 AND action IN ('spostata','modificata','annullata') ORDER BY booking_id`, [q.op, me.id])).rows;
+    if (!rows.length) throw new Fail(404, 'Non c’è nulla da ripristinare.');
+    const op = randomUUID(), cfg = await config(c);
+    for (const { before: o, after } of rows) {
+      const b = await lockBooking(c, o.id, after.rev);
+      const x = await findClash(c, o, o.id);
+      if (x) throw new Fail(409, 'Non si può ripristinare. ' + clashText(cfg, x));
+      const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st } = o;
+      await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, pl, st });
+    }
+    return { n: rows.length };
+  })],
+  'GET /api/bookings/:id/log': [STAFF, async ({ pool, id }) => ({
+    log: (await pool.query(`SELECT a.at, a.action, u.name AS who FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE booking_id = $1 ORDER BY a.id`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows,
+  })],
+  'POST /api/config': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const old = await config(c, 'FOR UPDATE'), r = R.setConfig(old, q.key, q.value);
+    if (r.error) throw bad(r.error);
+    await c.query('UPDATE config SET data = $1 WHERE id = 1', [r.cfg]);
+    await c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, 'impostazioni: ' + q.key, old, r.cfg]);
+    const n = q.key === 'close-add' ? (await c.query(`SELECT count(*) AS n FROM bookings WHERE date = $1 AND st IN ('ok','assente')`, [q.value])).rows[0].n : 0;
+    return { cfg: r.cfg, n };
+  })],
+
+  // --- accessi ---
+  'GET /api/users': [STAFF, async ({ pool, me }) => ({
+    users: (await pool.query(`SELECT ${USER} FROM users WHERE $1 OR role = 'giocatore' ORDER BY active DESC, role = 'giocatore', lower(name)`, [me.role === 'gestore'])).rows,
+  })],
+  'POST /api/users': [STAFF, async ({ pool, me, q }) => {
+    const u = readUser(q), login = text(q.login, 80, 'Scrivi il nome utente.').toLowerCase(), temp = A.tempPassword();
+    mayManage(me, u.role);
+    if (!/^[a-z0-9._@+-]{3,80}$/.test(login)) throw bad('Il nome utente deve avere almeno 3 caratteri: lettere, numeri, punto, trattino o un indirizzo email.');
+    const r = await pool.query(`INSERT INTO users (login, name, phone, role, cat, pass) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (login) DO NOTHING RETURNING ${USER}`,
+      [login, u.name, u.phone, u.role, u.cat, await A.hash(temp)]);
+    if (!r.rows[0]) throw new Fail(409, 'Questo nome utente è già in uso.');
+    return { user: r.rows[0], temp };
+  }],
+  'POST /api/users/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const old = await lockUser(c, me, id), u = readUser(q), active = q.active === true;
+    mayManage(me, u.role);
+    if (old.id === me.id && (u.role !== old.role || !active)) throw new Fail(409, 'Non puoi togliere l’accesso o cambiare ruolo a te stesso.');
+    if (!active) await c.query('DELETE FROM sessions WHERE user_id = $1', [old.id]);
+    return { user: (await c.query(`UPDATE users SET name=$2, phone=$3, role=$4, cat=$5, active=$6 WHERE id = $1 RETURNING ${USER}`, [old.id, u.name, u.phone, u.role, u.cat, active])).rows[0] };
+  })],
+  'POST /api/users/:id/reset': [STAFF, async ({ pool, me, id }) => {
+    const temp = A.tempPassword(), pass = await A.hash(temp);
+    return tx(pool, async c => {
+      const u = await lockUser(c, me, id);
+      if (u.id === me.id) throw new Fail(409, 'Per la tua password usa “Cambia password”.');
+      await c.query('UPDATE users SET pass = $2, must_change = true WHERE id = $1', [u.id, pass]);
+      await c.query('DELETE FROM sessions WHERE user_id = $1', [u.id]);
+      return { user: u, temp };
+    });
+  }],
+
+  // --- giocatore: degli altri vede solo gli orari occupati ---
+  'GET /api/play': [['giocatore'], async ({ pool, me }) => {
+    const cfg = await config(pool), t = R.today();
+    const r = await pool.query(`SELECT ${COLS} FROM bookings WHERE date >= $1 AND (user_id = $3 OR date <= $2) AND st <> 'annullata' ORDER BY date, start_min`, [t, R.add(t, cfg.adv), me.id]);
+    return { cfg, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
+      : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
+  }],
+  'POST /api/play': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const cfg = await config(c), f = readForm(cfg, { ...q, type: 'gioco', cat: me.cat }), t = R.today();
+    f.date = date(q.date);
+    if (!R.playerDurations(cfg, f.sport).includes(f.dur)) throw bad('Durata non disponibile.');
+    if (f.date > R.add(t, cfg.adv)) throw bad(`Puoi prenotare fino a ${cfg.adv} giorni prima.`);
+    if (R.instant(f.date, f.start) <= Date.now()) throw bad('Quest’ora è già passata.');
+    if (cfg.closed.includes(f.date)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
+    const np = pick(q.np, R.SPORTS[f.sport].pl, 'Numero di giocatori');
+    if (await findClash(c, f)) throw new Fail(409, 'Qualcuno ha appena prenotato questo campo. Scegline un altro.');
+    return { b: { ...await insert(c, randomUUID(), me, { ...f, name: me.name, phone: me.phone, by: me.id, price: R.price(cfg, f.sport, me.cat, f.start, f.dur), pl: players(me.name, np) }), mine: true } };
+  })],
+  'POST /api/play/:id/cancel': [['giocatore'], async ({ pool, me, q, id }) => tx(pool, async c => {
+    const cfg = await config(c), b = await lockBooking(c, +id);
+    if (b.by !== me.id) throw new Fail(404, 'Prenotazione non trovata.');
+    if (b.st !== 'ok') throw new Fail(409, 'Questa prenotazione è già stata disdetta.');
+    if (R.instant(b.date, b.start) <= Date.now()) throw new Fail(409, 'L’ora è già iniziata: chiama la segreteria.');
+    const late = R.isLate(cfg, b);
+    // Chi ha visto "gratuita" non deve trovarsi addebitata la quota perché il termine è scaduto nel frattempo.
+    if (late && q.late !== true) throw new Fail(409, `Mancano ormai meno di ${cfg.free} ore: la quota resterebbe da pagare. Riprova se vuoi disdire comunque.`);
+    await change(c, randomUUID(), me, late ? 'disdetta tardiva' : 'disdetta', b, { st: late ? 'tardiva' : 'annullata' });
+    return { late };
+  })],
+
+  'POST /api/password': [ALL, async ({ pool, me, q, token }) => {
+    const u = (await pool.query('SELECT pass FROM users WHERE id = $1', [me.id])).rows[0], next = password(q.next);
+    if (!await A.verify(String(q.current ?? '').slice(0, 200), u.pass)) throw bad('La password attuale non è corretta.');
+    if (q.current === next) throw bad('Scegli una password diversa da quella attuale.');
+    const pass = await A.hash(next);
+    return tx(pool, async c => {
+      await c.query('UPDATE users SET pass = $2, must_change = false WHERE id = $1', [me.id, pass]);
+      await c.query('DELETE FROM sessions WHERE user_id = $1', [me.id]);
+      return { cookie: await A.openSession(c, me.id) };
+    });
+  }],
+};

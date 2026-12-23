@@ -1,0 +1,117 @@
+// Regole del circolo, usate sia dal server sia dalle pagine.
+// Date: testo "AAAA-MM-GG". Ore: minuti dalla mezzanotte. Importi: centesimi.
+export const SLOT = 30;
+export const TZ = 'Europe/Rome';
+export const COURTS = [
+  { id: 't1', n: 'Tennis 1', sp: ['tennis'] }, { id: 't2', n: 'Tennis 2', sp: ['tennis'] },
+  { id: 'm1', n: 'Multisport 1', sp: ['tennis', 'calcio'] }, { id: 'm2', n: 'Multisport 2', sp: ['tennis', 'calcio'] },
+  { id: 'p1', n: 'Padel 1', sp: ['padel'] }, { id: 'p2', n: 'Padel 2', sp: ['padel'] }, { id: 'p3', n: 'Padel 3', sp: ['padel'] },
+  { id: 's1', n: 'Squash', sp: ['squash'] },
+];
+export const SPORTS = {
+  tennis: { n: 'Tennis', pl: [2, 4] }, padel: { n: 'Padel', pl: [4, 2] },
+  calcio: { n: 'Calcio a 5', pl: [10] }, squash: { n: 'Squash', pl: [2] },
+};
+export const TYPES = { gioco: 'Prenotazione', lezione: 'Lezione', torneo: 'Torneo', manutenzione: 'Manutenzione' };
+export const ROLES = { gestore: 'Gestore', segreteria: 'Segreteria', giocatore: 'Giocatore' };
+export const CATS = { socio: 'Socio', esterno: 'Esterno' };
+
+// Valori di partenza: durate decise da Luca, tutto il resto è di esempio finché il gestore non lo conferma.
+export const defaultConfig = () => ({
+  name: 'Circolo di prova', checked: false,
+  open: 480, close: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
+  courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
+  sp: {
+    tennis: { dur: 60, ext: true, gs: 14, ge: 20, ss: 18, se: 24, l: 4 },
+    padel: { dur: 90, ext: false, gs: 32, ge: 40, ss: 40, se: 52, l: 4 },
+    calcio: { dur: 90, ext: true, gs: 70, ge: 80, ss: 85, se: 100, l: 8 },
+    squash: { dur: 60, ext: false, gs: 10, ge: 14, ss: 12, se: 16, l: 0 },
+  },
+});
+
+export const court = id => COURTS.find(c => c.id === id);
+
+// ---------- date e ore ----------
+const p2 = n => String(n).padStart(2, '0');
+export const hm = m => p2(Math.floor(m / 60)) + ':' + p2(m % 60);
+export const day = k => new Date(k + 'T12:00:00Z');
+export const isDate = k => typeof k === 'string' && /^20\d\d-\d\d-\d\d$/.test(k) && !isNaN(day(k)) && day(k).toISOString().slice(0, 10) === k;
+export const add = (k, n) => { const d = day(k); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const wall = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** Data e minuti segnati dall'orologio del circolo in un dato istante. */
+export function clock(t = Date.now()) {
+  const p = Object.fromEntries(wall.formatToParts(t).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, min: +p.hour * 60 + +p.minute };
+}
+export const today = () => clock().date;
+/** Istante (ms) che corrisponde a data e ora del circolo, con ora legale e solare. */
+export function instant(date, min) {
+  const [y, m, d] = date.split('-').map(Number), goal = Date.UTC(y, m - 1, d, 0, min);
+  let t = goal;
+  for (let i = 0; i < 2; i++) {
+    const c = clock(t), [cy, cm, cd] = c.date.split('-').map(Number);
+    t += goal - Date.UTC(cy, cm - 1, cd, 0, c.min);
+  }
+  return t;
+}
+export const isLate = (cfg, b, now = Date.now()) => instant(b.date, b.start) - now < cfg.free * 36e5;
+
+// ---------- prezzi e quote ----------
+export function price(cfg, sport, cat, start, dur) {
+  const r = cfg.sp[sport], e = r[(start >= cfg.sera ? 's' : 'g') + (cat === 'socio' ? 's' : 'e')];
+  return Math.round(e * 100 * dur / r.dur / 50) * 50 + (start + dur > cfg.luci ? Math.round(r.l * 100) : 0);
+}
+export const split = (tot, n) => { const q = Math.floor(tot / n); return Array.from({ length: n }, (_, i) => q + (i < tot - q * n ? 1 : 0)); };
+/** Quota di ciascun giocatore. Una prenotazione annullata non costa nulla. */
+export const shares = b => b.type !== 'gioco' || !b.pl.length ? [] : split(b.st === 'annullata' ? 0 : b.price, b.pl.length);
+export const due = b => shares(b).reduce((s, q, i) => s + Math.max(0, q - b.pl[i].paid), 0);
+export const refund = b => shares(b).reduce((s, q, i) => s + Math.max(0, b.pl[i].paid - q), 0);
+
+/** Una prenotazione disdetta, in tempo o in ritardo, lascia libero il campo. */
+export const live = b => b.st === 'ok' || b.st === 'assente';
+export const clash = (bs, c, date, a, z, skip) => bs.find(b => b.id !== skip && live(b) && b.court === c && b.date === date && b.start < z && b.start + b.dur > a);
+
+/** Durate che il giocatore può scegliere da solo. */
+export const playerDurations = (cfg, sport) => (cfg.sp[sport].ext ? [0, 30, 60, 90] : [0]).map(x => cfg.sp[sport].dur + x);
+
+/** Perché quell'orario non è ammesso, oppure ''. Non guarda le altre prenotazioni. */
+export function timeProblem(cfg, { type, sport, start, dur }) {
+  if (start % SLOT || dur % SLOT || dur < SLOT) return 'Orari e durate vanno di 30 in 30 minuti.';
+  if (start < cfg.open || start + dur > cfg.close) return `Il circolo è aperto dalle ${hm(cfg.open)} alle ${hm(cfg.close)}.`;
+  if (type === 'gioco' && dur < cfg.sp[sport].dur) return `La durata minima per ${SPORTS[sport].n.toLowerCase()} è ${cfg.sp[sport].dur} minuti.`;
+  return '';
+}
+
+/** Applica una modifica alle impostazioni. Restituisce {cfg} oppure {error}. */
+export function setConfig(cfg, key, value) {
+  const [a, b] = String(key).split('.'), next = structuredClone(cfg), own = (o, k) => Object.hasOwn(o, k);
+  const text = v => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 40;
+  const num = v => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  if (key === 'name' || (a === 'courts' && court(b))) {
+    if (!text(value)) return { error: 'Scrivi un nome, al massimo 40 caratteri.' };
+    if (key === 'name') next.name = value.trim(); else next.courts[b] = value.trim();
+  } else if (key === 'checked') next.checked = value === true;
+  else if (['open', 'close', 'sera', 'luci'].includes(key)) {
+    if (!num(value) || value % SLOT || value > 1440) return { error: 'Gli orari vanno di 30 in 30 minuti.' };
+    next[key] = value;
+    if (next.close <= next.open) return { error: 'La chiusura deve essere dopo l’apertura.' };
+  } else if (key === 'adv') {
+    if (!num(value) || value > 60 || value % 1) return { error: 'L’anticipo va da 0 a 60 giorni.' };
+    next.adv = value;
+  } else if (key === 'free') {
+    if (!num(value) || value > 720 || value % 1) return { error: 'La disdetta gratuita va da 0 a 720 ore.' };
+    next.free = value;
+  } else if (key === 'close-add' || key === 'close-del') {
+    if (!isDate(value)) return { error: 'Scegli un giorno valido.' };
+    next.closed = next.closed.filter(k => k !== value);
+    if (key === 'close-add') next.closed = [...next.closed, value].sort();
+  } else if (a === 'sp' && own(SPORTS, b)) {
+    const k = key.split('.')[2];
+    if (k === 'ext') { if (typeof value !== 'boolean') return { error: 'Valore non valido.' }; }
+    else if (k === 'dur') { if (!num(value) || value < SLOT || value % SLOT || value > 480) return { error: 'La durata deve essere un multiplo di 30 minuti.' }; }
+    else if (['gs', 'ge', 'ss', 'se', 'l'].includes(k)) { if (!num(value) || value > 10000) return { error: 'Inserisci un importo valido.' }; value = Math.round(value * 100) / 100; }
+    else return { error: 'Impostazione sconosciuta.' };
+    next.sp[b][k] = value;
+  } else return { error: 'Impostazione sconosciuta.' };
+  return { cfg: next };
+}
