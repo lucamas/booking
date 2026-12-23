@@ -90,6 +90,15 @@ CREATE TABLE people (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX people_cf ON people (cf) WHERE cf <> '';
+`, `
+ALTER TABLE people
+  ADD COLUMN address text NOT NULL DEFAULT '',
+  ADD COLUMN cap text NOT NULL DEFAULT '',
+  ADD COLUMN city text NOT NULL DEFAULT '',
+  ADD COLUMN prov text NOT NULL DEFAULT '';
+-- Se la persona viene eliminata la prenotazione resta, con il nome scritto allora.
+ALTER TABLE bookings ADD COLUMN person_id int REFERENCES people ON DELETE SET NULL;
+CREATE INDEX ON bookings (person_id) WHERE person_id IS NOT NULL;
 `];
 
 export function connect(url) {

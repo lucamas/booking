@@ -234,9 +234,36 @@ test('luoghi: il comune di allora prima di quello di oggi, e gli Stati esteri', 
   assert.equal((await find('samone')).filter(p => p.exact).length, 2);
 });
 
+test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, eliminazione senza perdere la prenotazione', async () => {
+  const add = async o => (await desk('/api/people', { surname: 'Longhi', name: 'Ada', phone: '333 000 1111', ...o })).person;
+  assert.equal((await desk('/api/people', { surname: 'A', name: 'B', prov: '1x' })).status, 400);
+  let p = await add({ address: 'Via  Roma 1', cap: '24121', city: 'Bergamo', prov: 'bg' });
+  assert.deepEqual([p.address, p.cap, p.city, p.prov], ['Via Roma 1', '24121', 'Bergamo', 'BG']);
+  const w = R.add(D, 40), row = async id => (await state(w, w)).b.find(x => x.id === id), f = form({ date: w, start: 600, person: p.id, name: 'altro', phone: p.phone });
+  let { b: [b] } = await desk('/api/bookings', f);
+  assert.equal(b.name, 'Longhi Ada'); assert.equal(b.pl[0].n, 'Longhi Ada'); assert.equal(b.person, p.id);
+  assert.equal((await desk('/api/bookings', { ...f, start: 900, person: 999999 })).status, 409);
+  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true })).b;
+  // Una correzione alla scheda arriva alla prenotazione, senza toccare i pagamenti.
+  p = (await desk('/api/people/' + p.id, { ...p, surname: 'Longo', phone: '333 000 2222' })).person;
+  b = await row(b.id);
+  assert.equal(b.name, 'Longo Ada'); assert.equal(b.phone, '333 000 2222'); assert.equal(b.pl[0].paid, 800);
+  // Annullata, persona eliminata, poi ripristinata: torna senza collegamento.
+  const c = await desk(`/api/bookings/${b.id}/cancel`, { rev: b.rev });
+  assert.equal((await desk(`/api/people/${p.id}/delete`, { rev: p.rev })).status, 200);
+  assert.equal((await desk('/api/undo', { op: c.op })).status, 200);
+  b = await row(b.id);
+  assert.equal(b.name, 'Longo Ada'); assert.equal(b.person, null);
+  // Cambiare a mano il primo nome scioglie il collegamento.
+  const q = await add(), { b: [d] } = await desk('/api/bookings', { ...f, start: 900, person: q.id });
+  assert.equal((await desk(`/api/bookings/${d.id}/player`, { rev: d.rev, i: 1, n: 'Ospite' })).b.person, q.id);
+  assert.equal((await desk(`/api/bookings/${d.id}/player`, { rev: d.rev + 1, i: 0, n: 'Altra' })).b.person, null);
+  assert.equal((await anna('/api/people/' + q.id)).status, 403);
+});
+
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
-  await pool.query('DROP TABLE people; DELETE FROM schema_version WHERE v = 2');
+  await pool.query('ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);

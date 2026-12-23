@@ -101,9 +101,11 @@ footer{padding:0 max(16px,2.5vw) 32px;font-size:14px;color:var(--mut)}footer .ro
 /* accesso e intestazione */
 header .who{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 header .who button{background:none;color:#fff;border-color:rgb(255 255 255/.6)}header .who button:hover{border-color:var(--ball)}
-header .who .gear{position:relative;display:grid;place-items:center;width:44px;padding:0}
-header .who .gear[aria-pressed=true]{background:var(--ball);border-color:var(--ball);color:#151a24}
-.gear.todo::after{content:"";position:absolute;top:-5px;right:-5px;width:13px;height:13px;border-radius:50%;background:var(--ball);border:2px solid var(--blue)}
+header nav{display:flex;gap:8px;margin-right:auto}header nav:empty{display:none}
+header .ic{position:relative;display:grid;place-items:center;width:44px;padding:0;background:none;color:#fff;border-color:transparent}
+header .ic:hover{border-color:var(--ball)}
+header .ic[aria-current]{background:var(--ball);border-color:var(--ball);color:#151a24}
+.ic.todo::after{content:"";position:absolute;top:-3px;right:-3px;width:13px;height:13px;border-radius:50%;background:var(--ball);border:2px solid var(--blue)}
 .login{max-width:400px;margin:6vh auto;display:grid;gap:16px}
 .login .err:empty{display:none}
 .note{background:var(--pan);border-left:4px solid var(--act);border-radius:0 10px 10px 0;padding:12px 16px;margin-bottom:16px}
@@ -115,6 +117,8 @@ header .who .gear[aria-pressed=true]{background:var(--ball);border-color:var(--b
 #p-list div{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:44px;padding:8px 12px;cursor:pointer}
 #p-list div:hover,#p-list [aria-selected=true]{background:var(--pan)}#p-list [aria-selected=true]{box-shadow:inset 3px 0 0 var(--act)}
 #p-list small{color:var(--mut);white-space:nowrap}
+.town{display:grid;grid-template-columns:5.5em minmax(0,1fr) 4.5em;gap:12px}.up{text-transform:uppercase}
+#f-who:not(:empty){margin-top:4px}
 .cf{letter-spacing:.06em;font-weight:600!important;text-transform:uppercase}
 #perr:not(:empty){margin-bottom:14px}
 button.link{border:0;background:none;padding:0 4px;min-height:32px;color:var(--act);text-decoration:underline;font-size:inherit}
@@ -123,4 +127,4 @@ button.link{border:0;background:none;padding:0 4px;min-height:32px;color:var(--a
 .log{margin:8px 0 0;padding:0;list-style:none;font-size:14px;color:var(--mut)}
 details{margin-top:16px}summary{cursor:pointer;font-weight:600;min-height:32px}
 [hidden]{display:none!important}
-@media(max-width:600px){header .who{width:100%;justify-content:space-between}}
+@media(max-width:600px){header h1{flex:1}header nav{margin:0}header .who{width:100%;justify-content:space-between}}
