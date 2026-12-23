@@ -1,0 +1,23 @@
+# Versione di sviluppo su Render, solo piani gratuiti.
+# Il database è su Neon (Francoforte), il cui piano gratuito non scade.
+services:
+  - type: web
+    name: booking-sviluppo
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false # stringa di connessione di Neon: si scrive solo su Render
+      # Password del primo accesso (almeno 10 caratteri): si scrive solo su Render.
+      - key: ADMIN_PASSWORD
+        sync: false

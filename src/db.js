@@ -1,0 +1,107 @@
+import pg from 'pg';
+import { defaultConfig } from '../public/rules.js';
+
+pg.types.setTypeParser(1082, v => v); // le date restano "AAAA-MM-GG"
+pg.types.setTypeParser(20, Number); // bigint: gli importi in centesimi stanno comodamente in un numero
+
+// Ogni voce si applica una volta sola, in ordine. Non modificare quelle già pubblicate: aggiungerne di nuove.
+const MIGRATIONS = [`
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+CREATE TABLE users (
+  id serial PRIMARY KEY,
+  login text NOT NULL UNIQUE,
+  name text NOT NULL,
+  phone text NOT NULL DEFAULT '',
+  role text NOT NULL CHECK (role IN ('gestore','segreteria','giocatore')),
+  cat text NOT NULL DEFAULT 'socio' CHECK (cat IN ('socio','esterno')),
+  pass text NOT NULL,
+  must_change boolean NOT NULL DEFAULT true,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sessions (
+  token_hash text PRIMARY KEY,
+  user_id int NOT NULL REFERENCES users ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL
+);
+CREATE TABLE config (id int PRIMARY KEY CHECK (id = 1), data jsonb NOT NULL);
+CREATE TABLE bookings (
+  id serial PRIMARY KEY,
+  court text NOT NULL,
+  sport text NOT NULL,
+  date date NOT NULL,
+  start_min int NOT NULL CHECK (start_min >= 0 AND start_min % 30 = 0),
+  dur int NOT NULL CHECK (dur >= 30 AND dur % 30 = 0),
+  type text NOT NULL CHECK (type IN ('gioco','lezione','torneo','manutenzione')),
+  name text NOT NULL,
+  phone text NOT NULL DEFAULT '',
+  cat text NOT NULL CHECK (cat IN ('socio','esterno')),
+  price int NOT NULL CHECK (price >= 0),
+  pl jsonb NOT NULL,
+  st text NOT NULL DEFAULT 'ok' CHECK (st IN ('ok','assente','tardiva','annullata')),
+  series text,
+  user_id int REFERENCES users,
+  rev int NOT NULL DEFAULT 1,
+  CHECK (start_min + dur <= 1440),
+  -- Il database stesso rifiuta due prenotazioni sovrapposte sullo stesso campo.
+  CONSTRAINT no_overlap EXCLUDE USING gist (
+    court WITH =, date WITH =, int4range(start_min, start_min + dur) WITH &&
+  ) WHERE (st IN ('ok','assente'))
+);
+CREATE INDEX ON bookings (date);
+CREATE INDEX ON bookings (series) WHERE series IS NOT NULL;
+CREATE INDEX ON bookings (user_id) WHERE user_id IS NOT NULL;
+CREATE TABLE payments (
+  id serial PRIMARY KEY,
+  booking_id int NOT NULL REFERENCES bookings,
+  player int NOT NULL,
+  amount int NOT NULL,
+  at timestamptz NOT NULL DEFAULT now(),
+  user_id int NOT NULL REFERENCES users
+);
+CREATE INDEX ON payments (at);
+CREATE TABLE audit (
+  id serial PRIMARY KEY,
+  op uuid NOT NULL,
+  at timestamptz NOT NULL DEFAULT now(),
+  user_id int REFERENCES users,
+  action text NOT NULL,
+  booking_id int REFERENCES bookings,
+  before jsonb,
+  after jsonb
+);
+CREATE INDEX ON audit (booking_id);
+CREATE INDEX ON audit (op);
+`];
+
+export function connect(url) {
+  const pool = new pg.Pool({ connectionString: url, max: 8 });
+  pool.on('error', e => console.error('Connessione al database persa:', e.message));
+  return pool;
+}
+
+export async function tx(pool, fn) {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    const r = await fn(c);
+    await c.query('COMMIT');
+    return r;
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally { c.release(); }
+}
+
+export async function migrate(pool) {
+  await tx(pool, async c => {
+    await c.query('SELECT pg_advisory_xact_lock(727001)');
+    await c.query('CREATE TABLE IF NOT EXISTS schema_version (v int NOT NULL)');
+    const v = (await c.query('SELECT coalesce(max(v), 0) AS v FROM schema_version')).rows[0].v;
+    for (let i = v; i < MIGRATIONS.length; i++) {
+      await c.query(MIGRATIONS[i]);
+      await c.query('INSERT INTO schema_version VALUES ($1)', [i + 1]);
+    }
+    await c.query('INSERT INTO config VALUES (1, $1) ON CONFLICT DO NOTHING', [defaultConfig()]);
+  });
+}

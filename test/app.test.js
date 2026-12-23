@@ -1,0 +1,177 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { connect, migrate } from '../src/db.js';
+import { createApp, firstUser } from '../src/server.js';
+import * as R from '../public/rules.js';
+
+const url = process.env.TEST_DATABASE_URL;
+if (!url || !/test/.test(new URL(url).pathname)) throw new Error('Imposta TEST_DATABASE_URL su un database con "test" nel nome: i test lo svuotano.');
+
+let pool, server, base, boss, desk, anna, marco;
+const client = () => {
+  let cookie = '';
+  const c = async (path, body, headers = {}) => {
+    const r = await fetch(base + path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { cookie, 'x-app': '1', ...headers } });
+    const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    return { status: r.status, ...await r.json() };
+  };
+  c.cookie = () => cookie; c.setCookie = v => { cookie = v; };
+  return c;
+};
+async function enter(login, temp, next) {
+  const c = client();
+  assert.equal((await c('/api/login', { login, password: temp })).status, 200);
+  assert.equal((await c('/api/password', { current: temp, next })).status, 200);
+  return c;
+}
+const D = R.add(R.today(), 5);
+const form = o => ({ type: 'gioco', court: 'p1', sport: 'padel', date: D, dates: [o?.date ?? D], start: 600, dur: 90, cat: 'socio', name: 'Rossi', np: 4, ...o });
+const state = async (from = D, to = D) => (await desk(`/api/state?from=${from}&to=${to}`));
+
+before(async () => {
+  pool = connect(url);
+  await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
+  await migrate(pool); await migrate(pool);
+  await firstUser(pool, 'capo', 'provvisoria-1');
+  await firstUser(pool, 'altro', 'provvisoria-1');
+  server = createApp(pool).listen(0); await new Promise(r => server.once('listening', r));
+  base = 'http://127.0.0.1:' + server.address().port;
+  boss = await enter('capo', 'provvisoria-1', 'password-del-capo');
+  const mk = async (login, role, cat = 'socio') => { const r = await boss('/api/users', { login, name: login, role, cat }); assert.equal(r.status, 200); return enter(login, r.temp, 'password-' + login); };
+  desk = await mk('segreteria', 'segreteria'); anna = await mk('anna', 'giocatore'); marco = await mk('marco', 'giocatore', 'esterno');
+});
+after(async () => { server.closeAllConnections(); server.close(); await pool.end(); });
+
+test('ora del circolo, anche nei giorni del cambio d’ora', () => {
+  assert.equal(new Date(R.instant('2026-07-01', 600)).toISOString(), '2026-07-01T08:00:00.000Z');
+  assert.equal(new Date(R.instant('2026-12-23', 600)).toISOString(), '2026-12-23T09:00:00.000Z');
+  assert.equal(new Date(R.instant('2027-03-28', 600)).toISOString(), '2027-03-28T08:00:00.000Z');
+  assert.equal(new Date(R.instant('2027-03-28', 60)).toISOString(), '2027-03-28T00:00:00.000Z');
+});
+
+test('accesso: serve la password, il primo utente è uno solo, i ruoli contano', async () => {
+  const c = client();
+  assert.equal((await c('/api/state?from=' + D + '&to=' + D)).status, 401);
+  assert.equal((await c('/api/login', { login: 'capo', password: 'sbagliata' })).status, 401);
+  assert.equal((await c('/api/login', { login: 'altro', password: 'provvisoria-1' })).status, 401);
+  assert.equal((await anna('/api/state?from=' + D + '&to=' + D)).status, 403);
+  assert.equal((await anna('/api/bookings', form())).status, 403);
+  assert.equal((await desk('/api/config', { key: 'open', value: 0 })).status, 403);
+  assert.equal((await desk('/api/users', { login: 'xxx', name: 'x', role: 'gestore', cat: 'socio' })).status, 403);
+  assert.equal((await desk('/api/bookings', form(), { 'x-app': '' })).status, 403);
+});
+
+test('password provvisoria: non si fa altro finché non si cambia; disattivare chiude la sessione', async () => {
+  const r = await desk('/api/users', { login: 'nuovo', name: 'Nuovo', role: 'giocatore', cat: 'socio' }), c = client();
+  await c('/api/login', { login: 'nuovo', password: r.temp });
+  assert.equal((await c('/api/play')).status, 403);
+  assert.equal((await c('/api/password', { current: r.temp, next: 'corta' })).status, 400);
+  assert.equal((await c('/api/password', { current: r.temp, next: 'abbastanza-lunga' })).status, 200);
+  assert.equal((await c('/api/play')).status, 200);
+  assert.equal((await desk('/api/users/' + r.user.id, { ...r.user, active: false })).status, 200);
+  assert.equal((await c('/api/play')).status, 401);
+});
+
+test('troppi tentativi sbagliati vengono fermati', async () => {
+  const c = client(); let r;
+  for (let i = 0; i < 9; i++) r = await c('/api/login', { login: 'vittima', password: 'x' });
+  assert.equal(r.status, 429);
+});
+
+test('venti richieste nello stesso istante: una sola prenotazione', async () => {
+  const f = { court: 'p3', sport: 'padel', date: D, start: 720, dur: 90, np: 4 };
+  const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => i % 2 ? anna('/api/play', f) : desk('/api/bookings', form({ court: 'p3', start: 750 }))));
+  assert.equal(rs.filter(r => r.status === 200).length, 1);
+  assert.ok(rs.every(r => [200, 409].includes(r.status)));
+});
+
+test('campo multisport: il calcio occupa il tennis, e i minimi di durata valgono', async () => {
+  assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'calcio', start: 600, np: 10 }))).status, 200);
+  assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'tennis', start: 660, dur: 60, np: 2 }))).status, 409);
+  assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'tennis', start: 690, dur: 60, np: 2 }))).status, 200);
+  assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'calcio', start: 750, dur: 60, np: 10 }))).status, 400);
+  assert.equal((await desk('/api/bookings', form({ court: 't1', sport: 'padel' }))).status, 400);
+  assert.equal((await desk('/api/bookings', form({ start: 615 }))).status, 400);
+});
+
+test('quote, incassi e restituzioni tornano al centesimo', async () => {
+  const cash = async () => Object.values((await state(R.today(), R.today())).cash)[0] || 0, c0 = await cash();
+  let { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 600 }));
+  assert.equal(b.price, 3200);
+  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true })).b;
+  assert.equal(R.due(b), 2400); assert.equal(await cash() - c0, 800);
+  // Spostata alla sera costa di più: chi ha già pagato deve la differenza.
+  const m = await desk('/api/bookings/' + b.id, form({ rev: b.rev, court: 'p2', start: 1140 }));
+  assert.equal(m.b.price, 4400); assert.equal(R.due(m.b), 3600);
+  assert.equal((await desk('/api/bookings/' + b.id, form({ rev: b.rev, court: 'p2', start: 600 }))).status, 409, 'copia vecchia rifiutata');
+  assert.equal((await desk('/api/undo', { op: m.op })).status, 200);
+  b = (await state()).b.find(x => x.id === b.id);
+  assert.equal(b.price, 3200); assert.equal(b.start, 600);
+  // Annullata dopo il pagamento: la quota resta visibile finché non viene restituita.
+  await desk(`/api/bookings/${b.id}/cancel`, { rev: b.rev });
+  b = (await state()).b.find(x => x.id === b.id);
+  assert.equal(R.refund(b), 800);
+  await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true });
+  assert.equal(await cash(), c0);
+  assert.equal((await state()).b.find(x => x.id === b.id), undefined);
+});
+
+test('chi ha pagato non sparisce riducendo i giocatori', async () => {
+  let { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 900 }));
+  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 3, paid: true })).b;
+  assert.equal((await desk('/api/bookings/' + b.id, form({ rev: b.rev, court: 'p2', start: 900, np: 2 }))).status, 409);
+});
+
+test('prenotazione fissa: salta le date occupate, si annulla e si ripristina insieme', async () => {
+  const w = R.add(D, 14), f = form({ court: 't2', sport: 'tennis', dur: 60, np: 2, start: 1080 });
+  await desk('/api/bookings', { ...f, dates: [w] });
+  const k = await desk('/api/check', { ...f, weeks: 4 });
+  assert.equal(k.free.length, 3); assert.equal(k.busy[0].date, w);
+  const s = await desk('/api/bookings', { ...f, dates: k.free });
+  assert.equal(s.b.length, 3);
+  const r = await desk(`/api/bookings/${s.b[1].id}/cancel`, { rev: 1, following: true });
+  assert.equal(r.n, 2);
+  assert.equal((await desk('/api/undo', { op: r.op })).n, 2);
+  assert.equal((await desk('/api/bookings', { ...f, dates: [k.free[1]] })).status, 409);
+});
+
+test('giocatore: vede solo orari occupati, paga la sua tariffa, rispetta i limiti', async () => {
+  const f = { court: 's1', sport: 'squash', date: D, start: 600, dur: 60, np: 2 };
+  const r = await marco('/api/play', { ...f, cat: 'socio', price: 1, name: 'Altro' });
+  assert.equal(r.b.price, 1400); assert.equal(r.b.name, 'marco');
+  const seen = (await anna('/api/play')).b.find(b => b.id === 'x' + r.b.id);
+  assert.deepEqual(Object.keys(seen).sort(), ['court', 'date', 'dur', 'id', 'st', 'start']);
+  assert.equal((await anna(`/api/play/${r.b.id}/cancel`, {})).status, 404);
+  assert.equal((await anna('/api/play', { ...f, start: 720, dur: 90 })).status, 400, 'squash non allungabile');
+  assert.equal((await anna('/api/play', { ...f, date: R.add(R.today(), 15) })).status, 400);
+  assert.equal((await anna('/api/play', { ...f, date: R.add(R.today(), -1) })).status, 400);
+  assert.equal((await marco(`/api/play/${r.b.id}/cancel`, {})).late, false);
+});
+
+test('disdetta tardiva: libera il campo ma la quota resta dovuta', async () => {
+  await boss('/api/config', { key: 'free', value: 720 });
+  const f = { court: 's1', sport: 'squash', date: D, start: 900, dur: 60, np: 2 }, r = await anna('/api/play', f);
+  assert.equal((await anna(`/api/play/${r.b.id}/cancel`, { late: false })).status, 409);
+  assert.equal((await anna(`/api/play/${r.b.id}/cancel`, { late: true })).late, true);
+  assert.equal((await marco('/api/play', f)).status, 200);
+  assert.equal(R.due((await state()).b.find(b => b.id === r.b.id)), 1000);
+  await boss('/api/config', { key: 'free', value: 24 });
+});
+
+test('impostazioni: valori sbagliati rifiutati, chiusure rispettate', async () => {
+  for (const [key, value] of [['open', 1380], ['open', 485], ['sp.padel.gs', -1], ['sp.padel.gs', null], ['sp.__proto__.dur', 60], ['courts.zz', 'x'], ['boh', 1]])
+    assert.equal((await boss('/api/config', { key, value })).status, 400, key);
+  const x = R.add(D, 3);
+  await boss('/api/config', { key: 'close-add', value: x });
+  assert.equal((await desk('/api/bookings', form({ dates: [x] }))).status, 409);
+  assert.equal((await anna('/api/play', { court: 's1', sport: 'squash', date: x, start: 600, dur: 60, np: 2 })).status, 409);
+});
+
+test('se non è cambiato nulla il calendario non viene riletto, altrimenti sì', async () => {
+  const p = `/api/state?from=${D}&to=${D}`, a = await desk(p), g = await anna('/api/play');
+  assert.deepEqual(await desk(p + '&v=' + a.v), { status: 200, same: true });
+  assert.deepEqual(await anna('/api/play?v=' + g.v), { status: 200, same: true });
+  assert.equal((await desk('/api/bookings', form({ court: 'p1', start: 1200 }))).status, 200);
+  assert.ok((await desk(p + '&v=' + a.v)).b.length > a.b.length);
+  assert.ok((await anna('/api/play?v=' + g.v)).b);
+});
