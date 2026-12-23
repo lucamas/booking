@@ -261,9 +261,55 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   assert.equal((await anna('/api/people/' + q.id)).status, 403);
 });
 
+test('scadenza della tessera', () => {
+  assert.equal(R.cardEnd('2026-12-23', 12), '2027-12-22');
+  assert.equal(R.cardEnd('2027-01-01', 12), '2027-12-31');
+  assert.equal(R.cardEnd('2028-02-29', 12), '2029-02-28');
+  assert.equal(R.cardEnd('2027-01-31', 1), '2027-02-28');
+  assert.equal(R.cardEnd('2027-03-01', 1), '2027-03-31');
+});
+
+test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna frequentatore', async () => {
+  const t0 = R.today(), cash = async () => Object.values((await state(t0, t0)).cash)[0] || 0, c0 = await cash();
+  const add = async name => (await desk('/api/people', { surname: 'Tesserato', name })).person, get = async id => (await desk('/api/people/' + id)).person;
+  assert.equal((await desk('/api/card-types', { name: 'Adulto', price: 12000, months: 12 })).status, 403);
+  for (const bad of [{ name: '' }, { price: -1 }, { price: 1.5 }, { months: 0 }, { months: 61 }]) assert.equal((await boss('/api/card-types', { name: 'Adulto', price: 12000, months: 12, ...bad })).status, 400);
+  const { type } = await boss('/api/card-types', { name: 'Adulto', price: 12000, months: 12 });
+  const p = await add('Uno'), sale = o => { const s = o?.start ?? t0; return { person: p.id, type: type.id, start: s, price: 12000, end: R.cardEnd(s, 12), ...o }; };
+  assert.equal(p.card, null);
+  assert.equal((await anna('/api/memberships', sale())).status, 403);
+  assert.equal((await desk('/api/memberships', sale({ price: 1 }))).status, 409, 'costo diverso da quello visto');
+  assert.equal((await desk('/api/memberships', sale({ start: R.add(t0, -400) }))).status, 400, 'già scaduta');
+  // Due vendite nello stesso istante: una sola tessera, un solo incasso.
+  const rs = await Promise.all([1, 2, 3, 4].map(() => desk('/api/memberships', sale())));
+  assert.deepEqual(rs.map(r => r.status).sort(), [200, 409, 409, 409]);
+  const m = rs.find(r => r.status === 200).card, end = R.cardEnd(t0, 12);
+  assert.equal((await get(p.id)).card, end); assert.equal(await cash() - c0, 12000);
+  // Il rinnovo parte dal giorno dopo; il nuovo costo non tocca le tessere vendute.
+  await boss('/api/card-types/' + type.id, { ...type, price: 15000 });
+  const next = await desk('/api/memberships', sale({ start: R.add(end, 1), price: 15000 }));
+  assert.equal(next.status, 200); assert.equal((await get(p.id)).card, end); assert.equal((await get(p.id)).card_last, next.card.end);
+  const list = (await desk('/api/memberships/search', { q: 'tesserato uno' })).cards;
+  assert.deepEqual(list.map(x => x.price), [15000, 12000]);
+  // Annullate: denaro restituito una volta sola, di nuovo frequentatore.
+  for (const x of [m, next.card]) assert.equal((await desk(`/api/memberships/${x.id}/cancel`, {})).status, 200);
+  assert.equal((await desk(`/api/memberships/${m.id}/cancel`, {})).status, 409);
+  assert.equal(await cash(), c0); assert.equal((await get(p.id)).card, null);
+  // Scaduta ieri: di nuovo frequentatore, senza che nessuno faccia nulla.
+  const q = await add('Due'); await desk('/api/memberships', sale({ person: q.id, price: 15000 }));
+  await pool.query('UPDATE memberships SET start_date = start_date - 400, end_date = $2 WHERE person_id = $1', [q.id, R.add(t0, -1)]);
+  assert.equal((await get(q.id)).card, null);
+  // Eliminata la persona, la vendita resta senza nome. Fuori vendita: non si vende più.
+  assert.equal((await desk(`/api/people/${q.id}/delete`, { rev: q.rev })).status, 200);
+  assert.ok((await desk('/api/memberships/search', { q: '' })).cards.some(x => x.person === null && x.who === null));
+  assert.equal(await cash() - c0, 15000);
+  await boss('/api/card-types/' + type.id, { ...type, active: false });
+  assert.equal((await desk('/api/memberships', sale())).status, 409);
+});
+
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
-  await pool.query('ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
+  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; DROP TABLE memberships, card_types; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);

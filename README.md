@@ -7,8 +7,8 @@ Le prenotazioni stanno in un unico database, quindi tutti vedono lo stesso calen
 
 | Ruolo | Può |
 |---|---|
-| Gestore | Tutto, compresi orari, tariffe e accessi del personale |
-| Segreteria | Prenotare, spostare, annullare, incassare, vedere il riepilogo, tenere l'anagrafica delle persone e scegliere da lì chi prenota, creare gli accessi dei giocatori |
+| Gestore | Tutto, compresi orari, tariffe, tipi di tessera e accessi del personale |
+| Segreteria | Prenotare, spostare, annullare, incassare, vedere il riepilogo, tenere l'anagrafica delle persone e scegliere da lì chi prenota, vendere le tessere, creare gli accessi dei giocatori |
 | Giocatore | Vedere gli orari liberi, prenotare e disdire le proprie prenotazioni |
 
 ## Avvio in locale
@@ -57,10 +57,11 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 ## Com'è fatto
 
 - `public/rules.js`: campi, durate, prezzi e quote. Lo usano sia il server sia le pagine.
-- `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Persone e Configurazione, che contiene riepilogo, orari, tariffe, nomi e accessi.
+- `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Persone, Tessere e Configurazione, che contiene riepilogo, orari, tariffe, nomi, tipi di tessera e accessi.
 - `public/cf.js`: calcolo e controllo del codice fiscale, omocodia compresa.
 - `src/luoghi.json`: comuni, anche soppressi, e Stati esteri con il loro codice. Si aggiorna con `tools/luoghi.mjs`, di solito una volta l'anno.
   Dati da [python-codicefiscale](https://github.com/fabiocaccamo/python-codicefiscale), licenza MIT, copyright Fabio Caccamo.
 - `src/api.js`: le operazioni, con i permessi di ogni ruolo.
 - `src/db.js`: tabelle. Il vincolo `no_overlap` impedisce due prenotazioni sovrapposte anche se arrivano insieme.
+- La categoria di una persona non si scrive: è Socio chi ha una tessera (`memberships`) valida oggi, altrimenti Frequentatore. Non cambia la tariffa delle prenotazioni.
 - Ogni installazione serve un solo circolo.

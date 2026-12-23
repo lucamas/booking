@@ -14,11 +14,11 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [], people: [], total: 0 });
+const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
-const U = { tab: 'cal', conf: '', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '' };
+const U = { tab: 'cal', conf: '', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '' };
 const staff = () => ME && ME.role !== 'giocatore';
 const boss = () => ME?.role === 'gestore';
 /** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
@@ -50,6 +50,8 @@ async function load() {
     const from = add(U.date, -7), to = add(U.date, 14);
     next = { ...await read(`/api/state?from=${from}&to=${to}`), from, to };
     if (conf() === 'users') next.users = (await get('/api/users')).users;
+    if (conf() === 'cards') next.types = (await get('/api/card-types')).types;
+    if (U.tab === 'cards') { const r = await post('/api/memberships/search', { q: U.card }); next.cards = r.cards; next.cardTotal = r.total; }
     if (U.tab === 'people') Object.assign(next, await post('/api/people/search', { q: U.who }));
   } else next = await read('/api/play');
   if (n !== loadN || me !== ME) return false; // superata da una lettura più recente
@@ -74,6 +76,7 @@ const ico = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" st
 const FUNCS = [
   ['cal', 'Calendario', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/>')],
   ['people', 'Persone', ico('<circle cx="9" cy="8" r="3.8"/><path d="M2 20.5c0-3.9 3.1-6.3 7-6.3s7 2.4 7 6.3M16 4.5a3.8 3.8 0 0 1 0 7M18.3 14.8c2.3.8 3.7 2.8 3.7 5.7"/>')],
+  ['cards', 'Tessere', ico('<rect x="2" y="5" width="20" height="14" rx="2.5"/><circle cx="8" cy="10.6" r="2"/><path d="M4.8 16c.4-1.6 1.6-2.4 3.2-2.4s2.8.8 3.2 2.4M14.5 10h4.5M14.5 14h4.5"/>')],
   ['conf', 'Configurazione', GEAR],
 ];
 function nav() {
@@ -83,10 +86,10 @@ function nav() {
     return `<button class="ic${todo ? ' todo' : ''}" id="nav-${k}" data-a="tab" data-v="${k}"${U.tab === k ? ' aria-current="page"' : ''} aria-label="${t}" title="${t}">${i}</button>`;
   }).join('');
 }
-const vSeg = () => ({ cal: vCal, people: vPeople, conf: vConf })[U.tab]();
+const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, conf: vConf })[U.tab]();
 function vConf() {
-  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi']] : []), ['users', 'Accessi']];
-  return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, users: vUsers })[k]();
+  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['cards', 'Tessere']] : []), ['users', 'Accessi']];
+  return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, cards: vTypes, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno">${x}</div>`;
 function vCal() {
@@ -127,7 +130,7 @@ function vSum() {
   const cell = (c, b) => { const v = occ(c, b); return v === null ? '<td>-</td>' : `<td class="h" style="--p:${v}">${v}%</td>`; };
   return dateBar(`<div class="chips" style="margin:0"><button data-a="range" data-v="1" ${on(U.range === 1)}>Un giorno</button><button data-a="range" data-v="7" ${on(U.range === 7)}>7 giorni</button></div>`) +
     `<div class="figs"><div><b>${all === null ? '-' : all + '%'}</b>campi occupati</div><div><b>${eur(tot)}</b>valore delle prenotazioni</div><div><b>${eur(left)}</b>da incassare</div>${back ? `<div><b>${eur(back)}</b>da restituire</div>` : ''}<div><b>${eur(cash)}</b>${U.range === 1 ? 'incassati in questo giorno' : 'incassati in questi giorni'}</div></div>
- <p class="mut small" style="margin:-12px 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni. Così si confrontano con la cassa.</p>
+ <p class="mut small" style="margin:-12px 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, e le tessere vendute quel giorno. Così si confrontano con la cassa.</p>
  <div class="two"><section><h3>Occupazione per campo e fascia oraria</h3><table><thead><tr><th>Campo</th><th>Fino alle 13</th><th>13-18</th><th>Dalle 18</th><th>Totale</th></tr></thead><tbody>${COURTS.map(c => `<tr><td>${cn(c.id)}</td>${bands.map(b => cell(c.id, b)).join('')}</tr>`).join('')}</tbody></table></section>
  <section>${rl.length ? `<h3>Da restituire</h3>${rl.map(row).join('')}<br>` : ''}<h3>Da incassare</h3>${dl.slice(0, U.all ? 999 : 10).map(row).join('') || '<p class="mut">Nulla da incassare.</p>'}${dl.length > 10 ? `<button data-a="all" style="margin-top:12px">${U.all ? 'Mostra meno' : `Mostra tutte (${dl.length})`}</button>` : ''}</section></div>`;
 }
@@ -156,13 +159,39 @@ const itD = k => k.split('-').reverse().join('/');
 function vPeople() {
   const { people: ps, total } = S;
   return `<div class="bar"><h2>Persone</h2><input class="find" id="pfind" type="search" placeholder="Cerca una persona" aria-label="Cerca per nome, telefono, email o codice fiscale" value="${esc(U.who)}"><button class="main" data-a="person-new">Nuova persona</button></div>
- ${ps.length ? `<div class="users"><table><thead><tr><th>Cognome e nome</th><th>Nascita</th><th>Codice fiscale</th><th>Telefono</th><th>Email</th></tr></thead><tbody>${ps.map(p => `<tr><td><button class="link" data-a="person" data-id="${p.id}">${esc(p.surname)} ${esc(p.name)}</button></td><td>${p.birth ? itD(p.birth) : ''}</td><td>${p.cf || '<span class="mut">Da completare</span>'}</td><td>${esc(p.phone)}</td><td>${esc(p.email)}</td></tr>`).join('')}</tbody></table></div>${total > ps.length ? `<p class="mut" style="margin-top:12px">Sono le prime ${ps.length} di ${total}: usa la ricerca per trovare le altre.</p>` : ''}`
+ ${ps.length ? `<div class="users"><table><thead><tr><th>Cognome e nome</th><th>Categoria</th><th>Nascita</th><th>Codice fiscale</th><th>Telefono</th><th>Email</th></tr></thead><tbody>${ps.map(p => `<tr><td><button class="link" data-a="person" data-id="${p.id}">${esc(p.surname)} ${esc(p.name)}</button></td><td>${kind(p)}</td><td>${p.birth ? itD(p.birth) : ''}</td><td>${p.cf || '<span class="mut">Da completare</span>'}</td><td>${esc(p.phone)}</td><td>${esc(p.email)}</td></tr>`).join('')}</tbody></table></div>${total > ps.length ? `<p class="mut" style="margin-top:12px">Sono le prime ${ps.length} di ${total}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${U.who.trim() ? 'Nessuna persona trovata' : 'Nessuna persona inserita'}</h3><p class="mut">${U.who.trim() ? 'Controlla la ricerca o inseriscila con “Nuova persona”.' : 'Inizia con “Nuova persona”.'}</p></div>`}`;
 }
+const kind = p => p.card ? `<b>Socio</b> fino al ${itD(p.card)}` : 'Frequentatore';
+
+// ---------- tessere ----------
+const monthsT = n => n === 1 ? '1 mese' : n + ' mesi';
+const cardSt = m => m.st !== 'ok' ? 'Annullata' : m.end < today() ? 'Scaduta' : m.start > today() ? 'Non ancora iniziata' : 'Valida';
+function vCards() {
+  const { cards: ms, cardTotal: n } = S, q = U.card.trim();
+  return `<div class="bar"><h2>Tessere</h2><input class="find" id="mfind" type="search" placeholder="Cerca una persona" aria-label="Cerca le tessere di una persona" value="${esc(U.card)}"><button class="main" data-a="sell">Vendi tessera</button></div>
+ ${ms.length ? `<div class="users"><table><thead><tr><th>Persona</th><th>Tessera</th><th>Stato</th><th>Dal</th><th>Al</th><th>Costo</th><th></th></tr></thead><tbody>${ms.map(m => `<tr class="${['Valida', 'Non ancora iniziata'].includes(cardSt(m)) ? '' : 'off'}"><td>${m.person ? `<button class="link" data-a="card" data-id="${m.person}">${esc(m.who)}</button>` : 'Persona eliminata'}</td><td>${esc(m.name)}</td><td>${cardSt(m)}</td><td>${itD(m.start)}</td><td>${itD(m.end)}</td><td>${eur(m.price)}</td><td>${m.st === 'ok' && m.end >= today() ? `<button class="danger" data-a="card-del" data-id="${m.id}" aria-label="Annulla la tessera di ${esc(m.who || 'persona eliminata')}">Annulla</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${n > ms.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${ms.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
+    : `<div class="closed"><h3>${q ? 'Nessuna tessera trovata' : 'Nessuna tessera venduta'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Chi compra una tessera diventa Socio fino alla scadenza.'}</p></div>`}`;
+}
+function vTypes() {
+  return `<div class="bar"><h3>Tipi di tessera</h3><button class="main" data-a="type-new">Nuovo tipo</button></div><p class="mut">Le modifiche valgono per le prossime vendite: le tessere già vendute mantengono costo e scadenza.</p>
+ ${S.types.length ? `<div class="users"><table><thead><tr><th>Tessera</th><th>Costo</th><th>Durata</th><th>In vendita</th><th></th></tr></thead><tbody>${S.types.map(t => `<tr class="${t.active ? '' : 'off'}"><td>${esc(t.name)}</td><td>${eur(t.price)}</td><td>${monthsT(t.months)}</td><td>${t.active ? 'Sì' : 'No'}</td><td><button data-a="type" data-id="${t.id}" aria-label="Modifica ${esc(t.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun tipo di tessera</h3><p class="mut">Inserisci il primo con “Nuovo tipo”, per poter vendere le tessere.</p></div>'}`;
+}
+/** Una nuova tessera parte da oggi, o dal giorno dopo la scadenza di quella che ha già. */
+const cardStart = p => p?.card_last ? add(p.card_last, 1) : today();
+async function openSell(p) {
+  const { types } = await get('/api/card-types'), on = types.filter(t => t.active);
+  D = { k: 'sell', list: [], sel: -1, types: on, f: { person: p ?? null, name: p ? p.surname + ' ' + p.name : '', type: on[0]?.id, start: cardStart(p) } };
+  show();
+}
+const sellType = () => D.types.find(t => t.id === D.f.type);
+const sellWho = p => !p ? 'Se non c’è, inseriscila prima in Persone.' : p.card_last ? `Ha già una tessera fino al ${itD(p.card_last)}: la nuova parte dal giorno dopo.` : 'Ora è Frequentatore: con la tessera diventa Socio.';
+const sellSum = () => { const t = sellType(), s = D.f.start; return `<b>${eur(t.price)}</b><br>${R.isDate(s) ? `Valida dal ${itD(s)} al ${itD(R.cardEnd(s, t.months))}` : 'Scegli da quando vale.'}`; };
+
 function openPerson(p) {
   const auto = !p.cf || p.cf === CF.compute({ ...p, code: p.place?.code });
   D = { k: 'person', title: p.id ? p.surname + ' ' + p.name : 'Nuova persona', p: { ...p, cf: auto ? '' : p.cf }, q: p.place?.label ?? '', list: [], sel: -1 };
-  show(); showCf();
+  D.was = JSON.stringify(D.p); show(); showCf();
 }
 /** Codice da mostrare e messaggio: calcolato dai dati, oppure scritto a mano da chi ha la tessera davanti. */
 function cfInfo() {
@@ -188,28 +217,32 @@ function showCf() {
 }
 // ---------- ricerca del luogo di nascita ----------
 let placeN = 0, placeT;
-/** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nella prenotazione. */
+/** La casella con l'elenco, in ogni finestra che ne ha una. */
+const box = () => $({ form: '#f-name', sell: '#s-name', person: '#p-place' }[D.k]);
+/** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nella prenotazione e nella vendita. */
 function showList() {
-  const form = D.k === 'form', l = $('#p-list'), i = $(form ? '#f-name' : '#p-place'); if (!l) return;
+  const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l) return;
   const y = k => k.slice(0, 4), note = t => { if (!D.p.birth ? !t.at(-1)[1] : CF.existed(t, D.p.birth)) return ''; const [a, z] = t.at(-1); return z ? 'fino al ' + y(z) : 'dal ' + y(a); };
   l.innerHTML = D.list.map((p, n) => `<div role="option" id="p-o${n}" data-n="${n}" aria-selected="${n === D.sel}">${esc(form ? p.surname + ' ' + p.name : p.label)}<small>${form ? esc(p.phone || (p.birth ? itD(p.birth) : '')) : note(p.t)}</small></div>`).join('');
   l.hidden = !D.list.length; i.setAttribute('aria-expanded', !l.hidden);
   if (D.sel >= 0) { i.setAttribute('aria-activedescendant', 'p-o' + D.sel); $('#p-o' + D.sel).scrollIntoView({ block: 'nearest' }); } else i.removeAttribute('aria-activedescendant');
 }
-const pick = n => D.k === 'form' ? chooseBooker(D.list[n]) : choosePlace(D.list[n]);
+const pick = n => D.k !== 'person' ? chooseBooker(D.list[n]) : choosePlace(D.list[n]);
 /** Chi prenota, cercato in anagrafica mentre si scrive. Un nome che non c'è si può scrivere lo stesso. */
 function searchBooker() {
   const d = D, n = ++placeN; clearTimeout(placeT);
-  if (d.f.type !== 'gioco') return;
+  if (d.k === 'form' && d.f.type !== 'gioco') return;
   if (d.f.name.trim().length < 2) { d.list = []; return showList(); }
   placeT = setTimeout(async () => {
     const r = await post('/api/people/search', { q: d.f.name, max: 6 }).catch(() => null);
-    if (r && D === d && n === placeN && document.activeElement?.id === 'f-name') { d.list = r.people; d.sel = -1; showList(); }
+    if (r && D === d && n === placeN && document.activeElement === box()) { d.list = r.people; d.sel = -1; showList(); }
   }, 180);
 }
 function chooseBooker(p) {
   clearTimeout(placeT); placeN++;
-  Object.assign(D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone }); D.list = []; D.sel = -1; show();
+  if (D.k === 'sell') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
+  else Object.assign(D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
+  D.list = []; D.sel = -1; show();
 }
 async function searchPlaces() {
   const n = ++placeN, d = D, { places } = await post('/api/places', { q: d.q, birth: d.p.birth });
@@ -307,7 +340,7 @@ function vDlg() {
   }
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
-    return `<h2 id="dt">${esc(D.title)}</h2><div class="f">
+    return `<h2 id="dt">${esc(D.title)}</h2><div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div><div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
   ${t('birth', 'Data di nascita', `type="date" min="1900-01-01" max="${today()}"`)}
@@ -317,8 +350,28 @@ function vDlg() {
   ${t('address', 'Residenza: via e numero civico', 'data-w maxlength="120"')}
   <div class="w town">${t('cap', 'CAP', 'maxlength="12"')}${t('city', 'Comune', 'maxlength="80"')}${t('prov', 'Prov.', 'maxlength="2" autocapitalize="characters" class="up"')}</div>
   ${t('phone', 'Telefono', 'type="tel" maxlength="25"')}${t('email', 'Email', 'type="email" maxlength="120" autocapitalize="none" spellcheck="false"')}</div>
-  ${D.sure ? '<p class="mut" style="margin-bottom:10px">Le sue prenotazioni restano nel calendario, con il nome.</p>' : ''}<p id="perr" class="err" role="alert"></p>
+  ${D.sure ? '<p class="mut" style="margin-bottom:10px">Le sue prenotazioni restano nel calendario, con il nome.' + (p.card_last ? ` <b>Ha una tessera fino al ${itD(p.card_last)}</b>: l’incasso resta, ma non si saprà più di chi era.` : '') + '</p>' : ''}<p id="perr" class="err" role="alert"></p>
   <div class="row"><button class="main" data-a="person-save">Salva</button>${close}${p.id ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
+  }
+  if (D.k === 'sell') {
+    const f = D.f;
+    if (!D.types.length) return `<h2 id="dt">Vendi tessera</h2><p style="margin:10px 0 16px">Non c’è ancora nessuna tessera in vendita. ${boss() ? 'Inserisci prima i tipi, con costo e durata.' : 'I tipi, con costo e durata, li inserisce il gestore.'}</p><div class="row">${boss() ? '<button class="main" data-a="to-types">Vai ai tipi di tessera</button>' : ''}${close}</div>`;
+    return `<h2 id="dt">Vendi tessera</h2><div class="f">
+  <div class="w combo"><label for="s-name">Persona</label><input id="s-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="s-who" placeholder="Cerca in anagrafica"><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="s-who" class="mut small">${sellWho(f.person)}</p></div>
+  <label>Tessera<select id="s-type">${opts(D.types.map(t => [t.id, `${t.name}, ${monthsT(t.months)}`]), f.type)}</select></label>
+  <label>Valida dal<input type="date" id="s-start" value="${f.start}"></label></div>
+  <p class="tot" id="s-sum">${sellSum()}</p><p id="serr" class="err" role="alert"></p>
+  <div class="row"><button class="main" data-a="sell-ok">Registra vendita e incasso</button>${close}</div>`;
+  }
+  if (D.k === 'mdel') { const m = D.m; return `<h2 id="dt">Annullare la tessera?</h2><p style="margin:10px 0 16px">${esc(m.who || 'Persona eliminata')}, ${esc(m.name)}, dal ${itD(m.start)} al ${itD(m.end)}.<br>${m.price ? `Vanno restituiti ${eur(m.price)}, che vengono tolti dagli incassi di oggi.` : 'Non c’è nulla da restituire.'}</p><div class="row"><button class="main" data-a="card-del-ok">Annulla la tessera</button><button data-a="x">Tieni la tessera</button></div>`; }
+  if (D.k === 'ctype') {
+    const t = D.t;
+    return `<h2 id="dt">${t.id ? esc(D.title) : 'Nuovo tipo di tessera'}</h2><div class="f">
+  <label class="w">Nome<input id="t-name" maxlength="40" autocomplete="off" placeholder="Per esempio: Socio adulto" value="${esc(t.name)}"></label>
+  <label>Costo €<input id="t-price" type="number" min="0" step="0.01" inputmode="decimal" value="${t.price}"></label>
+  <label>Durata in mesi<input id="t-months" type="number" min="1" max="60" step="1" inputmode="numeric" value="${t.months}"></label>
+  ${t.id ? `<label class="w">In vendita<select id="t-active">${opts([['true', 'Sì'], ['false', 'No, le tessere già vendute restano valide']], t.active)}</select></label>` : ''}</div>
+  <p id="terr" class="err" role="alert"></p><div class="row"><button class="main" data-a="type-save">Salva</button>${close}</div>`;
   }
   if (D.k === 'temp') return `<h2 id="dt">Password provvisoria</h2><p style="margin:10px 0">Per ${esc(D.user.name)}, nome utente <b>${esc(D.user.login)}</b>:</p><p class="tot temp">${esc(D.temp)}</p><p class="mut" style="margin-bottom:14px">Comunicala adesso: non si potrà rivedere. Al primo accesso ne sceglierà una sua.</p><button class="main" data-a="x">Fatto</button>`;
   if (D.k === 'pw') return `<h2 id="dt">Cambia password</h2>${pwForm()}`;
@@ -382,8 +435,8 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (U.tab === 'people' || conf() === 'users') await load(); draw(); },
-  async conf(e) { U.conf = e.v; if (conf() === 'users') await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
+  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['people', 'cards'].includes(U.tab) || ['users', 'cards'].includes(conf())) await load(); draw(); },
+  async conf(e) { U.conf = e.v; if (['users', 'cards'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
   slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id }; show(); }, x() { hide(); },
@@ -430,6 +483,41 @@ const ACT = {
   async 'person-del'() {
     if (!D.sure) { D.sure = true; show(); showCf(); return; }
     await post(`/api/people/${D.p.id}/delete`, { rev: D.p.rev }); hide(); await refresh(); toast('Persona eliminata.');
+  },
+
+  sell: () => openSell(),
+  async 'person-sell'() {
+    if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
+    await openSell((await get('/api/people/' + D.p.id)).person);
+  },
+  async 'to-types'() { hide(); U.tab = 'conf'; U.conf = 'cards'; await refresh(); },
+  async 'sell-ok'() {
+    const d = D, f = d.f, t = sellType(), fail = (m, id) => { $('#serr').textContent = m; if (id) $(id).focus(); };
+    if (!f.person) return fail('Scegli la persona dall’elenco.', '#s-name');
+    if (!R.isDate(f.start)) return fail('Scegli da quando vale.', '#s-start');
+    const end = R.cardEnd(f.start, t.months);
+    try { await post('/api/memberships', { person: f.person.id, type: t.id, start: f.start, price: t.price, end }); }
+    catch (e) {
+      if (D !== d) throw e;
+      // Costi e tessere possono essere cambiati nel frattempo: si mostrano quelli di adesso.
+      if (e.status === 409) { const r = await get('/api/card-types').catch(() => null); if (r && D === d) { d.types = r.types.filter(x => x.active); if (!sellType()) f.type = d.types[0]?.id; show(); } }
+      if (D === d && $('#serr')) fail(e.message);
+      return;
+    }
+    hide(); await refresh(); toast(`Tessera venduta: ${f.name} è ${f.start > today() ? 'Socio dal ' + itD(f.start) + ' al ' : 'Socio fino al '}${itD(end)}.`);
+  },
+  'card-del'(e) { D = { k: 'mdel', m: S.cards.find(m => m.id === +e.id) }; show(); },
+  async 'card-del-ok'() { await post(`/api/memberships/${D.m.id}/cancel`); hide(); await refresh(); toast('Tessera annullata.'); },
+  'type-new'() { D = { k: 'ctype', t: { name: '', price: '', months: 12, active: true } }; show(); },
+  type(e) { const t = S.types.find(t => t.id === +e.id); D = { k: 'ctype', title: t.name, t: { ...t, price: t.price / 100 } }; show(); },
+  async 'type-save'() {
+    const t = D.t, fail = (m, id) => { $('#terr').textContent = m; if (id) $(id).focus(); };
+    if (!t.name.trim()) return fail('Scrivi il nome della tessera.', '#t-name');
+    if (t.price === '' || !(+t.price >= 0 && +t.price <= 10000)) return fail('Scrivi il costo in euro, da 0 a 10.000.', '#t-price');
+    if (!(Number.isInteger(+t.months) && +t.months >= 1 && +t.months <= 60)) return fail('La durata va da 1 a 60 mesi.', '#t-months');
+    try { await post('/api/card-types' + (t.id ? '/' + t.id : ''), { name: t.name, price: Math.round(+t.price * 100), months: +t.months, active: t.active }); }
+    catch (e) { if (D?.t === t) return fail(e.message); throw e; }
+    hide(); await refresh(); toast('Salvato');
   },
 
   sport(e) { U.sport = e.v; draw(); }, pday(e) { U.pday = e.v; draw(); },
@@ -509,7 +597,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'user', 'temp', 'person'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'user', 'temp', 'person', 'sell', 'ctype'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 dlg.addEventListener('toggle', async e => {
@@ -523,6 +611,9 @@ document.addEventListener('input', e => {
   if (t.id === 'f-name' && D.f.type === 'gioco') { D.f.person = null; t.maxLength = 60; $('#f-who').textContent = ''; searchBooker(); }
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
   if (t.id === 'pfind') { U.who = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
+  if (t.id === 'mfind') { U.card = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
+  if (t.id === 's-name') { D.f.name = t.value; D.f.person = null; $('#s-who').textContent = sellWho(null); searchBooker(); }
+  if (['t-name', 't-price', 't-months'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (D?.k === 'person' && t.id.startsWith('p-')) {
     const k = t.id.slice(2);
     if (k === 'place') {
@@ -535,7 +626,7 @@ document.addEventListener('input', e => {
 });
 let findT;
 dlg.addEventListener('keydown', e => {
-  if (!['p-place', 'f-name'].includes(e.target.id) || !D.list?.length) return;
+  if (!['p-place', 'f-name', 's-name'].includes(e.target.id) || !D.list?.length) return;
   if (D.k === 'form' && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito
   const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showList(); }
@@ -546,13 +637,15 @@ dlg.addEventListener('keydown', e => {
 dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if (e.target.id === 'f-name' && D?.k === 'form' && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell') && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
   if (id === 'cdate' && t.value) act(() => goto(t.value));
   else if (id === 'd-np' || id === 'd-dur') { D[id.slice(2)] = +t.value; show(); }
   else if (id === 'u-role' || id === 'u-cat') { D.u[id.slice(2)] = t.value; show(); }
+  else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }
+  else if (id === 't-active') D.t.active = t.value === 'true';
   else if (t.dataset.pl !== undefined) { act(async () => { const { b } = await post(at(cur()) + '/player', { rev: cur().rev, i: +t.dataset.pl, n: t.value }); S.b = S.b.map(x => x.id === b.id ? b : x); draw(); }); }
   else if (id.startsWith('f-') && !['f-name', 'f-phone'].includes(id)) {
     const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np', 'weeks'].includes(k) ? +t.value : t.value;

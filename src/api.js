@@ -88,7 +88,11 @@ async function lockUser(c, me, id) {
 }
 
 // ---------- persone ----------
-const PERSON = 'id, surname, name, sex, birth, birth_code, birth_place, cf, address, cap, city, prov, email, phone, rev';
+// La categoria non si scrive nella scheda: è socio chi ha una tessera valida oggi (card = fino a quando), altrimenti frequentatore.
+const TODAY = `(now() AT TIME ZONE '${R.TZ}')::date`;
+const cardUntil = when => `(SELECT max(end_date) FROM memberships m WHERE m.person_id = people.id AND m.st = 'ok' AND ${when})`;
+const PERSON = `id, surname, name, sex, birth, birth_code, birth_place, cf, address, cap, city, prov, email, phone, rev,
+  ${cardUntil(`${TODAY} BETWEEN start_date AND end_date`)} AS card, ${cardUntil(`end_date >= ${TODAY}`)} AS card_last`;
 const fullName = p => p.surname + ' ' + p.name;
 /** Chi prenota, se scelto dall'anagrafica: il nome è quello della scheda. */
 async function booker(c, q) {
@@ -129,8 +133,22 @@ async function lockPerson(c, id, rev) {
   if (p.rev !== rev) throw new Fail(409, 'Qualcun altro ha appena modificato questa persona. Chiudi e riaprila.');
   return p;
 }
+/** Parole cercate, da confrontare con people.search. */
+function likes(q) {
+  const ws = text(q, 120, '').split(/\s+/).filter(Boolean).slice(0, 8);
+  // Un numero di telefono si trova anche scritto con spazi o trattini.
+  const digits = ws.join('').replace(/^\+/, '').replace(/[./-]/g, ''), keys = /^\d{5,}$/.test(digits) ? [digits] : ws.flatMap(w => w.includes('@') ? [w.toUpperCase()] : CF.words(w));
+  return keys.map(k => '%' + k.replace(/[\\%_]/g, '\\$&') + '%');
+}
 /** Nel registro resta chi ha fatto cosa, non i dati personali: così eliminare una persona li elimina davvero. */
 const logPerson = (c, me, action, id) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { person: id }]);
+
+// ---------- tessere ----------
+const CARD = `m.id, m.person_id AS person, m.name, m.price, m.start_date AS start, m.end_date AS end, m.st`;
+const itD = k => k.split('-').reverse().join('/');
+const readType = q => ({ name: text(q.name, 40, 'Scrivi il nome della tessera.'), price: int(q.price, 0, 1e6, 'Costo'), months: int(q.months, 1, 60, 'Durata: scrivi i mesi, da 1 a 60. Valore'), active: q.active !== false });
+const logCard = (c, me, action, m) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { membership: m.id, person: m.person }]);
+const payCard = (c, me, m, amount) => amount && c.query('INSERT INTO payments (membership_id, amount, user_id) VALUES ($1,$2,$3)', [m.id, amount, me.id]);
 
 /**
  * Impronta delle ultime modifiche: se non cambia, le pagine aperte non rileggono tutto il calendario ogni volta.
@@ -294,11 +312,7 @@ export const routes = {
   // --- persone ---
   // Ricerca con POST: nomi e codici fiscali non finiscono negli indirizzi registrati dall'hosting.
   'POST /api/people/search': [STAFF, async ({ pool, q }) => {
-    const ws = text(q.q, 120, '').split(/\s+/).filter(Boolean).slice(0, 8);
-    // Un numero di telefono si trova anche scritto con spazi o trattini.
-    const digits = ws.join('').replace(/^\+/, '').replace(/[./-]/g, ''), keys = /^\d{5,}$/.test(digits) ? [digits] : ws.flatMap(w => w.includes('@') ? [w.toUpperCase()] : CF.words(w));
-    const esc = keys.map(k => '%' + k.replace(/[\\%_]/g, '\\$&') + '%');
-    const r = (await pool.query(`SELECT ${PERSON}, count(*) OVER () AS n FROM people WHERE search LIKE ALL ($1::text[]) ORDER BY lower(surname), lower(name), id LIMIT $2`, [esc, int(q.max ?? 200, 1, 200, 'Numero')])).rows;
+    const r = (await pool.query(`SELECT ${PERSON}, count(*) OVER () AS n FROM people WHERE search LIKE ALL ($1::text[]) ORDER BY lower(surname), lower(name), id LIMIT $2`, [likes(q.q), int(q.max ?? 200, 1, 200, 'Numero')])).rows;
     return { total: r[0]?.n ?? 0, people: r.map(({ n, ...p }) => person(p)) };
   }],
   'GET /api/people/:id': [STAFF, async ({ pool, id }) => {
@@ -332,6 +346,51 @@ export const routes = {
     await c.query('DELETE FROM people WHERE id = $1', [p.id]);
     await logPerson(c, me, 'persona eliminata', p.id);
     return {};
+  })],
+
+  // --- tessere: i tipi li decide il gestore, le vende anche la segreteria ---
+  'GET /api/card-types': [STAFF, async ({ pool }) => ({ types: (await pool.query('SELECT * FROM card_types ORDER BY active DESC, lower(name), id')).rows })],
+  'POST /api/card-types': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const t = readType(q), row = (await c.query('INSERT INTO card_types (name, price, months, active) VALUES ($1,$2,$3,$4) RETURNING *', [t.name, t.price, t.months, t.active])).rows[0];
+    await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'tipo di tessera inserito', { type: row }]);
+    return { type: row };
+  })],
+  'POST /api/card-types/:id': [['gestore'], async ({ pool, me, q, id }) => tx(pool, async c => {
+    const t = readType(q), old = (await c.query('SELECT * FROM card_types WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!old) throw new Fail(404, 'Tipo di tessera non trovato.');
+    const row = (await c.query('UPDATE card_types SET name = $2, price = $3, months = $4, active = $5 WHERE id = $1 RETURNING *', [old.id, t.name, t.price, t.months, t.active])).rows[0];
+    await c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, 'tipo di tessera modificato', { type: old }, { type: row }]);
+    return { type: row };
+  })],
+  'POST /api/memberships/search': [STAFF, async ({ pool, q }) => {
+    const r = (await pool.query(`SELECT ${CARD}, p.surname || ' ' || p.name AS who, count(*) OVER () AS n FROM memberships m LEFT JOIN people p ON p.id = m.person_id
+      WHERE p.search LIKE ALL ($1::text[]) ORDER BY m.id DESC LIMIT 200`, [likes(q.q)])).rows;
+    return { total: r[0]?.n ?? 0, cards: r.map(({ n, ...m }) => m) };
+  }],
+  'POST /api/memberships': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
+    // La persona resta bloccata fino alla fine: due vendite insieme non possono darle due tessere.
+    const p = (await c.query('SELECT id FROM people WHERE id = $1 FOR UPDATE', [int(q.person, 1, 2 ** 31 - 1, 'Persona')])).rows[0];
+    if (!p) throw new Fail(409, 'La persona scelta non è più in anagrafica.');
+    const t = (await c.query('SELECT * FROM card_types WHERE id = $1 AND active FOR SHARE', [int(q.type, 1, 2 ** 31 - 1, 'Tipo di tessera')])).rows[0];
+    if (!t) throw new Fail(409, 'Questa tessera non è più in vendita.');
+    const start = date(q.start), end = R.cardEnd(start, t.months), now = R.today();
+    // Chi ha visto un altro costo o un'altra scadenza deve ricontrollare prima di incassare.
+    if (q.price !== t.price || q.end !== end) throw new Fail(409, 'Costo o durata di questa tessera sono appena cambiati: ricontrolla e riprova.');
+    if (end < now) throw bad('Con questa data di inizio la tessera sarebbe già scaduta.');
+    if (start > R.add(now, 366)) throw bad('La tessera può iniziare al massimo tra un anno.');
+    const x = (await c.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok' AND start_date <= $3 AND end_date >= $2 ORDER BY start_date LIMIT 1`, [p.id, start, end])).rows[0];
+    if (x) throw new Fail(409, `Ha già una tessera valida dal ${itD(x.s)} al ${itD(x.e)}.`);
+    const m = (await c.query(`INSERT INTO memberships AS m (person_id, type_id, name, price, start_date, end_date, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${CARD}`, [p.id, t.id, t.name, t.price, start, end, me.id])).rows[0];
+    await payCard(c, me, m, m.price);
+    await logCard(c, me, 'tessera venduta', m);
+    return { card: m };
+  })],
+  'POST /api/memberships/:id/cancel': [STAFF, async ({ pool, me, id }) => tx(pool, async c => {
+    const m = (await c.query(`UPDATE memberships m SET st = 'annullata' WHERE id = $1 AND st = 'ok' RETURNING ${CARD}`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!m) throw new Fail(409, 'Questa tessera è già stata annullata.');
+    await payCard(c, me, m, -m.price);
+    await logCard(c, me, 'tessera annullata', m);
+    return { card: m };
   })],
 
   // --- giocatore: degli altri vede solo gli orari occupati ---
