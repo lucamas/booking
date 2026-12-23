@@ -13,7 +13,8 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-let S = { cfg: null, b: [], cash: {}, from: '', to: '', users: [] }; // ultima copia ricevuta dal server
+const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [] });
+let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
 const U = { tab: 'cal', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1 };
@@ -30,6 +31,11 @@ async function call(method, path, body) {
 }
 const get = p => call('GET', p), post = (p, b = {}) => call('POST', p, b);
 
+/** Legge i dati, o nulla se dall'ultima lettura non è cambiato niente. */
+async function read(path) {
+  const d = await get(path + (S.path === path ? (path.includes('?') ? '&' : '?') + 'v=' + S.v : ''));
+  return d.same ? {} : { ...d, path };
+}
 /** Rilegge i dati dal server. Restituisce true se è cambiato qualcosa. */
 let loadN = 0;
 async function load() {
@@ -38,9 +44,9 @@ async function load() {
   let next;
   if (staff()) {
     const from = add(U.date, -7), to = add(U.date, 14);
-    next = { ...await get(`/api/state?from=${from}&to=${to}`), from, to };
+    next = { ...await read(`/api/state?from=${from}&to=${to}`), from, to };
     if (U.tab === 'users') next.users = (await get('/api/users')).users;
-  } else next = await get('/api/play');
+  } else next = await read('/api/play');
   if (n !== loadN || me !== ME) return false; // superata da una lettura più recente
   const old = JSON.stringify(S);
   S = { ...S, ...next };
@@ -303,7 +309,7 @@ const ACT = {
   async 'pcancel-ok'() { try { const r = await post(`/api/play/${D.id}/cancel`, { late: D.late }); hide(); toast(r.late ? 'Prenotazione disdetta. La quota resta dovuta.' : 'Prenotazione disdetta.'); } catch (e) { if (D) show(); throw e; } finally { await refresh(); } },
 
   pw() { D = { k: 'pw' }; show(); },
-  async logout() { await post('/api/logout'); ME = null; S = { cfg: null, b: [], cash: {}, from: '', to: '', users: [] }; hide(); draw(); },
+  async logout() { await post('/api/logout'); ME = null; S = empty(); hide(); draw(); },
 };
 async function saveCfg(key, value) { const r = await post('/api/config', { key, value }); S.cfg = r.cfg; if (!/^(sp|courts)\.|^(open|close|sera|luci|adv|free|name)$/.test(key)) draw(); $('#club').textContent = S.cfg.name; toast('Salvato'); return r.n; }
 
@@ -322,7 +328,8 @@ async function run(fn) {
   } finally { busy = false; }
 }
 const FORMS = {
-  async login(d) { ME = (await post('/api/login', d)).user; U.tab = 'cal'; U.date = U.pday = today(); await refresh(); },
+  async login(d) { ME = (await post('/api/login', d)).user; S = empty(); // niente dati di chi era entrato prima
+    U.tab = 'cal'; U.date = U.pday = today(); await refresh(); },
   async password(d) { await post('/api/password', d); ME.must_change = false; hide(); await refresh(); toast('Password cambiata'); },
 };
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, k = f.dataset.f; if (!k) return;

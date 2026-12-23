@@ -166,3 +166,12 @@ test('impostazioni: valori sbagliati rifiutati, chiusure rispettate', async () =
   assert.equal((await desk('/api/bookings', form({ dates: [x] }))).status, 409);
   assert.equal((await anna('/api/play', { court: 's1', sport: 'squash', date: x, start: 600, dur: 60, np: 2 })).status, 409);
 });
+
+test('se non è cambiato nulla il calendario non viene riletto, altrimenti sì', async () => {
+  const p = `/api/state?from=${D}&to=${D}`, a = await desk(p), g = await anna('/api/play');
+  assert.deepEqual(await desk(p + '&v=' + a.v), { status: 200, same: true });
+  assert.deepEqual(await anna('/api/play?v=' + g.v), { status: 200, same: true });
+  assert.equal((await desk('/api/bookings', form({ court: 'p1', start: 1200 }))).status, 200);
+  assert.ok((await desk(p + '&v=' + a.v)).b.length > a.b.length);
+  assert.ok((await anna('/api/play?v=' + g.v)).b);
+});

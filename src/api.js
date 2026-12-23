@@ -85,6 +85,12 @@ async function lockUser(c, me, id) {
   return u;
 }
 
+/**
+ * Impronta delle ultime modifiche: se non cambia, le pagine aperte non rileggono tutto il calendario ogni volta.
+ * Guarda più righe, non solo l'ultima, perché due operazioni insieme possono concludersi in ordine inverso.
+ */
+const version = async db => (await db.query(`SELECT coalesce(md5(string_agg(id::text, ',')), '0') AS v FROM (SELECT id FROM audit ORDER BY id DESC LIMIT 50) t`)).rows[0].v;
+
 const STAFF = ['gestore', 'segreteria'], ALL = [...STAFF, 'giocatore'];
 
 /** Ogni voce: [ruoli ammessi, funzione({pool, me, q, id})]. q = dati della richiesta. */
@@ -93,12 +99,14 @@ export const routes = {
   'GET /api/state': [STAFF, async ({ pool, q }) => {
     const from = date(q.from), to = date(q.to);
     if (to < from || R.add(from, 62) < to) throw bad('Periodo non valido.');
+    const v = await version(pool); // prima dei dati: una modifica arrivata nel mezzo si vede al giro dopo
+    if (q.v === v) return { same: true };
     const [cfg, b, cash] = await Promise.all([config(pool),
       pool.query(`SELECT ${COLS} FROM bookings WHERE date BETWEEN $1 AND $2 ORDER BY date, start_min, id`, [from, to]),
       pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, sum(amount) AS sum FROM payments
         WHERE (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to])]);
     // Le annullate servono solo se c'è ancora denaro da restituire.
-    return { cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x)), cash: Object.fromEntries(cash.rows.map(r => [r.date, r.sum])) };
+    return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x)), cash: Object.fromEntries(cash.rows.map(r => [r.date, r.sum])) };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
     const cfg = await config(pool), f = readForm(cfg, q), d0 = date(q.date), weeks = int(q.weeks ?? 1, 1, 24, 'Numero di settimane');
@@ -234,10 +242,12 @@ export const routes = {
   }],
 
   // --- giocatore: degli altri vede solo gli orari occupati ---
-  'GET /api/play': [['giocatore'], async ({ pool, me }) => {
-    const cfg = await config(pool), t = R.today();
+  'GET /api/play': [['giocatore'], async ({ pool, me, q }) => {
+    const t = R.today(), v = t + await version(pool);
+    if (q.v === v) return { same: true };
+    const cfg = await config(pool);
     const r = await pool.query(`SELECT ${COLS} FROM bookings WHERE date >= $1 AND (user_id = $3 OR date <= $2) AND st <> 'annullata' ORDER BY date, start_min`, [t, R.add(t, cfg.adv), me.id]);
-    return { cfg, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
+    return { v, cfg, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
   'POST /api/play': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {

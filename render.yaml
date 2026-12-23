@@ -1,5 +1,5 @@
 # Versione di sviluppo su Render, solo piani gratuiti.
-# Attenzione: il database gratuito scade 30 giorni dopo la creazione e non ha copie di sicurezza.
+# Il database è su Neon (Francoforte), il cui piano gratuito non scade.
 services:
   - type: web
     name: booking-sviluppo
@@ -17,15 +17,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: booking-sviluppo-db
-          property: connectionString
+        sync: false # stringa di connessione di Neon: si scrive solo su Render
       # Password del primo accesso (almeno 10 caratteri): si scrive solo su Render.
       - key: ADMIN_PASSWORD
         sync: false
-databases:
-  - name: booking-sviluppo-db
-    plan: free
-    region: frankfurt
-    postgresMajorVersion: '16'
-    ipAllowList: [] # raggiungibile solo dall'app

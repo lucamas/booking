@@ -73,7 +73,7 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
     const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
       const url = new URL(req.url, 'http://x');
-      if (url.pathname === '/healthz') { await pool.query('SELECT 1'); return send(200, { ok: true }); }
+      if (url.pathname === '/healthz') return send(200, { ok: true }); // senza database: i controlli continui dell'hosting lo terrebbero sempre acceso
       if (url.pathname.startsWith('/api/')) {
         const { cookie, ...out } = await api(req, url);
         if (cookie !== undefined) res.setHeader('Set-Cookie', A.cookie(cookie, secure));

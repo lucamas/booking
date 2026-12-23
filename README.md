@@ -33,13 +33,18 @@ Le tabelle si creano e si aggiornano da sole all'avvio.
 
 Il repository non contiene password né dati del circolo: vanno solo nelle variabili dell'hosting e nel database.
 
-## Versione di sviluppo su Render
+## Versione di sviluppo, gratuita
 
-`render.yaml` crea app e database nel piano gratuito, a Francoforte. Su Render: **New > Blueprint**, scegli questo repository
-e il ramo `main`, poi scrivi `ADMIN_PASSWORD` (almeno 10 caratteri). Ogni modifica unita a `main` va online quando i test passano.
+L'app sta su Render e il database su Neon, entrambi a Francoforte.
 
-Limiti del piano gratuito: il database scade 30 giorni dopo la creazione e non ha copie di sicurezza; l'app si ferma
-dopo 15 minuti senza visite e impiega circa un minuto a ripartire. Usarla solo con dati di prova.
+1. Su Neon crea un progetto nella regione AWS Europe Central 1 (Frankfurt), PostgreSQL 16, e copia la stringa di connessione.
+2. Su Render scegli **New > Blueprint**, questo repository e il ramo `main`. In `DATABASE_URL` incolla la stringa di Neon,
+   in `ADMIN_PASSWORD` scrivi una password di almeno 10 caratteri.
+
+Ogni modifica unita a `main` va online quando i test passano.
+
+Limiti: l'app si ferma dopo 15 minuti senza visite e impiega circa un minuto a ripartire; il database ha 1 GB,
+100 ore di calcolo al mese e si può riportare indietro solo di 6 ore. Usarla solo con dati di prova.
 
 ## Test
 
