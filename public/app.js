@@ -165,7 +165,6 @@ function vPeople() {
 const kind = p => p.card ? `<b>Socio</b> fino al ${itD(p.card)}` : 'Frequentatore';
 
 // ---------- tessere ----------
-const monthsT = n => n === 1 ? '1 mese' : n + ' mesi';
 const cardSt = m => m.st !== 'ok' ? 'Annullata' : m.end < today() ? 'Scaduta' : m.start > today() ? 'Non ancora iniziata' : 'Valida';
 function vCards() {
   const { cards: ms, cardTotal: n } = S, q = U.card.trim();
@@ -173,20 +172,21 @@ function vCards() {
  ${ms.length ? `<div class="users"><table><thead><tr><th>Persona</th><th>Tessera</th><th>Stato</th><th>Dal</th><th>Al</th><th>Costo</th><th></th></tr></thead><tbody>${ms.map(m => `<tr class="${['Valida', 'Non ancora iniziata'].includes(cardSt(m)) ? '' : 'off'}"><td>${m.person ? `<button class="link" data-a="card" data-id="${m.person}">${esc(m.who)}</button>` : 'Persona eliminata'}</td><td>${esc(m.name)}</td><td>${cardSt(m)}</td><td>${itD(m.start)}</td><td>${itD(m.end)}</td><td>${eur(m.price)}</td><td>${m.st === 'ok' && m.end >= today() ? `<button class="danger" data-a="card-del" data-id="${m.id}" aria-label="Annulla la tessera di ${esc(m.who || 'persona eliminata')}">Annulla</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${n > ms.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${ms.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${q ? 'Nessuna tessera trovata' : 'Nessuna tessera venduta'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Chi compra una tessera diventa Socio fino alla scadenza.'}</p></div>`}`;
 }
+const onSale = t => t.active && t.expires >= today();
 function vTypes() {
-  return `<div class="bar"><h3>Tipi di tessera</h3><button class="main" data-a="type-new">Nuovo tipo</button></div><p class="mut">Le modifiche valgono per le prossime vendite: le tessere già vendute mantengono costo e scadenza.</p>
- ${S.types.length ? `<div class="users"><table><thead><tr><th>Tessera</th><th>Costo</th><th>Durata</th><th>In vendita</th><th></th></tr></thead><tbody>${S.types.map(t => `<tr class="${t.active ? '' : 'off'}"><td>${esc(t.name)}</td><td>${eur(t.price)}</td><td>${monthsT(t.months)}</td><td>${t.active ? 'Sì' : 'No'}</td><td><button data-a="type" data-id="${t.id}" aria-label="Modifica ${esc(t.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun tipo di tessera</h3><p class="mut">Inserisci il primo con “Nuovo tipo”, per poter vendere le tessere.</p></div>'}`;
+  return `<div class="bar"><h3>Tipi di tessera</h3><button class="main" data-a="type-new">Nuovo tipo</button></div><p class="mut">Le modifiche valgono per le prossime vendite: le tessere già vendute mantengono costo e scadenza. Tutte le tessere di un tipo scadono nella data indicata: per il nuovo anno basta cambiarla.</p>
+ ${S.types.length ? `<div class="users"><table><thead><tr><th>Tessera</th><th>Costo</th><th>Scadenza</th><th>In vendita</th><th></th></tr></thead><tbody>${S.types.map(t => `<tr class="${onSale(t) ? '' : 'off'}"><td>${esc(t.name)}</td><td>${eur(t.price)}</td><td>${itD(t.expires)}</td><td>${onSale(t) ? 'Sì' : t.active ? 'No, scadenza passata' : 'No'}</td><td><button data-a="type" data-id="${t.id}" aria-label="Modifica ${esc(t.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun tipo di tessera</h3><p class="mut">Inserisci il primo con “Nuovo tipo”, per poter vendere le tessere.</p></div>'}`;
 }
 /** Una nuova tessera parte da oggi, o dal giorno dopo la scadenza di quella che ha già. */
 const cardStart = p => p?.card_last ? add(p.card_last, 1) : today();
 async function openSell(p) {
-  const { types } = await get('/api/card-types'), on = types.filter(t => t.active);
-  D = { k: 'sell', list: [], sel: -1, types: on, f: { person: p ?? null, name: p ? p.surname + ' ' + p.name : '', type: on[0]?.id, start: cardStart(p) } };
+  const { types } = await get('/api/card-types'), on = types.filter(onSale), start = cardStart(p);
+  D = { k: 'sell', list: [], sel: -1, types: on, f: { person: p ?? null, name: p ? p.surname + ' ' + p.name : '', type: (on.find(t => t.expires >= start) ?? on[0])?.id, start } };
   show();
 }
 const sellType = () => D.types.find(t => t.id === D.f.type);
 const sellWho = p => !p ? 'Se non c’è, inseriscila prima in Persone.' : p.card_last ? `Ha già una tessera fino al ${itD(p.card_last)}: la nuova parte dal giorno dopo.` : 'Ora è Frequentatore: con la tessera diventa Socio.';
-const sellSum = () => { const t = sellType(), s = D.f.start; return `<b>${eur(t.price)}</b><br>${R.isDate(s) ? `Valida dal ${itD(s)} al ${itD(R.cardEnd(s, t.months))}` : 'Scegli da quando vale.'}`; };
+const sellSum = () => { const t = sellType(), s = D.f.start; return `<b>${eur(t.price)}</b><br>${!R.isDate(s) ? 'Scegli da quando vale.' : s > t.expires ? `<span class="err">Questa tessera scade il ${itD(t.expires)}, prima dell’inizio.</span>` : `Valida dal ${itD(s)} al ${itD(t.expires)}`}`; };
 
 function openPerson(p) {
   const auto = !p.cf || p.cf === CF.compute({ ...p, code: p.place?.code });
@@ -242,7 +242,8 @@ function chooseBooker(p) {
   clearTimeout(placeT); placeN++;
   if (D.k === 'sell') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
   else Object.assign(D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
-  D.list = []; D.sel = -1; show();
+  D.list = []; D.sel = -1;
+  if (D.k === 'form') act(check); else show();
 }
 async function searchPlaces() {
   const n = ++placeN, d = D, { places } = await post('/api/places', { q: d.q, birth: d.p.birth });
@@ -282,6 +283,13 @@ function vPlay() {
 
 // ---------- finestre ----------
 const close = '<button data-a="x">Chiudi</button>';
+/** Perché vale quella tariffa. In una serie la tessera può scadere, o iniziare, a metà. */
+function tariffText(f) {
+  const cs = D.cats ?? [], n = cs.filter(c => c !== f.cat).length, other = f.cat === 'socio' ? 'esterno' : 'socio';
+  if (n) return `Tariffa ${f.cat} per la prima data; in ${n === 1 ? '1 data' : n + ' date'} vale la tariffa ${other}, ${eur(R.price(S.cfg, f.sport, other, f.start, f.dur))}, perché la tessera ${other === 'socio' ? 'è valida' : 'è scaduta'}.`;
+  if (f.person) return f.cat === 'socio' ? 'Tariffa socio: ha la tessera valida.' : 'Tariffa esterno: non ha una tessera valida quel giorno.';
+  return f.cat === 'socio' ? 'Tariffa socio, come già concordato.' : 'Tariffa esterno. Per la tariffa socio scegli dall’anagrafica chi ha la tessera.';
+}
 const whoText = f => f.person ? 'Dall’anagrafica.' : '';
 function vDlg() {
   const C = S.cfg;
@@ -296,11 +304,11 @@ function vDlg() {
   ${c.sp[1] ? `<label class="w">Sport<select id="f-sport">${opts(c.sp.map(s => [s, SPORTS[s].n]), f.sport)}</select></label>` : ''}
   <label>Giorno<input type="date" id="f-date" value="${f.date}"></label><label>Inizio<select id="f-start">${opts(starts, f.start)}</select></label>
   <label>Durata<select id="f-dur">${opts(durs, f.dur)}</select></label>
-  ${g ? `<label>Giocatori<select id="f-np">${opts([...new Set([...SPORTS[f.sport].pl, f.np])].map(n => [n, n]), f.np)}</select></label><label>Tariffa<select id="f-cat">${opts(Object.entries(CATS), f.cat)}</select></label>` : ''}
+  ${g ? `<label>Giocatori<select id="f-np">${opts([...new Set([...SPORTS[f.sport].pl, f.np])].map(n => [n, n]), f.np)}</select></label>` : ''}
   <div class="w combo"><label for="f-name">${g ? 'Chi prenota' : 'Descrizione'}</label><input id="f-name" maxlength="${f.person ? 130 : 60}" autocomplete="off" spellcheck="false" value="${esc(f.name)}" ${g ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="f-who" placeholder="Cerca in anagrafica o scrivi un nome"' : ''}>${g ? `<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="f-who" class="mut small">${whoText(f)}</p>` : ''}</div>
   ${g ? `<label class="w">Telefono (facoltativo)<input id="f-phone" type="tel" maxlength="25" autocomplete="off" value="${esc(f.phone)}"></label>` : ''}
   ${f.id ? '' : `<label class="w">Ripeti ogni settimana<select id="f-weeks">${opts([[1, 'No, solo questa volta'], ...[4, 8, 12, 16, 24].map(n => [n, 'Per ' + n + ' settimane'])], f.weeks)}</select></label>`}</div>
-  ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa${C.checked ? '' : '<br><span class="small">Tariffa di esempio: il gestore deve ancora controllarla.</span>'}</p>` : ''}
+  ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa<br>${tariffText(f)}${C.checked ? '' : '<br><span class="small">Tariffa di esempio: il gestore deve ancora controllarla.</span>'}</p>` : ''}
   <p id="ferr" class="${k.err ? 'err' : 'mut'}" role="alert" style="margin-bottom:14px">${esc(k.msg)}</p>
   <div class="row"><button class="main" data-a="save" ${k.dates.length ? '' : 'disabled'}>${f.id ? 'Salva' : k.dates.length > 1 ? `Prenota ${k.dates.length} date` : 'Prenota'}</button>${close}</div>`;
   }
@@ -355,10 +363,10 @@ function vDlg() {
   }
   if (D.k === 'sell') {
     const f = D.f;
-    if (!D.types.length) return `<h2 id="dt">Vendi tessera</h2><p style="margin:10px 0 16px">Non c’è ancora nessuna tessera in vendita. ${boss() ? 'Inserisci prima i tipi, con costo e durata.' : 'I tipi, con costo e durata, li inserisce il gestore.'}</p><div class="row">${boss() ? '<button class="main" data-a="to-types">Vai ai tipi di tessera</button>' : ''}${close}</div>`;
+    if (!D.types.length) return `<h2 id="dt">Vendi tessera</h2><p style="margin:10px 0 16px">Non c’è nessuna tessera in vendita. ${boss() ? 'Inserisci un tipo con costo e scadenza, o aggiorna la scadenza se è passata.' : 'I tipi, con costo e scadenza, li inserisce il gestore.'}</p><div class="row">${boss() ? '<button class="main" data-a="to-types">Vai ai tipi di tessera</button>' : ''}${close}</div>`;
     return `<h2 id="dt">Vendi tessera</h2><div class="f">
   <div class="w combo"><label for="s-name">Persona</label><input id="s-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="s-who" placeholder="Cerca in anagrafica"><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="s-who" class="mut small">${sellWho(f.person)}</p></div>
-  <label>Tessera<select id="s-type">${opts(D.types.map(t => [t.id, `${t.name}, ${monthsT(t.months)}`]), f.type)}</select></label>
+  <label>Tessera<select id="s-type">${opts(D.types.map(t => [t.id, t.name]), f.type)}</select></label>
   <label>Valida dal<input type="date" id="s-start" value="${f.start}"></label></div>
   <p class="tot" id="s-sum">${sellSum()}</p><p id="serr" class="err" role="alert"></p>
   <div class="row"><button class="main" data-a="sell-ok">Registra vendita e incasso</button>${close}</div>`;
@@ -369,7 +377,7 @@ function vDlg() {
     return `<h2 id="dt">${t.id ? esc(D.title) : 'Nuovo tipo di tessera'}</h2><div class="f">
   <label class="w">Nome<input id="t-name" maxlength="40" autocomplete="off" placeholder="Per esempio: Socio adulto" value="${esc(t.name)}"></label>
   <label>Costo €<input id="t-price" type="number" min="0" step="0.01" inputmode="decimal" value="${t.price}"></label>
-  <label>Durata in mesi<input id="t-months" type="number" min="1" max="60" step="1" inputmode="numeric" value="${t.months}"></label>
+  <label>Scadenza, uguale per tutti<input id="t-expires" type="date" min="${today()}" value="${t.expires}"></label>
   ${t.id ? `<label class="w">In vendita<select id="t-active">${opts([['true', 'Sì'], ['false', 'No, le tessere già vendute restano valide']], t.active)}</select></label>` : ''}</div>
   <p id="terr" class="err" role="alert"></p><div class="row"><button class="main" data-a="type-save">Salva</button>${close}</div>`;
   }
@@ -392,13 +400,14 @@ async function check() {
   set({ msg: 'Controllo se il campo è libero…' });
   let r; try { r = await post('/api/check', f); } catch (e) { return d.n === me && set({ err: 1, msg: e.message }); }
   if (d.n !== me) return;
+  if (r.cats.length) { f.cat = r.cats[0]; d.cats = r.cats; }
   if (f.weeks === 1) return set(r.busy[0] ? { err: 1, msg: r.busy[0].why } : { dates: r.free, msg: 'Il campo è libero.' });
   if (!r.free.length) return set({ err: 1, msg: 'Il campo è occupato in tutte le date.' });
   set({ dates: r.free, msg: r.busy.length ? `Libero in ${r.free.length} date su ${f.weeks}. Restano fuori: ${r.busy.map(b => sh(b.date)).join(', ')}.` : `Libero in tutte le ${f.weeks} date, fino al ${sh(r.free.at(-1))}.` });
 }
 function openForm(o) {
   const c = court(o.court || 't1'), sp = o.sport || (c.sp.includes(U.filter) ? U.filter : c.sp[0]);
-  D = { k: 'form', list: [], sel: -1, chk: { dates: [], msg: '' }, f: { type: 'gioco', court: c.id, sport: sp, date: U.date, start: 1080, dur: S.cfg.sp[sp].dur, cat: 'socio', name: '', phone: '', person: null, np: SPORTS[sp].pl[0], weeks: 1, ...o } };
+  D = { k: 'form', list: [], sel: -1, chk: { dates: [], msg: '' }, f: { type: 'gioco', court: c.id, sport: sp, date: U.date, start: 1080, dur: S.cfg.sp[sp].dur, cat: 'esterno', name: '', phone: '', person: null, np: SPORTS[sp].pl[0], weeks: 1, ...o } };
   return check();
 }
 
@@ -495,12 +504,13 @@ const ACT = {
     const d = D, f = d.f, t = sellType(), fail = (m, id) => { $('#serr').textContent = m; if (id) $(id).focus(); };
     if (!f.person) return fail('Scegli la persona dall’elenco.', '#s-name');
     if (!R.isDate(f.start)) return fail('Scegli da quando vale.', '#s-start');
-    const end = R.cardEnd(f.start, t.months);
+    const end = t.expires;
+    if (f.start > end) return fail('L’inizio deve essere prima della scadenza.', '#s-start');
     try { await post('/api/memberships', { person: f.person.id, type: t.id, start: f.start, price: t.price, end }); }
     catch (e) {
       if (D !== d) throw e;
       // Costi e tessere possono essere cambiati nel frattempo: si mostrano quelli di adesso.
-      if (e.status === 409) { const r = await get('/api/card-types').catch(() => null); if (r && D === d) { d.types = r.types.filter(x => x.active); if (!sellType()) f.type = d.types[0]?.id; show(); } }
+      if (e.status === 409) { const r = await get('/api/card-types').catch(() => null); if (r && D === d) { d.types = r.types.filter(onSale); if (!sellType()) f.type = d.types[0]?.id; show(); } }
       if (D === d && $('#serr')) fail(e.message);
       return;
     }
@@ -508,14 +518,14 @@ const ACT = {
   },
   'card-del'(e) { D = { k: 'mdel', m: S.cards.find(m => m.id === +e.id) }; show(); },
   async 'card-del-ok'() { await post(`/api/memberships/${D.m.id}/cancel`); hide(); await refresh(); toast('Tessera annullata.'); },
-  'type-new'() { D = { k: 'ctype', t: { name: '', price: '', months: 12, active: true } }; show(); },
+  'type-new'() { D = { k: 'ctype', t: { name: '', price: '', expires: '', active: true } }; show(); },
   type(e) { const t = S.types.find(t => t.id === +e.id); D = { k: 'ctype', title: t.name, t: { ...t, price: t.price / 100 } }; show(); },
   async 'type-save'() {
     const t = D.t, fail = (m, id) => { $('#terr').textContent = m; if (id) $(id).focus(); };
     if (!t.name.trim()) return fail('Scrivi il nome della tessera.', '#t-name');
     if (t.price === '' || !(+t.price >= 0 && +t.price <= 10000)) return fail('Scrivi il costo in euro, da 0 a 10.000.', '#t-price');
-    if (!(Number.isInteger(+t.months) && +t.months >= 1 && +t.months <= 60)) return fail('La durata va da 1 a 60 mesi.', '#t-months');
-    try { await post('/api/card-types' + (t.id ? '/' + t.id : ''), { name: t.name, price: Math.round(+t.price * 100), months: +t.months, active: t.active }); }
+    if (!R.isDate(t.expires)) return fail('Scegli la data di scadenza.', '#t-expires');
+    try { await post('/api/card-types' + (t.id ? '/' + t.id : ''), { name: t.name, price: Math.round(+t.price * 100), expires: t.expires, active: t.active }); }
     catch (e) { if (D?.t === t) return fail(e.message); throw e; }
     hide(); await refresh(); toast('Salvato');
   },
@@ -608,12 +618,15 @@ dlg.addEventListener('toggle', async e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'f-name' || t.id === 'f-phone') D.f[t.id.slice(2)] = t.value;
-  if (t.id === 'f-name' && D.f.type === 'gioco') { D.f.person = null; t.maxLength = 60; $('#f-who').textContent = ''; searchBooker(); }
+  if (t.id === 'f-name' && D.f.type === 'gioco') {
+    // Cambiando chi prenota può cambiare la tariffa.
+    if (D.f.person || D.f.id) { const d = D; clearTimeout(catT); catT = setTimeout(() => D === d && check(), 250); }
+    D.f.person = null; t.maxLength = 60; $('#f-who').textContent = ''; searchBooker(); }
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
   if (t.id === 'pfind') { U.who = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 'mfind') { U.card = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 's-name') { D.f.name = t.value; D.f.person = null; $('#s-who').textContent = sellWho(null); searchBooker(); }
-  if (['t-name', 't-price', 't-months'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
+  if (['t-name', 't-price', 't-expires'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (D?.k === 'person' && t.id.startsWith('p-')) {
     const k = t.id.slice(2);
     if (k === 'place') {
@@ -624,7 +637,7 @@ document.addEventListener('input', e => {
   }
   if (t.id === 'find') { U.find = t.value; draw(); }
 });
-let findT;
+let findT, catT;
 dlg.addEventListener('keydown', e => {
   if (!['p-place', 'f-name', 's-name'].includes(e.target.id) || !D.list?.length) return;
   if (D.k === 'form' && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito
@@ -646,7 +659,7 @@ document.addEventListener('change', e => {
   else if (id === 'u-role' || id === 'u-cat') { D.u[id.slice(2)] = t.value; show(); }
   else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }
   else if (id === 't-active') D.t.active = t.value === 'true';
-  else if (t.dataset.pl !== undefined) { act(async () => { const { b } = await post(at(cur()) + '/player', { rev: cur().rev, i: +t.dataset.pl, n: t.value }); S.b = S.b.map(x => x.id === b.id ? b : x); draw(); }); }
+  else if (t.dataset.pl !== undefined) { act(async () => { const { b } = await post(at(cur()) + '/player', { rev: cur().rev, i: +t.dataset.pl, n: t.value }); const was = cur().price; S.b = S.b.map(x => x.id === b.id ? b : x); draw(); if (b.price !== was) { show(); toast(`Ora vale la tariffa ${b.cat}: il prezzo passa da ${eur(was)} a ${eur(b.price)}.`); } }); }
   else if (id.startsWith('f-') && !['f-name', 'f-phone'].includes(id)) {
     const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np', 'weeks'].includes(k) ? +t.value : t.value;
     if (k === 'court' || k === 'sport') { const c = court(f.court); if (k === 'court' && !c.sp.includes(f.sport)) f.sport = c.sp[0]; if (f.sport !== was) { f.dur = S.cfg.sp[f.sport].dur; f.np = SPORTS[f.sport].pl[0]; } }

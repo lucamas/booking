@@ -37,12 +37,6 @@ export const hm = m => p2(Math.floor(m / 60)) + ':' + p2(m % 60);
 export const day = k => new Date(k + 'T12:00:00Z');
 export const isDate = k => typeof k === 'string' && /^20\d\d-\d\d-\d\d$/.test(k) && !isNaN(day(k)) && day(k).toISOString().slice(0, 10) === k;
 export const add = (k, n) => { const d = day(k); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-/** Ultimo giorno di validità di una tessera: con 12 mesi dal 23/12/2026 vale fino al 22/12/2027. */
-export function cardEnd(start, months) {
-  const [y, m, d] = start.split('-').map(Number), last = new Date(Date.UTC(y, m - 1 + months + 1, 0, 12));
-  if (d > last.getUTCDate()) return last.toISOString().slice(0, 10); // il giorno non c'è in quel mese: vale fino all'ultimo
-  return new Date(Date.UTC(y, m - 1 + months, d - 1, 12)).toISOString().slice(0, 10);
-}
 const wall = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 /** Data e minuti segnati dall'orologio del circolo in un dato istante. */
 export function clock(t = Date.now()) {

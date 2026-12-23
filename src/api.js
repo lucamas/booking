@@ -65,10 +65,19 @@ function readForm(cfg, q) {
     if (type === 'gioco' || type === 'lezione') throw bad('Questo campo non è adatto allo sport scelto.');
     sport = ct.sp[0];
   }
-  const f = { type, court: ct.id, sport, start: int(q.start, 0, 1410, 'Inizio'), dur: int(q.dur, 30, 1440, 'Durata'), cat: pick(q.cat, Object.keys(R.CATS), 'Tariffa') };
+  const f = { type, court: ct.id, sport, start: int(q.start, 0, 1410, 'Inizio'), dur: int(q.dur, 30, 1440, 'Durata') };
   const why = R.timeProblem(cfg, f);
   if (why) throw bad(why);
   return f;
+}
+/**
+ * La tariffa di ogni data dipende da chi prenota: socio se quel giorno ha una tessera valida, altrimenti esterno.
+ * Senza scheda in anagrafica è esterno, ma una prenotazione già fatta tiene la sua finché il nome è lo stesso.
+ */
+async function tariffs(db, person, name, dates, old) {
+  if (!person) return dates.map(() => old?.type === 'gioco' && !old.person && old.name === name ? old.cat : 'esterno');
+  const cards = (await db.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok'`, [person])).rows;
+  return dates.map(d => cards.some(m => m.s <= d && d <= m.e) ? 'socio' : 'esterno');
 }
 const readNp = q => int(q.np, 1, 20, 'Numero di giocatori');
 
@@ -146,7 +155,8 @@ const logPerson = (c, me, action, id) => c.query('INSERT INTO audit (op, user_id
 // ---------- tessere ----------
 const CARD = `m.id, m.person_id AS person, m.name, m.price, m.start_date AS start, m.end_date AS end, m.st`;
 const itD = k => k.split('-').reverse().join('/');
-const readType = q => ({ name: text(q.name, 40, 'Scrivi il nome della tessera.'), price: int(q.price, 0, 1e6, 'Costo'), months: int(q.months, 1, 60, 'Durata: scrivi i mesi, da 1 a 60. Valore'), active: q.active !== false });
+const readType = q => ({ name: text(q.name, 40, 'Scrivi il nome della tessera.'), price: int(q.price, 0, 1e6, 'Costo'), expires: date(q.expires), active: q.active !== false });
+const notPast = t => { if (t.expires < R.today()) throw bad('La scadenza è già passata.'); };
 const logCard = (c, me, action, m) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { membership: m.id, person: m.person }]);
 const payCard = (c, me, m, amount) => amount && c.query('INSERT INTO payments (membership_id, amount, user_id) VALUES ($1,$2,$3)', [m.id, amount, me.id]);
 
@@ -182,20 +192,22 @@ export const routes = {
       const x = await findClash(pool, { ...f, date: d }, q.id || 0);
       if (x) busy.push({ date: d, why: clashText(cfg, x) }); else free.push(d);
     }
-    return { free, busy };
+    const old = q.id ? (await pool.query(`SELECT ${COLS} FROM bookings WHERE id = $1`, [int(q.id, 1, 2 ** 31 - 1, 'Codice')])).rows[0] : null;
+    const person = q.person == null ? null : int(q.person, 1, 2 ** 31 - 1, 'Persona');
+    return { free, busy, cats: await tariffs(pool, person, text(q.name, 130, ''), free, old) };
   }],
   'POST /api/bookings': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     const cfg = await config(c), f = readForm(cfg, q), g = f.type === 'gioco';
     if (!Array.isArray(q.dates) || !q.dates.length || q.dates.length > 24) throw bad('Scegli il giorno.');
     const dates = [...new Set(q.dates.map(date))].sort();
     const who = await booker(c, q), name = who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
-    const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), price: g ? R.price(cfg, f.sport, f.cat, f.start, f.dur) : 0, pl: g ? players(name, readNp(q)) : [], series: dates.length > 1 ? randomUUID() : null };
-    const op = randomUUID(), out = [];
-    for (const d of dates) {
+    const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), pl: g ? players(name, readNp(q)) : [], series: dates.length > 1 ? randomUUID() : null };
+    const op = randomUUID(), out = [], cats = await tariffs(c, base.person, name, dates);
+    for (const [i, d] of dates.entries()) {
       if (cfg.closed.includes(d)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
       const x = await findClash(c, { ...f, date: d });
       if (x) throw new Fail(409, clashText(cfg, x));
-      out.push(await insert(c, op, me, { ...base, date: d }));
+      out.push(await insert(c, op, me, { ...base, date: d, cat: cats[i], price: g ? R.price(cfg, f.sport, cats[i], f.start, f.dur) : 0 }));
     }
     return { b: out };
   })],
@@ -211,6 +223,7 @@ export const routes = {
     if (cfg.closed.includes(f.date) && b.date !== f.date) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
     const x = await findClash(c, f, b.id);
     if (x) throw new Fail(409, clashText(cfg, x));
+    [f.cat] = await tariffs(c, f.person, f.name, [f.date], b);
     // Il prezzo già concordato resta, se non cambia nulla che lo determina.
     const same = ['type', 'sport', 'cat', 'dur', 'start'].every(k => b[k] === f[k]);
     f.price = !g ? 0 : same ? b.price : R.price(cfg, f.sport, f.cat, f.start, f.dur);
@@ -232,9 +245,15 @@ export const routes = {
     return { b: await change(c, randomUUID(), me, 'pagamento', b, { pl }) };
   })],
   'POST /api/bookings/:id/player': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
-    const b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
+    const cfg = await config(c), b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
     pl[i].n = text(q.n, 60, '') || 'Giocatore ' + (i + 1);
-    return { b: await change(c, randomUUID(), me, 'modificata', b, i ? { pl } : { pl, name: pl[0].n, ...(pl[0].n !== b.name && { person: null }) }) };
+    const patch = i ? { pl } : { pl, name: pl[0].n };
+    // Un altro nome al posto della persona scelta: la tessera non vale più.
+    if (!i && pl[0].n !== b.name && b.person) {
+      patch.person = null;
+      if (b.cat === 'socio') Object.assign(patch, { cat: 'esterno', price: R.price(cfg, b.sport, 'esterno', b.start, b.dur) });
+    }
+    return { b: await change(c, randomUUID(), me, 'modificata', b, patch) };
   })],
   'POST /api/bookings/:id/noshow': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev);
@@ -351,14 +370,16 @@ export const routes = {
   // --- tessere: i tipi li decide il gestore, le vende anche la segreteria ---
   'GET /api/card-types': [STAFF, async ({ pool }) => ({ types: (await pool.query('SELECT * FROM card_types ORDER BY active DESC, lower(name), id')).rows })],
   'POST /api/card-types': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
-    const t = readType(q), row = (await c.query('INSERT INTO card_types (name, price, months, active) VALUES ($1,$2,$3,$4) RETURNING *', [t.name, t.price, t.months, t.active])).rows[0];
+    const t = readType(q); notPast(t);
+    const row = (await c.query('INSERT INTO card_types (name, price, expires, active) VALUES ($1,$2,$3,$4) RETURNING *', [t.name, t.price, t.expires, t.active])).rows[0];
     await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'tipo di tessera inserito', { type: row }]);
     return { type: row };
   })],
   'POST /api/card-types/:id': [['gestore'], async ({ pool, me, q, id }) => tx(pool, async c => {
     const t = readType(q), old = (await c.query('SELECT * FROM card_types WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
     if (!old) throw new Fail(404, 'Tipo di tessera non trovato.');
-    const row = (await c.query('UPDATE card_types SET name = $2, price = $3, months = $4, active = $5 WHERE id = $1 RETURNING *', [old.id, t.name, t.price, t.months, t.active])).rows[0];
+    if (t.expires !== old.expires) notPast(t);
+    const row = (await c.query('UPDATE card_types SET name = $2, price = $3, expires = $4, active = $5 WHERE id = $1 RETURNING *', [old.id, t.name, t.price, t.expires, t.active])).rows[0];
     await c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, 'tipo di tessera modificato', { type: old }, { type: row }]);
     return { type: row };
   })],
@@ -373,10 +394,12 @@ export const routes = {
     if (!p) throw new Fail(409, 'La persona scelta non è più in anagrafica.');
     const t = (await c.query('SELECT * FROM card_types WHERE id = $1 AND active FOR SHARE', [int(q.type, 1, 2 ** 31 - 1, 'Tipo di tessera')])).rows[0];
     if (!t) throw new Fail(409, 'Questa tessera non è più in vendita.');
-    const start = date(q.start), end = R.cardEnd(start, t.months), now = R.today();
+    const start = date(q.start), end = t.expires, now = R.today();
     // Chi ha visto un altro costo o un'altra scadenza deve ricontrollare prima di incassare.
-    if (q.price !== t.price || q.end !== end) throw new Fail(409, 'Costo o durata di questa tessera sono appena cambiati: ricontrolla e riprova.');
-    if (end < now) throw bad('Con questa data di inizio la tessera sarebbe già scaduta.');
+    if (q.price !== t.price || q.end !== end) throw new Fail(409, 'Costo o scadenza di questa tessera sono appena cambiati: ricontrolla e riprova.');
+    if (end < now) throw new Fail(409, 'Questa tessera è scaduta: il gestore deve aggiornare la data in Configurazione.');
+    if (start > end) throw bad(`Questa tessera scade il ${itD(end)}: l’inizio deve essere prima.`);
+    if (start < R.add(now, -366)) throw bad('La tessera può iniziare al massimo un anno fa.');
     if (start > R.add(now, 366)) throw bad('La tessera può iniziare al massimo tra un anno.');
     const x = (await c.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok' AND start_date <= $3 AND end_date >= $2 ORDER BY start_date LIMIT 1`, [p.id, start, end])).rows[0];
     if (x) throw new Fail(409, `Ha già una tessera valida dal ${itD(x.s)} al ${itD(x.e)}.`);
@@ -403,7 +426,7 @@ export const routes = {
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
   'POST /api/play': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
-    const cfg = await config(c), f = readForm(cfg, { ...q, type: 'gioco', cat: me.cat }), t = R.today();
+    const cfg = await config(c), f = { ...readForm(cfg, { ...q, type: 'gioco' }), cat: me.cat }, t = R.today();
     f.date = date(q.date);
     if (!R.playerDurations(cfg, f.sport).includes(f.dur)) throw bad('Durata non disponibile.');
     if (f.date > R.add(t, cfg.adv)) throw bad(`Puoi prenotare fino a ${cfg.adv} giorni prima.`);

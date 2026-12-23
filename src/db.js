@@ -104,10 +104,10 @@ CREATE TABLE card_types (
   id serial PRIMARY KEY,
   name text NOT NULL,
   price int NOT NULL CHECK (price >= 0),
-  months int NOT NULL CHECK (months BETWEEN 1 AND 60),
+  expires date NOT NULL, -- tutte le tessere di questo tipo scadono quel giorno
   active boolean NOT NULL DEFAULT true
 );
--- Tessere vendute. Nome e prezzo sono quelli del giorno della vendita. È socio chi ne ha una valida oggi.
+-- Tessere vendute. Nome, prezzo e scadenza sono quelli del giorno della vendita. È socio chi ne ha una valida oggi.
 CREATE TABLE memberships (
   id serial PRIMARY KEY,
   person_id int REFERENCES people ON DELETE SET NULL,

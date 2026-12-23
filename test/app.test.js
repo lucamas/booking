@@ -26,7 +26,7 @@ async function enter(login, temp, next) {
   return c;
 }
 const D = R.add(R.today(), 5);
-const form = o => ({ type: 'gioco', court: 'p1', sport: 'padel', date: D, dates: [o?.date ?? D], start: 600, dur: 90, cat: 'socio', name: 'Rossi', np: 4, ...o });
+const form = o => ({ type: 'gioco', court: 'p1', sport: 'padel', date: D, dates: [o?.date ?? D], start: 600, dur: 90, name: 'Rossi', np: 4, ...o });
 const state = async (from = D, to = D) => (await desk(`/api/state?from=${from}&to=${to}`));
 
 before(async () => {
@@ -98,20 +98,20 @@ test('campo multisport: il calcio occupa il tennis, e i minimi di durata valgono
 test('quote, incassi e restituzioni tornano al centesimo', async () => {
   const cash = async () => Object.values((await state(R.today(), R.today())).cash)[0] || 0, c0 = await cash();
   let { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 600 }));
-  assert.equal(b.price, 3200);
+  assert.equal(b.price, 4000);
   b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true })).b;
-  assert.equal(R.due(b), 2400); assert.equal(await cash() - c0, 800);
+  assert.equal(R.due(b), 3000); assert.equal(await cash() - c0, 1000);
   // Spostata alla sera costa di più: chi ha già pagato deve la differenza.
   const m = await desk('/api/bookings/' + b.id, form({ rev: b.rev, court: 'p2', start: 1140 }));
-  assert.equal(m.b.price, 4400); assert.equal(R.due(m.b), 3600);
+  assert.equal(m.b.price, 5600); assert.equal(R.due(m.b), 4600);
   assert.equal((await desk('/api/bookings/' + b.id, form({ rev: b.rev, court: 'p2', start: 600 }))).status, 409, 'copia vecchia rifiutata');
   assert.equal((await desk('/api/undo', { op: m.op })).status, 200);
   b = (await state()).b.find(x => x.id === b.id);
-  assert.equal(b.price, 3200); assert.equal(b.start, 600);
+  assert.equal(b.price, 4000); assert.equal(b.start, 600);
   // Annullata dopo il pagamento: la quota resta visibile finché non viene restituita.
   await desk(`/api/bookings/${b.id}/cancel`, { rev: b.rev });
   b = (await state()).b.find(x => x.id === b.id);
-  assert.equal(R.refund(b), 800);
+  assert.equal(R.refund(b), 1000);
   await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true });
   assert.equal(await cash(), c0);
   assert.equal((await state()).b.find(x => x.id === b.id), undefined);
@@ -247,7 +247,7 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   // Una correzione alla scheda arriva alla prenotazione, senza toccare i pagamenti.
   p = (await desk('/api/people/' + p.id, { ...p, surname: 'Longo', phone: '333 000 2222' })).person;
   b = await row(b.id);
-  assert.equal(b.name, 'Longo Ada'); assert.equal(b.phone, '333 000 2222'); assert.equal(b.pl[0].paid, 800);
+  assert.equal(b.name, 'Longo Ada'); assert.equal(b.phone, '333 000 2222'); assert.equal(b.pl[0].paid, 1000);
   // Annullata, persona eliminata, poi ripristinata: torna senza collegamento.
   const c = await desk(`/api/bookings/${b.id}/cancel`, { rev: b.rev });
   assert.equal((await desk(`/api/people/${p.id}/delete`, { rev: p.rev })).status, 200);
@@ -261,33 +261,25 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   assert.equal((await anna('/api/people/' + q.id)).status, 403);
 });
 
-test('scadenza della tessera', () => {
-  assert.equal(R.cardEnd('2026-12-23', 12), '2027-12-22');
-  assert.equal(R.cardEnd('2027-01-01', 12), '2027-12-31');
-  assert.equal(R.cardEnd('2028-02-29', 12), '2029-02-28');
-  assert.equal(R.cardEnd('2027-01-31', 1), '2027-02-28');
-  assert.equal(R.cardEnd('2027-03-01', 1), '2027-03-31');
-});
-
 test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna frequentatore', async () => {
-  const t0 = R.today(), cash = async () => Object.values((await state(t0, t0)).cash)[0] || 0, c0 = await cash();
+  const t0 = R.today(), end = R.add(t0, 200), end2 = R.add(end, 365), cash = async () => Object.values((await state(t0, t0)).cash)[0] || 0, c0 = await cash();
   const add = async name => (await desk('/api/people', { surname: 'Tesserato', name })).person, get = async id => (await desk('/api/people/' + id)).person;
-  assert.equal((await desk('/api/card-types', { name: 'Adulto', price: 12000, months: 12 })).status, 403);
-  for (const bad of [{ name: '' }, { price: -1 }, { price: 1.5 }, { months: 0 }, { months: 61 }]) assert.equal((await boss('/api/card-types', { name: 'Adulto', price: 12000, months: 12, ...bad })).status, 400);
-  const { type } = await boss('/api/card-types', { name: 'Adulto', price: 12000, months: 12 });
-  const p = await add('Uno'), sale = o => { const s = o?.start ?? t0; return { person: p.id, type: type.id, start: s, price: 12000, end: R.cardEnd(s, 12), ...o }; };
+  assert.equal((await desk('/api/card-types', { name: 'Adulto', price: 12000, expires: end })).status, 403);
+  for (const bad of [{ name: '' }, { price: -1 }, { price: 1.5 }, { expires: '' }, { expires: R.add(t0, -1) }]) assert.equal((await boss('/api/card-types', { name: 'Adulto', price: 12000, expires: end, ...bad })).status, 400);
+  const { type } = await boss('/api/card-types', { name: 'Adulto', price: 12000, expires: end });
+  const p = await add('Uno'), sale = o => { const s = o?.start ?? t0; return { person: p.id, type: type.id, start: s, price: 12000, end, ...o }; };
   assert.equal(p.card, null);
   assert.equal((await anna('/api/memberships', sale())).status, 403);
   assert.equal((await desk('/api/memberships', sale({ price: 1 }))).status, 409, 'costo diverso da quello visto');
-  assert.equal((await desk('/api/memberships', sale({ start: R.add(t0, -400) }))).status, 400, 'già scaduta');
+  assert.equal((await desk('/api/memberships', sale({ start: R.add(end, 1) }))).status, 400, 'inizio dopo la scadenza');
   // Due vendite nello stesso istante: una sola tessera, un solo incasso.
   const rs = await Promise.all([1, 2, 3, 4].map(() => desk('/api/memberships', sale())));
   assert.deepEqual(rs.map(r => r.status).sort(), [200, 409, 409, 409]);
-  const m = rs.find(r => r.status === 200).card, end = R.cardEnd(t0, 12);
+  const m = rs.find(r => r.status === 200).card;
   assert.equal((await get(p.id)).card, end); assert.equal(await cash() - c0, 12000);
-  // Il rinnovo parte dal giorno dopo; il nuovo costo non tocca le tessere vendute.
-  await boss('/api/card-types/' + type.id, { ...type, price: 15000 });
-  const next = await desk('/api/memberships', sale({ start: R.add(end, 1), price: 15000 }));
+  // Il rinnovo parte dal giorno dopo; il nuovo costo e la nuova scadenza non toccano le tessere vendute.
+  await boss('/api/card-types/' + type.id, { ...type, price: 15000, expires: end2 });
+  const next = await desk('/api/memberships', sale({ start: R.add(end, 1), price: 15000, end: end2 }));
   assert.equal(next.status, 200); assert.equal((await get(p.id)).card, end); assert.equal((await get(p.id)).card_last, next.card.end);
   const list = (await desk('/api/memberships/search', { q: 'tesserato uno' })).cards;
   assert.deepEqual(list.map(x => x.price), [15000, 12000]);
@@ -296,15 +288,38 @@ test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna f
   assert.equal((await desk(`/api/memberships/${m.id}/cancel`, {})).status, 409);
   assert.equal(await cash(), c0); assert.equal((await get(p.id)).card, null);
   // Scaduta ieri: di nuovo frequentatore, senza che nessuno faccia nulla.
-  const q = await add('Due'); await desk('/api/memberships', sale({ person: q.id, price: 15000 }));
+  const q = await add('Due'); await desk('/api/memberships', sale({ person: q.id, price: 15000, end: end2 }));
   await pool.query('UPDATE memberships SET start_date = start_date - 400, end_date = $2 WHERE person_id = $1', [q.id, R.add(t0, -1)]);
   assert.equal((await get(q.id)).card, null);
   // Eliminata la persona, la vendita resta senza nome. Fuori vendita: non si vende più.
   assert.equal((await desk(`/api/people/${q.id}/delete`, { rev: q.rev })).status, 200);
   assert.ok((await desk('/api/memberships/search', { q: '' })).cards.some(x => x.person === null && x.who === null));
   assert.equal(await cash() - c0, 15000);
-  await boss('/api/card-types/' + type.id, { ...type, active: false });
+  await pool.query('UPDATE card_types SET expires = $1 WHERE id = $2', [R.add(t0, -1), type.id]);
+  assert.equal((await desk('/api/memberships', sale({ price: 15000, end: R.add(t0, -1) }))).status, 409, 'tipo scaduto');
+  assert.equal((await boss('/api/card-types/' + type.id, { ...type, expires: R.add(t0, -1), active: false })).status, 200);
   assert.equal((await desk('/api/memberships', sale())).status, 409);
+});
+
+test('tariffa: segue la tessera di chi prenota, data per data', async () => {
+  const w = R.add(D, 50), end = R.add(w, 7), p = (await desk('/api/people', { surname: 'Tariffa', name: 'Ugo' })).person;
+  const { type } = await boss('/api/card-types', { name: 'Prova', price: 0, expires: end }), t0 = R.today();
+  const { card } = await desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 0, end });
+  assert.equal(card.end, end);
+  const f = form({ date: w, start: 600, person: p.id, cat: 'esterno' }), dates = [w, end, R.add(end, 7)];
+  assert.deepEqual((await desk('/api/check', { ...f, weeks: 3 })).cats, ['socio', 'socio', 'esterno']);
+  const { b } = await desk('/api/bookings', { ...f, dates });
+  assert.deepEqual(b.map(x => [x.cat, x.price]), [['socio', 3200], ['socio', 3200], ['esterno', 4000]]);
+  // Spostata oltre la scadenza passa a esterno; un nome fuori anagrafica non può chiedere la tariffa socio.
+  assert.equal((await desk('/api/bookings/' + b[1].id, { ...f, rev: 1, date: R.add(end, 1) })).b.price, 4000);
+  assert.equal((await desk('/api/bookings', form({ date: w, start: 900, cat: 'socio' }))).b[0].price, 4000);
+  // Al posto della persona un altro nome: tariffa esterno.
+  const r = await desk(`/api/bookings/${b[0].id}/player`, { rev: 1, i: 0, n: 'Ospite' });
+  assert.deepEqual([r.b.cat, r.b.price, r.b.person], ['esterno', 4000, null]);
+  // La prenotazione fatta da un giocatore socio tiene la sua tariffa quando la segreteria la sposta.
+  const a = (await anna('/api/play', { court: 's1', sport: 'squash', date: D, start: 1200, dur: 60, np: 2 })).b;
+  const m = (await desk('/api/bookings/' + a.id, { ...a, start: 1260, np: 2 })).b;
+  assert.deepEqual([a.cat, m.cat, m.price], ['socio', 'socio', 1200]);
 });
 
 test('l’aggiornamento conserva i dati già inseriti', async () => {
