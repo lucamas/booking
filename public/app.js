@@ -1,4 +1,5 @@
 import * as R from './rules.js';
+import * as CF from './cf.js';
 const { COURTS, SPORTS, TYPES, ROLES, CATS, court, hm, day, add, today, split, shares, due, refund, live, clash } = R;
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -13,11 +14,11 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [], people: [], total: 0 });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
-const U = { tab: 'cal', conf: '', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1 };
+const U = { tab: 'cal', conf: '', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '' };
 const staff = () => ME && ME.role !== 'giocatore';
 const boss = () => ME?.role === 'gestore';
 /** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
@@ -49,6 +50,7 @@ async function load() {
     const from = add(U.date, -7), to = add(U.date, 14);
     next = { ...await read(`/api/state?from=${from}&to=${to}`), from, to };
     if (conf() === 'users') next.users = (await get('/api/users')).users;
+    if (conf() === 'people') Object.assign(next, await post('/api/people/search', { q: U.who }));
   } else next = await read('/api/play');
   if (n !== loadN || me !== ME) return false; // superata da una lettura più recente
   const old = JSON.stringify(S);
@@ -74,8 +76,8 @@ function gear() {
 }
 const vSeg = () => U.tab === 'conf' ? vConf() : vCal();
 function vConf() {
-  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi']] : []), ['users', 'Accessi']];
-  return `<div class="bar"><h2>Configurazione</h2><button data-a="tab" data-v="cal">Torna al calendario</button></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, users: vUsers })[k]();
+  const k = conf(), secs = [['sum', 'Riepilogo'], ['people', 'Persone'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi']] : []), ['users', 'Accessi']];
+  return `<div class="bar"><h2>Configurazione</h2><button data-a="tab" data-v="cal">Torna al calendario</button></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, people: vPeople, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno">${x}</div>`;
 function vCal() {
@@ -138,6 +140,64 @@ function vNames() {
 function vUsers() {
   return `<div class="bar"><h3>Accessi</h3><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
  <div class="users"><table><thead><tr><th>Nome</th><th>Nome utente</th><th>Ruolo</th><th>Telefono</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr class="${u.active ? '' : 'off'}"><td>${esc(u.name)}</td><td>${esc(u.login)}</td><td>${ROLES[u.role]}${u.role === 'giocatore' ? ', ' + CATS[u.cat].toLowerCase() : ''}${u.active ? '' : ', disattivato'}</td><td>${esc(u.phone)}</td><td><button data-a="user" data-id="${u.id}" aria-label="Modifica ${esc(u.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// ---------- persone ----------
+const itD = k => k.split('-').reverse().join('/');
+function vPeople() {
+  const { people: ps, total } = S;
+  return `<div class="bar"><h3>Persone</h3><input class="find" id="pfind" type="search" placeholder="Cerca una persona" aria-label="Cerca per nome, telefono, email o codice fiscale" value="${esc(U.who)}"><button class="main" data-a="person-new">Nuova persona</button></div>
+ ${ps.length ? `<div class="users"><table><thead><tr><th>Cognome e nome</th><th>Nascita</th><th>Codice fiscale</th><th>Telefono</th><th>Email</th></tr></thead><tbody>${ps.map(p => `<tr><td><button class="link" data-a="person" data-id="${p.id}">${esc(p.surname)} ${esc(p.name)}</button></td><td>${p.birth ? itD(p.birth) : ''}</td><td>${p.cf || '<span class="mut">Da completare</span>'}</td><td>${esc(p.phone)}</td><td>${esc(p.email)}</td></tr>`).join('')}</tbody></table></div>${total > ps.length ? `<p class="mut" style="margin-top:12px">Sono le prime ${ps.length} di ${total}: usa la ricerca per trovare le altre.</p>` : ''}`
+    : `<div class="closed"><h3>${U.who.trim() ? 'Nessuna persona trovata' : 'Nessuna persona inserita'}</h3><p class="mut">${U.who.trim() ? 'Controlla la ricerca o inseriscila con “Nuova persona”.' : 'Inizia con “Nuova persona”.'}</p></div>`}`;
+}
+function openPerson(p) {
+  const auto = !p.cf || p.cf === CF.compute({ ...p, code: p.place?.code });
+  D = { k: 'person', title: p.id ? p.surname + ' ' + p.name : 'Nuova persona', p: { ...p, cf: auto ? '' : p.cf }, q: p.place?.label ?? '', list: [], sel: -1 };
+  show(); showCf();
+}
+/** Codice da mostrare e messaggio: calcolato dai dati, oppure scritto a mano da chi ha la tessera davanti. */
+function cfInfo() {
+  const p = D.p, calc = CF.compute({ ...p, code: p.place?.code }), typed = CF.clean(p.cf);
+  const gone = p.place && p.birth && p.place.t.length && !CF.existed(p.place.t, p.birth) ? `${p.place.label} non esisteva come comune il ${itD(p.birth)}: cerca il comune di allora. ` : '';
+  if (typed) {
+    if (!CF.valid(typed)) return { v: p.cf, err: 1, m: 'Codice non valido: ricontrolla lettere e numeri.', use: calc };
+    if (!calc) return { v: p.cf, m: 'Codice scritto a mano.' };
+    if (typed === calc) return { v: p.cf, m: 'Corrisponde ai dati inseriti.' };
+    if (CF.matches(typed, calc)) return { v: p.cf, m: 'Corrisponde ai dati: è un codice con omocodia, assegnato quando due persone avrebbero lo stesso.', use: calc };
+    return { v: p.cf, err: 1, m: gone + 'Non corrisponde ai dati inseriti: ricontrollali con la tessera.', use: calc };
+  }
+  const miss = [[CF.letters(p.surname), 'cognome'], [CF.letters(p.name), 'nome'], [p.sex, 'sesso'], [p.birth, 'data di nascita'], [p.place, 'luogo di nascita']].filter(x => !x[0]).map(x => x[1]);
+  if (miss.length) return { v: '', m: `Si calcola da solo. ${miss.length > 1 ? 'Mancano' : 'Manca'}: ${miss.join(', ')}.` };
+  return { v: calc, err: !!gone, m: gone || 'Calcolato dai dati. Se sulla tessera sanitaria è diverso, scrivi quello della tessera.' };
+}
+function showCf() {
+  const i = cfInfo(), el = $('#p-cf'), m = $('#p-msg');
+  // Chi sta svuotando la casella per scrivere il suo codice non deve vedersela riempire: si ricalcola quando esce.
+  if (el.value !== i.v && !(document.activeElement === el && !D.p.cf)) el.value = i.v;
+  m.className = 'w small ' + (i.err ? 'err' : 'mut');
+  m.innerHTML = esc(i.m) + (i.use ? ` <button type="button" class="link" data-a="cf-auto">Usa ${i.use}</button>` : '');
+}
+// ---------- ricerca del luogo di nascita ----------
+let placeN = 0, placeT;
+function showPlaces() {
+  const l = $('#p-list'), i = $('#p-place'); if (!l) return;
+  const y = k => k.slice(0, 4), note = t => { if (!D.p.birth ? !t.at(-1)[1] : CF.existed(t, D.p.birth)) return ''; const [a, z] = t.at(-1); return z ? 'fino al ' + y(z) : 'dal ' + y(a); };
+  l.innerHTML = D.list.map((p, n) => `<div role="option" id="p-o${n}" data-n="${n}" aria-selected="${n === D.sel}">${esc(p.label)}<small>${note(p.t)}</small></div>`).join('');
+  l.hidden = !D.list.length; i.setAttribute('aria-expanded', !l.hidden);
+  if (D.sel >= 0) { i.setAttribute('aria-activedescendant', 'p-o' + D.sel); $('#p-o' + D.sel).scrollIntoView({ block: 'nearest' }); } else i.removeAttribute('aria-activedescendant');
+}
+async function searchPlaces() {
+  const n = ++placeN, d = D, { places } = await post('/api/places', { q: d.q, birth: d.p.birth });
+  if (n !== placeN || D !== d) return null; // superata da una ricerca più recente
+  return places;
+}
+function choosePlace(p) { clearTimeout(placeT); placeN++; D.p.place = p && { code: p.code, label: p.label, t: p.t }; D.q = p?.label ?? D.q; D.list = []; D.sel = -1; $('#p-place').value = D.q; showPlaces(); showCf(); }
+/** Chi scrive il nome intero e passa oltre non deve anche sceglierlo, se è uno solo. */
+async function settlePlace() {
+  if (D?.k !== 'person' || D.p.place || !D.q.trim()) return;
+  clearTimeout(placeT);
+  const d = D, ps = await searchPlaces(), one = ps?.filter(p => p.exact) ?? [];
+  if (D === d && ps && !d.p.place) { if (one.length === 1) choosePlace(one[0]); else { d.list = []; showPlaces(); } }
 }
 
 // ---------- giocatore ----------
@@ -219,6 +279,19 @@ function vDlg() {
   <label class="w">Telefono (facoltativo)<input id="u-phone" type="tel" maxlength="25" autocomplete="off" value="${esc(u.phone)}"></label></div>
   <div class="row"><button class="main" data-a="user-save">${u.id ? 'Salva' : 'Crea accesso'}</button>${u.id && !me ? `<button data-a="user-reset">Nuova password</button><button class="${u.active ? 'danger' : ''}" data-a="user-active">${u.active ? 'Disattiva' : 'Riattiva'}</button>` : ''}${close}</div>`;
   }
+  if (D.k === 'person') {
+    const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
+    return `<h2 id="dt">${esc(D.title)}</h2><div class="f">
+  ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
+  <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
+  ${t('birth', 'Data di nascita', `type="date" min="1900-01-01" max="${today()}"`)}
+  <div class="w combo"><label for="p-place">Comune o Stato estero di nascita</label><input id="p-place" autocomplete="off" spellcheck="false" maxlength="80" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" placeholder="Scrivi le prime lettere" value="${esc(D.q)}"><div id="p-list" role="listbox" aria-label="Luoghi trovati" hidden></div></div>
+  <label class="w">Codice fiscale<input id="p-cf" class="cf" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" aria-describedby="p-msg"></label>
+  <p id="p-msg" class="w small mut" aria-live="polite"></p>
+  ${t('phone', 'Telefono', 'type="tel" maxlength="25"')}${t('email', 'Email', 'type="email" maxlength="120" autocapitalize="none" spellcheck="false"')}</div>
+  <p id="perr" class="err" role="alert"></p>
+  <div class="row"><button class="main" data-a="person-save">Salva</button>${close}${p.id ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
+  }
   if (D.k === 'temp') return `<h2 id="dt">Password provvisoria</h2><p style="margin:10px 0">Per ${esc(D.user.name)}, nome utente <b>${esc(D.user.login)}</b>:</p><p class="tot temp">${esc(D.temp)}</p><p class="mut" style="margin-bottom:14px">Comunicala adesso: non si potrà rivedere. Al primo accesso ne sceglierà una sua.</p><button class="main" data-a="x">Fatto</button>`;
   if (D.k === 'pw') return `<h2 id="dt">Cambia password</h2>${pwForm()}`;
 }
@@ -279,8 +352,8 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (conf() === 'users') await load(); draw(); },
-  async conf(e) { U.conf = e.v; if (conf() === 'users') await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
+  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['users', 'people'].includes(conf())) await load(); draw(); },
+  async conf(e) { U.conf = e.v; if (['users', 'people'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
   slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id }; show(); }, x() { hide(); },
@@ -309,6 +382,24 @@ const ACT = {
   async 'user-save'() { const u = D.u, r = await post('/api/users' + (u.id ? '/' + u.id : ''), u); if (u.id === ME.id) ME.name = r.user.name; if (r.temp) { D = { k: 'temp', ...r }; show(); } else { hide(); toast('Salvato'); } await refresh(); },
   async 'user-active'() { const u = S.users.find(x => x.id === D.u.id), r = await post('/api/users/' + u.id, { ...u, active: !u.active }); hide(); await refresh(); toast(r.user.active ? 'Accesso riattivato' : 'Accesso disattivato'); },
   async 'user-reset'() { D = { k: 'temp', ...await post(`/api/users/${D.u.id}/reset`) }; show(); },
+
+  'person-new'() { openPerson({ surname: '', name: '', sex: '', birth: '', place: null, cf: '', phone: '', email: '' }); },
+  person(e) { openPerson(S.people.find(p => p.id === +e.id)); },
+  'cf-auto'() { D.p.cf = ''; $('#p-cf').blur(); showCf(); },
+  async 'person-save'() {
+    await settlePlace();
+    const p = D.p, fail = (m, f) => { $('#perr').textContent = m; if (f) $('#p-' + f).focus(); };
+    if (!p.surname.trim()) return fail('Scrivi il cognome.', 'surname');
+    if (!p.name.trim()) return fail('Scrivi il nome.', 'name');
+    if ($('#p-birth').validity.badInput) return fail('Completa la data di nascita.', 'birth');
+    if (D.q.trim() && !p.place) return fail('Scegli il luogo di nascita dall’elenco, oppure svuota la casella.', 'place');
+    try { await post('/api/people' + (p.id ? '/' + p.id : ''), p); } catch (e) { if (D?.p === p) return fail(e.message); throw e; }
+    hide(); await refresh(); toast(p.id ? 'Persona aggiornata.' : 'Persona inserita.');
+  },
+  async 'person-del'() {
+    if (!D.sure) { D.sure = true; show(); showCf(); return; }
+    await post(`/api/people/${D.p.id}/delete`, { rev: D.p.rev }); hide(); await refresh(); toast('Persona eliminata.');
+  },
 
   sport(e) { U.sport = e.v; draw(); }, pday(e) { U.pday = e.v; draw(); },
   time(e) { D = { k: 'play', sport: U.sport, date: U.pday, t: +e.t, np: SPORTS[U.sport].pl[0], dur: S.cfg.sp[U.sport].dur }; show(); },
@@ -387,7 +478,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'user', 'temp'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'user', 'temp', 'person'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 dlg.addEventListener('toggle', async e => {
@@ -399,8 +490,29 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'f-name' || t.id === 'f-phone') D.f[t.id.slice(2)] = t.value;
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
+  if (t.id === 'pfind') { U.who = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
+  if (D?.k === 'person' && t.id.startsWith('p-')) {
+    const k = t.id.slice(2);
+    if (k === 'place') {
+      D.q = t.value; D.p.place = null; D.sel = -1; clearTimeout(placeT);
+      placeT = setTimeout(async () => { const ps = await searchPlaces().catch(x => toast(x.message)); if (ps) { D.list = ps; showPlaces(); } }, 180);
+    } else D.p[k] = t.value;
+    showCf();
+  }
   if (t.id === 'find') { U.find = t.value; draw(); }
 });
+let findT;
+dlg.addEventListener('keydown', e => {
+  if (e.target.id !== 'p-place' || !D.list.length) return;
+  const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showPlaces(); }
+  else if (e.key === 'Enter') { e.preventDefault(); choosePlace(D.list[Math.max(D.sel, 0)]); }
+  else if (e.key === 'Escape') { e.preventDefault(); D.list = []; D.sel = -1; showPlaces(); }
+});
+// Con "mousedown" annullato la casella non perde il cursore prima della scelta.
+dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list')) e.preventDefault(); });
+dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) choosePlace(D.list[+o.dataset.n]); });
+dlg.addEventListener('focusout', e => { if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
   if (id === 'cdate' && t.value) act(() => goto(t.value));

@@ -87,6 +87,7 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
       if (e instanceof Fail) return send(e.status, { error: e.message });
       // Due richieste nello stesso istante: il database ne accetta una sola.
       if (e.code === '23P01' || e.code === '40P01') return send(409, { error: 'Il campo è stato appena occupato da un’altra prenotazione.' });
+      if (e.code === '23505' && e.constraint === 'people_cf') return send(409, { error: 'Esiste già una persona con questo codice fiscale.' });
       console.error(e);
       send(500, { error: 'Errore del server. Riprova tra poco.' });
     }
