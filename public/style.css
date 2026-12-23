@@ -31,7 +31,7 @@ nav{display:flex;gap:4px 20px;flex-wrap:wrap;border-bottom:1px solid var(--line)
 nav button{border:0;background:none;border-radius:0;padding:8px 0;border-bottom:3px solid transparent}
 nav button[aria-pressed=true]{border-color:var(--act);color:var(--act)}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
-.bar h2{margin-right:auto}.bar input[type=date]{width:auto}.bar .find{width:210px}
+.bar h2,.bar h3{margin-right:auto}.bar input[type=date]{width:auto}.bar .find{width:210px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .chips button{padding:6px 14px;border-radius:22px}.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 /* calendario */
@@ -100,6 +100,9 @@ footer{padding:0 max(16px,2.5vw) 32px;font-size:14px;color:var(--mut)}footer .ro
 /* accesso e intestazione */
 header .who{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 header .who button{background:none;color:#fff;border-color:rgb(255 255 255/.6)}header .who button:hover{border-color:var(--ball)}
+header .who .gear{position:relative;display:grid;place-items:center;width:44px;padding:0}
+header .who .gear[aria-pressed=true]{background:var(--ball);border-color:var(--ball);color:#151a24}
+.gear.todo::after{content:"";position:absolute;top:-5px;right:-5px;width:13px;height:13px;border-radius:50%;background:var(--ball);border:2px solid var(--blue)}
 .login{max-width:400px;margin:6vh auto;display:grid;gap:16px}
 .login .err:empty{display:none}
 .note{background:var(--pan);border-left:4px solid var(--act);border-radius:0 10px 10px 0;padding:12px 16px;margin-bottom:16px}
