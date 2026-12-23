@@ -99,6 +99,35 @@ ALTER TABLE people
 -- Se la persona viene eliminata la prenotazione resta, con il nome scritto allora.
 ALTER TABLE bookings ADD COLUMN person_id int REFERENCES people ON DELETE SET NULL;
 CREATE INDEX ON bookings (person_id) WHERE person_id IS NOT NULL;
+`, `
+CREATE TABLE card_types (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  price int NOT NULL CHECK (price >= 0),
+  expires date NOT NULL, -- tutte le tessere di questo tipo scadono quel giorno
+  active boolean NOT NULL DEFAULT true
+);
+-- Tessere vendute. Nome, prezzo e scadenza sono quelli del giorno della vendita. È socio chi ne ha una valida oggi.
+CREATE TABLE memberships (
+  id serial PRIMARY KEY,
+  person_id int REFERENCES people ON DELETE SET NULL,
+  type_id int NOT NULL REFERENCES card_types,
+  name text NOT NULL,
+  price int NOT NULL CHECK (price >= 0),
+  start_date date NOT NULL,
+  end_date date NOT NULL,
+  st text NOT NULL DEFAULT 'ok' CHECK (st IN ('ok','annullata')),
+  user_id int NOT NULL REFERENCES users,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (end_date >= start_date),
+  CONSTRAINT one_card EXCLUDE USING gist (person_id WITH =, daterange(start_date, end_date, '[]') WITH &&) WHERE (st = 'ok')
+);
+-- Ogni incasso riguarda una prenotazione oppure una tessera.
+ALTER TABLE payments
+  ALTER COLUMN booking_id DROP NOT NULL,
+  ALTER COLUMN player DROP NOT NULL,
+  ADD COLUMN membership_id int REFERENCES memberships,
+  ADD CONSTRAINT one_reason CHECK (num_nonnulls(booking_id, membership_id) = 1);
 `];
 
 export function connect(url) {
