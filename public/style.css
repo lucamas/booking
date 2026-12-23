@@ -80,6 +80,8 @@ th:first-child,td:first-child{text-align:left}td.h{background:color-mix(in srgb,
 .due{display:flex;width:100%;justify-content:space-between;gap:12px;border-width:0 0 1px;border-radius:0;text-align:left;padding:10px 0;font-weight:500}
 .set{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:12px 0 26px;align-items:end}
 .sh{display:flex;gap:10px;align-items:center}.sh i{width:16px;height:16px;border-radius:4px;background:var(--c)}
+.names{display:grid;gap:14px;max-width:440px;margin-top:20px}.names h3:not(:first-child){margin-top:12px}
+.nm{display:flex;gap:14px;align-items:center}.nm svg{width:34px;flex:none}.nm label{flex:1}
 /* finestre */
 dialog{border:0;border-radius:14px;background:var(--bg);color:var(--ink);padding:22px;width:min(540px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto}
 dialog::backdrop{background:rgb(10 16 30/.6)}

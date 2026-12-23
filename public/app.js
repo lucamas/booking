@@ -77,8 +77,8 @@ function vSeg() {
   return `<nav aria-label="Sezioni">${tabs.map(([k, l]) => `<button data-a="tab" data-v="${k}" ${on(U.tab === k)}>${l}</button>`).join('')}</nav>` + ({ cal: vCal, sum: vSum, conf: vConf })[U.tab]();
 }
 function vConf() {
-  const k = conf(), secs = boss() ? [['set', 'Orari e tariffe'], ['users', 'Accessi']] : [];
-  return `<h2 style="margin-bottom:12px">Configurazione</h2>${secs.length ? `<div class="chips" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` : ''}` + (k === 'set' ? vSet() : vUsers());
+  const k = conf(), secs = boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['users', 'Accessi']] : [];
+  return `<h2 style="margin-bottom:12px">Configurazione</h2>${secs.length ? `<div class="chips" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` : ''}` + ({ set: vSet, names: vNames, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno">${x}</div>`;
 function vCal() {
@@ -128,12 +128,15 @@ function vSet() {
   const hours = [...Array(49).keys()].map(i => [i * 30, hm(i * 30)]);
   const t = (k, l) => `<label>${l}<select id="${id(k)}" data-cfg="${k}">${opts(hours, C[k])}</select></label>`;
   const n = (k, l, v, s = .5) => `<label>${l}<input type="number" min="0" step="${s}" inputmode="decimal" id="${id(k)}" data-cfg="${k}" value="${v}"></label>`;
-  const x = (k, l, v) => `<label>${l}<input maxlength="40" id="${id(k)}" data-cfg="${k}" value="${esc(v)}"></label>`;
   return `${C.checked ? '' : '<div class="note"><b>Orari, tariffe e disdetta sono valori di esempio.</b> Controllali prima di usare i prezzi con i clienti.<div class="row"><button data-a="checked">Ho controllato, sono giusti</button></div></div>'}<p class="mut">Ogni valore si salva appena esci dalla casella e vale per tutti. Il prezzo vale per la durata indicata; per durate più lunghe cresce in proporzione. I prezzi già prenotati restano uguali.</p>
  <div class="set">${t('open', 'Apertura')}${t('close', 'Chiusura')}${t('sera', 'Tariffa serale dalle')}${t('luci', 'Luci dalle')}${n('adv', 'Giorni di anticipo', C.adv, 1)}${n('free', 'Disdetta gratuita (ore)', C.free, 1)}</div>
  ${Object.entries(SPORTS).map(([k, s]) => { const p = 'sp.' + k + '.', r = C.sp[k]; return `<div class="sh" style="--c:var(--${k})"><i></i><h3>${s.n}</h3></div><div class="set">${n(p + 'dur', 'Durata minima (minuti)', r.dur, 30)}<label>Il giocatore può allungare<select id="${id(p + 'ext')}" data-cfg="${p}ext">${opts([['true', 'Sì'], ['false', 'No']], r.ext)}</select></label>${n(p + 'gs', 'Giorno, socio €', r.gs)}${n(p + 'ge', 'Giorno, esterno €', r.ge)}${n(p + 'ss', 'Sera, socio €', r.ss)}${n(p + 'se', 'Sera, esterno €', r.se)}${n(p + 'l', 'Luci €', r.l)}</div>`; }).join('')}
- <h3>Giorni di chiusura</h3><div class="row" style="margin:10px 0 26px">${C.closed.map(k => `<button data-a="cfg" data-k="close-del" data-v="${k}" aria-label="Togli la chiusura di ${longD(k)}">${fmt(k, { day: 'numeric', month: 'long', year: 'numeric' })} ×</button>`).join('')}<input type="date" id="newclose" style="width:auto" aria-label="Nuovo giorno di chiusura"><button data-a="close-add">Aggiungi</button></div>
- <h3>Nomi</h3><div class="set">${x('name', 'Circolo', C.name)}${COURTS.map(c => x('courts.' + c.id, 'Campo ' + (COURTS.indexOf(c) + 1), C.courts[c.id])).join('')}</div>`;
+ <h3>Giorni di chiusura</h3><div class="row" style="margin:10px 0 26px">${C.closed.map(k => `<button data-a="cfg" data-k="close-del" data-v="${k}" aria-label="Togli la chiusura di ${longD(k)}">${fmt(k, { day: 'numeric', month: 'long', year: 'numeric' })} ×</button>`).join('')}<input type="date" id="newclose" style="width:auto" aria-label="Nuovo giorno di chiusura"><button data-a="close-add">Aggiungi</button></div>`;
+}
+function vNames() {
+  const C = S.cfg, x = (k, l, v) => `<label>${l}<input maxlength="40" autocomplete="off" id="c-${k.replaceAll('.', '-')}" data-cfg="${k}" value="${esc(v)}"></label>`;
+  return `<p class="mut">Ogni nome si salva appena esci dalla casella e compare subito nel calendario e ai giocatori. Le prenotazioni già fatte restano al loro posto.</p>
+ <div class="names"><h3>Nome del circolo</h3>${x('name', 'Circolo', C.name)}<h3>Nomi dei campi</h3>${COURTS.map(c => `<div class="nm">${pic(c.sp)}${x('courts.' + c.id, c.sp.map(k => SPORTS[k].n).join(' e '), C.courts[c.id])}</div>`).join('')}</div>`;
 }
 function vUsers() {
   return `<div class="bar"><h3>Accessi</h3><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
