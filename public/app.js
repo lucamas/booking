@@ -158,7 +158,7 @@ function vNames() {
  <div class="names"><h3>Nome del circolo</h3>${x('name', 'Circolo', C.name)}<h3>Nomi dei campi</h3>${COURTS.map(c => `<div class="nm">${pic(c.sp)}${x('courts.' + c.id, c.sp.map(k => SPORTS[k].n).join(' e '), C.courts[c.id])}</div>`).join('')}</div>`;
 }
 function vUsers() {
-  return `<div class="bar"><h3>Accessi</h3><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
+  return `<div class="bar"><h3>Accessi</h3><button data-a="pw">Cambia la mia password</button><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
  <div class="users"><table><thead><tr><th>Nome</th><th>Nome utente</th><th>Ruolo</th><th>In anagrafica</th><th>Telefono</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr class="${u.active ? '' : 'off'}"><td>${esc(u.name)}</td><td>${esc(u.login)}</td><td>${ROLES[u.role]}${u.active ? '' : ', disattivato'}</td><td>${u.person ? `${esc(u.who)}, ${u.card ? 'Socio' : 'Frequentatore'}` : u.role === 'giocatore' ? '<span class="mut">Da collegare</span>' : ''}</td><td>${esc(u.phone)}</td><td><button data-a="user" data-id="${u.id}" aria-label="Modifica ${esc(u.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -402,6 +402,7 @@ function vDlg() {
   if (D.k === 'temp') return `<h2 id="dt">Password provvisoria</h2><p style="margin:10px 0">Per ${esc(D.user.name)}, nome utente <b>${esc(D.user.login)}</b>:</p><p class="tot temp">${esc(D.temp)}</p><p class="mut" style="margin-bottom:14px">Comunicala adesso: non si potrà rivedere. Al primo accesso ne sceglierà una sua.</p><button class="main" data-a="x">Fatto</button>`;
   if (D.k === 'pw') return `<h2 id="dt">Cambia password</h2>${pwForm()}`;
 }
+/** La segreteria la apre da Configurazione, Accessi; il giocatore, che non ha l'ingranaggio, dalla banda blu. */
 const pwForm = () => `<form class="login" style="margin:16px 0 0;max-width:none" data-f="password"><input type="text" autocomplete="username" value="${esc(ME.login)}" hidden>
  <label>Password attuale<input type="password" id="p-cur" name="current" autocomplete="current-password" required></label>
  <label>Nuova password, almeno 10 caratteri<input type="password" id="p-new" name="next" autocomplete="new-password" minlength="10" required></label>
@@ -436,7 +437,7 @@ function draw() {
   const a = document.activeElement, f = a?.id, sel = caret(a); // prima di ridisegnare anche l'intestazione
   $('#club').textContent = document.title = S.cfg && ME ? S.cfg.name : 'Prenotazione campi';
   $('#nav').innerHTML = ME ? nav() : '';
-  $('#who').innerHTML = ME ? `<span>${esc(ME.name)}</span><span class="row">${ME.must_change ? '' : '<button data-a="pw">Cambia password</button>'}<button data-a="logout">Esci</button></span>` : '';
+  $('#who').innerHTML = ME ? `<span>${esc(ME.name)}</span><span class="row">${ME.must_change || staff() ? '' : '<button data-a="pw">Cambia password</button>'}<button data-a="logout">Esci</button></span>` : '';
   if (!ME) { app.innerHTML = `<form class="login" data-f="login"><h2>Accedi</h2><label>Nome utente<input name="login" id="l-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label><label>Password<input name="password" id="l-pass" type="password" autocomplete="current-password" required></label><p class="err" role="alert"></p><button class="main">Entra</button><p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria.</p></form>`; return; }
   if (ME.must_change) { app.innerHTML = `<div class="login"><div><h2>Scegli la tua password</h2><p class="mut" style="margin-top:6px">Quella che hai usato è provvisoria.</p></div></div>`; app.firstChild.insertAdjacentHTML('beforeend', pwForm()); return; }
   const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
