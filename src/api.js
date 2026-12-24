@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import * as R from '../public/rules.js';
 import * as CF from '../public/cf.js';
+import * as CO from '../public/company.js';
 import * as A from './auth.js';
 import { findPlaces, getPlace } from './places.js';
 import { tx } from './db.js';
@@ -176,6 +177,12 @@ const payCard = (c, me, m, amount) => amount && c.query('INSERT INTO payments (m
  */
 const version = async db => (await db.query(`SELECT coalesce(md5(string_agg(id::text, ',')), '0') AS v FROM (SELECT id FROM audit ORDER BY id DESC LIMIT 50) t`)).rows[0].v;
 
+// ---------- aziende ----------
+const COMPANY = 'id, data, logo_v AS logo';
+const companyId = v => pick(v, Object.keys(CO.COMPANIES), 'Codice dell’azienda');
+const logCompany = (c, me, action, before, after) => c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, action, before, after]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
 const STAFF = ['gestore', 'segreteria'], ALL = [...STAFF, 'giocatore'];
 
 /** Ogni voce: [ruoli ammessi, funzione({pool, me, q, id})]. q = dati della richiesta. */
@@ -319,6 +326,33 @@ export const routes = {
     await c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, 'impostazioni: ' + q.key, old, r.cfg]);
     const n = q.key === 'close-add' ? (await c.query(`SELECT count(*) AS n FROM bookings WHERE date = $1 AND st IN ('ok','assente')`, [q.value])).rows[0].n : 0;
     return { cfg: r.cfg, n };
+  })],
+
+  // --- aziende ---
+  'GET /api/companies': [['gestore'], async ({ pool }) => ({ companies: (await pool.query(`SELECT ${COMPANY} FROM companies ORDER BY id`)).rows })],
+  'POST /api/companies': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const id = companyId(q.id), r = CO.read(q.key, q.value);
+    if (r.error) throw bad(r.error);
+    // Una casella alla volta: due persone che ne compilano di diverse non si cancellano il lavoro.
+    const old = (await c.query('SELECT data FROM companies WHERE id = $1 FOR UPDATE', [id])).rows[0].data;
+    const company = (await c.query(`UPDATE companies SET data = data || jsonb_build_object($2::text, $3::text) WHERE id = $1 RETURNING ${COMPANY}`, [id, q.key, r.v])).rows[0];
+    await logCompany(c, me, 'azienda modificata', { company: id, [q.key]: old[q.key] ?? '' }, { company: id, [q.key]: r.v });
+    return { company };
+  })],
+  'GET /api/companies/logo': [['gestore'], async ({ pool, q }) => {
+    const { logo } = (await pool.query('SELECT logo FROM companies WHERE id = $1', [companyId(q.id)])).rows[0];
+    if (!logo) throw new Fail(404, 'Nessun logo caricato.');
+    return { file: { type: 'image/png', body: logo } };
+  }],
+  // La pagina converte ogni immagine in PNG prima di inviarla. Senza png il logo si toglie.
+  'POST /api/companies/logo': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const id = companyId(q.id), png = q.png == null ? null : Buffer.from(String(q.png), 'base64');
+    if (png && !png.subarray(0, 8).equals(PNG)) throw bad('Immagine non valida.');
+    if (png?.length > CO.LOGO_MAX) throw bad('Immagine troppo grande.');
+    const v = png && createHash('sha256').update(png).digest('hex').slice(0, 16);
+    const company = (await c.query(`UPDATE companies SET logo = $2, logo_v = $3 WHERE id = $1 RETURNING ${COMPANY}`, [id, png, v])).rows[0];
+    await logCompany(c, me, png ? 'logo caricato' : 'logo tolto', null, { company: id });
+    return { company };
   })],
 
   // --- accessi ---

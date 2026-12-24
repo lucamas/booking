@@ -1,5 +1,6 @@
 import * as R from './rules.js';
 import * as CF from './cf.js';
+import * as CO from './company.js';
 const { COURTS, SPORTS, TYPES, ROLES, court, hm, day, add, today, split, shares, due, refund, isPaid, live, clash } = R;
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -17,7 +18,7 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], mycards: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], mycards: [], companies: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
@@ -54,6 +55,7 @@ async function load() {
     next = { ...await read(`/api/state?from=${from}&to=${to}`), from, to };
     if (conf() === 'users') next.users = (await get('/api/users')).users;
     if (conf() === 'cards') next.types = (await get('/api/card-types')).types;
+    if (conf() === 'co') next.companies = (await get('/api/companies')).companies;
     if (U.tab === 'cards') { const r = await post('/api/memberships/search', { q: U.card }); next.cards = r.cards; next.cardTotal = r.total; }
     if (U.tab === 'people') Object.assign(next, await post('/api/people/search', { q: U.who }));
   } else next = await read('/api/play');
@@ -91,8 +93,8 @@ function nav() {
 }
 const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, conf: vConf })[U.tab]();
 function vConf() {
-  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['cards', 'Tessere']] : []), ['users', 'Accessi']];
-  return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, cards: vTypes, users: vUsers })[k]();
+  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['co', 'Aziende'], ['cards', 'Tessere']] : []), ['users', 'Accessi']];
+  return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, co: vCompanies, cards: vTypes, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno"><div class="end">${x}</div></div>`;
 /** Sport mostrato toccando il nome di un campo: per i campi doppi il secondo, perché il primo si sceglie già dagli altri campi. */
@@ -156,6 +158,58 @@ function vNames() {
   const C = S.cfg, x = (k, l, v) => `<label>${l}<input maxlength="40" autocomplete="off" id="c-${k.replaceAll('.', '-')}" data-cfg="${k}" value="${esc(v)}"></label>`;
   return `<p class="mut">Ogni nome si salva appena esci dalla casella e compare subito nel calendario e ai giocatori. Le prenotazioni già fatte restano al loro posto.</p>
  <div class="names"><h3>Nome del circolo</h3>${x('name', 'Circolo', C.name)}<h3>Nomi dei campi</h3>${COURTS.map(c => `<div class="nm">${pic(c.sp)}${x('courts.' + c.id, c.sp.map(k => SPORTS[k].n).join(' e '), C.courts[c.id])}</div>`).join('')}</div>`;
+}
+/** Valori rifiutati: restano nella casella con il motivo, finché non si correggono. */
+let badCo = {};
+const coId = (id, k) => `co-${id}-${k}`;
+function vCompanies() {
+  const field = (c, k, f) => {
+    const id = coId(c.id, k), no = badCo[id], v = no ? no.v : (f.show ?? String)(c.data[k] ?? '');
+    const a = `id="${id}" data-co="${c.id}" data-k="${k}" aria-describedby="${id}-e"${no ? ' aria-invalid="true"' : ''}`;
+    return `<div class="${f.w ? 'w' : ''}"><label for="${id}">${f.l}</label>${f.list ? `<select ${a}>${opts([['', 'Scegli'], ...f.list.map(x => [x, x])], v)}</select>`
+      : `<input ${a} type="${f.type === 'tel' ? 'tel' : 'text'}"${f.type ? ` inputmode="${f.type}"` : ''} autocomplete="off" spellcheck="false" placeholder="${esc(f.ph ?? '')}" value="${esc(v)}">`}<p id="${id}-e" class="err small" role="alert">${esc(no?.m ?? '')}</p></div>`;
+  };
+  return `<p class="mut">Ogni dato si salva appena esci dalla casella. Puoi lasciare vuoto quello che non serve e completarlo più avanti.</p><div class="two cos">${S.companies.map(c => {
+    const { n, d } = CO.COMPANIES[c.id];
+    return `<section aria-labelledby="co-${c.id}"><h3 id="co-${c.id}">${n}</h3><p class="mut">${d}</p>
+ <div class="logo"><div class="pic">${c.logo ? `<img src="/api/companies/logo?id=${c.id}&amp;v=${c.logo}" alt="Logo: ${esc(c.data.name || n)}">` : '<span class="mut small">Nessun logo</span>'}</div><div><div class="row"><label class="btn">${c.logo ? 'Cambia logo' : 'Carica logo'}<input type="file" id="logo-${c.id}" data-logo="${c.id}" accept="image/png,image/jpeg,image/webp,image/svg+xml" aria-label="${c.logo ? 'Cambia' : 'Carica'} il logo, ${n.toLowerCase()}"></label>${c.logo ? `<button class="danger" data-a="logo-del" data-v="${c.id}" aria-label="Togli il logo, ${n.toLowerCase()}">Togli</button>` : ''}</div><p class="mut small">Andrà sulle stampe. PNG, JPG, WebP o SVG.</p></div></div>
+ ${CO.GROUPS.map(([g, fs]) => `<div role="group" aria-label="${g}"><h4>${g}</h4><div class="f${fs.cap ? ' seat' : ''}">${Object.entries(fs).map(([k, f]) => field(c, k, f)).join('')}</div></div>`).join('')}</section>`;
+  }).join('')}</div>`;
+}
+const putCompany = c => { S.companies = S.companies.map(x => x.id === c.id ? c : x); };
+/** Salva una casella senza ridisegnare la pagina, perché chi scrive è già in quella dopo. */
+async function saveCompany(id, key, value) {
+  const at = coId(id, key), f = CO.FIELDS[key];
+  let m = CO.read(key, value).error ?? '', v = value;
+  if (!m) try { const { company } = await post('/api/companies', { id, key, value }); putCompany(company); v = (f.show ?? String)(company.data[key]); toast('Salvato'); } catch (e) { m = e.message; }
+  if (m) badCo[at] = { v, m }; else delete badCo[at];
+  const el = $('#' + at); if (!el) { if (m) toast(`${f.l} non salvato. ${m}`); return; }
+  // Se nel frattempo è stata riscritta, ci pensa il prossimo salvataggio.
+  if (el.value === value) el.value = v;
+  if (m) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+  $(`#${at}-e`).textContent = m;
+}
+/** Converte l'immagine scelta in PNG, rimpicciolita finché sta nel limite del server. Restituisce il contenuto in base64. */
+async function toPng(file) {
+  const img = new Image();
+  try {
+    if (file.size > 20e6) throw 0;
+    img.src = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
+    await img.decode();
+    if (!img.naturalWidth || !img.naturalHeight) throw 0;
+  } catch { throw new Error('Non riesco a leggere questa immagine. Usa un file PNG, JPG, WebP o SVG fino a 20 MB.'); }
+  const w = img.naturalWidth, h = img.naturalHeight, most = 1200 / Math.max(w, h);
+  // Un SVG si può ingrandire senza perdere qualità, una foto no.
+  for (let k = file.type === 'image/svg+xml' ? most : Math.min(1, most); ; k *= .8) {
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+    const s = c.toDataURL('image/png').split(',')[1];
+    if (s.length * .75 <= CO.LOGO_MAX) return s;
+  }
+}
+async function saveLogo(id, file) {
+  const { company } = await post('/api/companies/logo', { id, png: file ? await toPng(file) : null });
+  putCompany(company); draw(); toast(file ? 'Logo caricato' : 'Logo tolto');
 }
 function vUsers() {
   return `<div class="bar"><h3>Accessi</h3><button data-a="pw">Cambia la mia password</button><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
@@ -463,8 +517,8 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['people', 'cards'].includes(U.tab) || ['users', 'cards'].includes(conf())) await load(); draw(); },
-  async conf(e) { U.conf = e.v; if (['users', 'cards'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
+  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['people', 'cards'].includes(U.tab) || ['users', 'cards', 'co'].includes(conf())) await load(); draw(); },
+  async conf(e) { U.conf = e.v; badCo = {}; if (['users', 'cards', 'co'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
   slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id, list: [], sel: -1, at: 0, f: { name: '' } }; show(); }, x() { hide(); },
@@ -485,6 +539,7 @@ const ACT = {
   async del() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev }); hide(); await refresh(); toast(refund({ ...b, st: 'annullata' }) ? 'Annullata. Ci sono quote da restituire: le trovi nel Riepilogo, dall’ingranaggio.' : 'Prenotazione annullata.', r.op); },
   async delall() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev, following: true }); hide(); await refresh(); toast(r.n > 1 ? `Annullate ${r.n} prenotazioni` : 'Prenotazione annullata.', r.op); },
   async undo() { const op = undoOp; if (!op) return; undoOp = null; $('#toast').hidden = true; await post('/api/undo', { op }); await refresh(); toast('Ripristinata.'); },
+  'logo-del': e => saveLogo(e.v),
   async cfg(e) { await saveCfg(e.k, e.v); },
   checked: () => saveCfg('checked', true),
   async 'close-add'() { const v = $('#newclose').value; if (!v) return; const n = await saveCfg('close-add', v); toast(n ? `Chiusura aggiunta: ${n === 1 ? 'c’è 1 prenotazione' : `ci sono ${n} prenotazioni`} da spostare` : 'Chiusura aggiunta'); },
@@ -630,7 +685,7 @@ async function run(fn) {
   } finally { busy = false; }
 }
 const FORMS = {
-  async login(d) { ME = (await post('/api/login', d)).user; S = empty(); // niente dati di chi era entrato prima
+  async login(d) { ME = (await post('/api/login', d)).user; S = empty(); badCo = {}; // niente dati di chi era entrato prima
     U.tab = 'cal'; U.conf = ''; U.date = U.pday = today(); await refresh(); },
   async password(d) { await post('/api/password', d); ME.must_change = false; hide(); await refresh(); toast('Password cambiata'); },
 };
@@ -741,7 +796,9 @@ document.addEventListener('change', e => {
     const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np', 'weeks'].includes(k) ? +t.value : t.value;
     if (k === 'court' || k === 'sport') { const c = court(f.court); if (k === 'court' && !c.sp.includes(f.sport)) f.sport = c.sp[0]; if (f.sport !== was) { f.dur = S.cfg.sp[f.sport].dur; f.np = SPORTS[f.sport].pl[0]; } }
     check();
-  } else if (t.dataset.cfg) {
+  } else if (t.dataset.co) { const { co, k } = t.dataset, v = t.value; act(() => saveCompany(co, k, v)); }
+  else if (t.dataset.logo) { const f = t.files[0]; t.value = ''; if (f) act(() => saveLogo(t.dataset.logo, f)); }
+  else if (t.dataset.cfg) {
     const k = t.dataset.cfg, v = /^(name|courts\.)/.test(k) ? t.value : k.endsWith('.ext') ? t.value === 'true' : t.value === '' ? NaN : +t.value;
     act(() => saveCfg(k, v).catch(x => { draw(); throw x; }));
   }
