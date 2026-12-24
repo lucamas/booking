@@ -198,6 +198,25 @@ const logPerson = (c, me, action, id) => c.query('INSERT INTO audit (op, user_id
 // ---------- articoli in vendita ----------
 const readArticle = q => ({ name: text(typeof q.name === 'string' ? q.name.replace(/\s+/g, ' ') : '', 40, 'Scrivi il nome dell’articolo.'), price: int(q.price, 1, 1e6, 'Prezzo') });
 const logArticle = (c, me, action, before, after) => c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, action, before && { article: before }, after && { article: after }]);
+/** Aggiunge ad art gli articoli richiesti, con nome e prezzo di adesso. Restituisce cosa è stato venduto, per il registro. */
+async function addItems(c, items, art) {
+  const sold = [];
+  if (!Array.isArray(items) || !items.length || items.length > 100) throw bad('Scegli almeno un articolo.');
+  for (const it of items) {
+    const n = int(it?.q, 1, 99, 'Numero di articoli'), x = (await c.query('SELECT * FROM articles WHERE id = $1 FOR SHARE', [int(it.id, 1, 2 ** 31 - 1, 'Articolo')])).rows[0];
+    // Chi ha visto un altro prezzo deve ricontrollare prima di addebitare.
+    if (!x || x.price !== it.price) throw new Fail(409, 'L’elenco degli articoli è appena cambiato: ricontrolla e riprova.');
+    const same = art.find(y => y.a === x.id && y.n === x.name && y.c === x.price);
+    if (same) same.q += n; else art.push({ a: x.id, n: x.name, c: x.price, q: n });
+    sold.push(`${n} ${x.name}`);
+  }
+  return sold.join(', ');
+}
+
+// ---------- vendite del Proshop ----------
+const SALE = `s.id, s.person_id AS person, s.items, s.total, s.company, s.st, s.at`;
+const paySale = (c, me, s, amount) => c.query('INSERT INTO payments (sale_id, amount, user_id, company) VALUES ($1,$2,$3,$4)', [s.id, amount, me.id, s.company]);
+const logSale = (c, me, action, s) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { sale: s.id, person: s.person }]);
 
 // ---------- tessere ----------
 const CARD = `m.id, m.person_id AS person, m.name, m.price, m.start_date AS start, m.end_date AS end, m.st`;
@@ -230,15 +249,17 @@ export const routes = {
     if (to < from || R.add(from, 62) < to) throw bad('Periodo non valido.');
     const v = await version(pool); // prima dei dati: una modifica arrivata nel mezzo si vede al giro dopo
     if (q.v === v) return { same: true };
-    const [cfg, b, cash, names] = await Promise.all([config(pool),
+    const [cfg, b, cash, names, shop] = await Promise.all([config(pool),
       pool.query(`SELECT ${COLS} FROM bookings WHERE date BETWEEN $1 AND $2 ORDER BY date, start_min, id`, [from, to]),
       pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, company, sum(amount) AS sum FROM payments
         WHERE (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1, 2`, [from, to]),
-      pool.query(`SELECT id, coalesce(data->>'name', '') AS name FROM companies`)]);
+      pool.query(`SELECT id, coalesce(data->>'name', '') AS name FROM companies`),
+      pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, sum(total) AS sum FROM sales
+        WHERE st = 'ok' AND (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to])]);
     const sums = {}; // per giorno e per azienda
     for (const r of cash.rows) (sums[r.date] ??= {})[r.company] = r.sum;
     // Le annullate servono solo se c'è ancora denaro da restituire, o articoli da incassare.
-    return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x) || R.due(x)), cash: sums, firms: Object.fromEntries(names.rows.map(r => [r.id, r.name])) };
+    return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x) || R.due(x)), cash: sums, shop: Object.fromEntries(shop.rows.map(r => [r.date, r.sum])), firms: Object.fromEntries(names.rows.map(r => [r.id, r.name])) };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
     const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), weeks = int(q.weeks ?? 1, 1, 24, 'Numero di settimane');
@@ -326,17 +347,8 @@ export const routes = {
   'POST /api/bookings/:id/sell': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev);
     if (!R.live(b) || b.type !== 'gioco') throw new Fail(409, 'Questa prenotazione è stata disdetta.');
-    const pl = structuredClone(b.pl), seat = pl[int(q.i, 0, pl.length - 1, 'Giocatore')], art = seat.art ??= [], sold = [];
-    if (!Array.isArray(q.items) || !q.items.length || q.items.length > 100) throw bad('Scegli almeno un articolo.');
-    for (const it of q.items) {
-      const n = int(it?.q, 1, 99, 'Numero di articoli'), x = (await c.query('SELECT * FROM articles WHERE id = $1 FOR SHARE', [int(it.id, 1, 2 ** 31 - 1, 'Articolo')])).rows[0];
-      // Chi ha visto un altro prezzo deve ricontrollare prima di addebitare.
-      if (!x || x.price !== it.price) throw new Fail(409, 'L’elenco degli articoli è appena cambiato: ricontrolla e riprova.');
-      const same = art.find(y => y.a === x.id && y.n === x.name && y.c === x.price);
-      if (same) same.q += n; else art.push({ a: x.id, n: x.name, c: x.price, q: n });
-      sold.push(`${n} ${x.name}`);
-    }
-    return { b: await change(c, randomUUID(), me, 'venduto ' + sold.join(', '), b, { pl }) };
+    const pl = structuredClone(b.pl), seat = pl[int(q.i, 0, pl.length - 1, 'Giocatore')], sold = await addItems(c, q.items, seat.art ??= []);
+    return { b: await change(c, randomUUID(), me, 'venduto ' + sold, b, { pl }) };
   })],
   // Toglie un pezzo della voce k. Se era già pagato, risulta da rendere.
   'POST /api/bookings/:id/unsell': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
@@ -532,6 +544,34 @@ export const routes = {
     if (!old) throw new Fail(404, 'Articolo non trovato.');
     await logArticle(c, me, 'articolo eliminato', old, null);
     return {};
+  })],
+
+  // --- Proshop: articoli venduti senza prenotazione e incassati subito ---
+  'POST /api/sales/search': [STAFF, async ({ pool, q }) => {
+    const r = (await pool.query(`SELECT ${SALE}, p.surname || ' ' || p.name AS who, count(*) OVER () AS n FROM sales s LEFT JOIN people p ON p.id = s.person_id
+      WHERE p.search LIKE ALL ($1::text[]) ORDER BY s.id DESC LIMIT 200`, [likes(q.q)])).rows;
+    return { total: r[0]?.n ?? 0, sales: r.map(({ n, ...s }) => s) };
+  }],
+  'POST /api/sales': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(q.key)) throw bad('Vendita non valida.');
+    const done = (await c.query(`SELECT ${SALE} FROM sales s WHERE key = $1`, [q.key])).rows[0];
+    if (done) return { sale: done }; // già registrata: la risposta si era persa per strada
+    const who = await booker(c, { type: 'gioco', person: q.person }), items = [];
+    await addItems(c, q.items, items);
+    const total = int(R.artSum({ art: items }), 1, 1e8, 'Totale');
+    // Come per le quote: azienda dei soci se chi compra è socio oggi, altrimenti (anche senza nome) quella fiscale.
+    const company = R.catOn(await cardsOf(c, who?.id), R.today()) === 'socio' ? 'soci' : 'fiscale';
+    const sale = (await c.query(`INSERT INTO sales AS s (key, person_id, items, total, company, user_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${SALE}`, [q.key, who?.id ?? null, JSON.stringify(items), total, company, me.id])).rows[0];
+    await paySale(c, me, sale, total);
+    await logSale(c, me, 'vendita Proshop', sale);
+    return { sale };
+  })],
+  'POST /api/sales/:id/cancel': [STAFF, async ({ pool, me, id }) => tx(pool, async c => {
+    const s = (await c.query(`UPDATE sales s SET st = 'annullata' WHERE id = $1 AND st = 'ok' RETURNING ${SALE}`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!s) throw new Fail(409, 'Questa vendita è già stata annullata.');
+    await paySale(c, me, s, -s.total);
+    await logSale(c, me, 'vendita Proshop annullata', s);
+    return { sale: s };
   })],
 
   // --- tessere: i tipi li decide il gestore, le vende anche la segreteria ---

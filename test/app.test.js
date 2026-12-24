@@ -617,9 +617,40 @@ test('incassi: ogni quota va all’azienda di chi la paga', async () => {
   assert.equal((await pool.query('SELECT count(*) AS n FROM payments WHERE membership_id IS NOT NULL AND company <> $1', ['soci'])).rows[0].n, 0);
 });
 
+test('Proshop: articoli venduti senza prenotazione, incassati subito dall’azienda giusta', async () => {
+  const t = R.today(), look = async () => { const s = await state(t, t), c = s.cash[t] ?? {}; return [c.fiscale ?? 0, c.soci ?? 0, s.shop[t] ?? 0]; };
+  let z = await look(); const delta = async () => { const n = await look(), d = n.map((x, i) => x - z[i]); z = n; return d; };
+  const mk = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Proshop', name })).person, socio = await mk('Socio'), altro = await mk('Altro');
+  const { type } = await boss('/api/card-types', { name: 'Proshop', price: 0, expires: R.add(t, 9) });
+  const { card } = await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 0, end: type.expires });
+  const { article: grip } = await boss('/api/articles', { name: 'Grip', price: 450 }), { article: tubo } = await boss('/api/articles', { name: 'Tubo palline', price: 700 });
+  const one = (a, q) => ({ id: a.id, q, price: a.price }), sell = (o, who = desk) => who('/api/sales', { key: crypto.randomUUID(), person: null, items: [one(grip, 2), one(tubo, 1)], ...o });
+  assert.equal((await sell({}, anna)).status, 403); assert.equal((await anna('/api/sales/search', { q: '' })).status, 403);
+  for (const x of [{ items: [] }, { items: [one(grip, 0)] }, { key: 'x' }, { key: undefined }]) assert.equal((await sell(x)).status, 400);
+  assert.equal((await sell({ items: [{ ...one(grip, 1), price: 1 }] })).status, 409, 'prezzo diverso da quello visto');
+  assert.equal((await sell({ person: 999999 })).status, 409);
+  assert.deepEqual(await delta(), [0, 0, 0]);
+  // Lo stesso invio ripetuto è una vendita sola.
+  const key = crypto.randomUUID(), a = (await sell({ key })).sale; assert.equal(a.total, 1600); assert.equal((await sell({ key })).sale.id, a.id);
+  assert.deepEqual(await delta(), [1600, 0, 1600], 'senza nome: azienda fiscale');
+  await sell({ person: altro.id }); assert.deepEqual(await delta(), [1600, 0, 1600]);
+  const b = (await sell({ person: socio.id })).sale; assert.deepEqual(await delta(), [0, 1600, 1600]);
+  // Un nuovo prezzo non tocca il venduto; la restituzione esce dall'azienda che aveva incassato, una volta sola.
+  await boss('/api/articles/' + grip.id, { name: 'Grip', price: 900 }); await desk(`/api/memberships/${card.id}/cancel`, {});
+  assert.equal((await anna(`/api/sales/${b.id}/cancel`, {})).status, 403);
+  assert.equal((await desk(`/api/sales/${b.id}/cancel`, {})).status, 200); assert.equal((await desk(`/api/sales/${b.id}/cancel`, {})).status, 409);
+  assert.deepEqual(await delta(), [0, -1600, -1600]);
+  const list = async q => (await desk('/api/sales/search', { q })).sales;
+  assert.deepEqual((await list('')).map(s => [s.who, s.st, s.total]), [['Proshop Socio', 'annullata', 1600], ['Proshop Altro', 'ok', 1600], [null, 'ok', 1600]]);
+  assert.equal((await list('altro')).length, 1);
+  // Eliminando la persona la vendita resta.
+  assert.equal((await desk(`/api/people/${altro.id}/delete`, { rev: altro.rev })).status, 200);
+  assert.equal((await list('')).length, 3); assert.deepEqual(await delta(), [0, 0, 0]);
+});
+
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
-  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; DROP TABLE memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
+  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id; DROP TABLE sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);

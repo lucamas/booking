@@ -179,6 +179,23 @@ CREATE TABLE IF NOT EXISTS articles (
   price int NOT NULL CHECK (price > 0)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS articles_name ON articles (lower(name));
+`, `
+-- Vendite del Proshop, senza prenotazione: si incassano subito. items ha la stessa forma di art in bookings.pl.
+CREATE TABLE IF NOT EXISTS sales (
+  id serial PRIMARY KEY,
+  key uuid NOT NULL UNIQUE, -- scelta dalla pagina: ripetere l'invio dopo un errore di rete non vende due volte
+  person_id int REFERENCES people ON DELETE SET NULL, -- chi compra, se indicato
+  items jsonb NOT NULL,
+  total int NOT NULL CHECK (total > 0),
+  company text NOT NULL REFERENCES companies,
+  st text NOT NULL DEFAULT 'ok' CHECK (st IN ('ok','annullata')),
+  user_id int NOT NULL REFERENCES users,
+  at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sales_at ON sales (at);
+-- Ogni incasso riguarda una prenotazione, una tessera o una vendita del Proshop.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS sale_id int REFERENCES sales, DROP CONSTRAINT IF EXISTS one_reason;
+ALTER TABLE payments ADD CONSTRAINT one_reason CHECK (num_nonnulls(booking_id, membership_id, sale_id) = 1);
 `];
 
 export function connect(url) {
