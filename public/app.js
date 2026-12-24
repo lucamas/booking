@@ -360,12 +360,13 @@ function vPlay() {
 const close = '<button data-a="x">Chiudi</button>';
 /** Sotto il nome: il telefono della scheda, o quello già scritto in una prenotazione vecchia. */
 const whoText = f => f.phone ? 'Telefono ' + esc(f.phone) : f.person ? 'Dall’anagrafica, senza telefono.' : '';
+const BULB = ico('<path class="glass" d="M9 17.5c0-2-3-3.6-3-7.5a6 6 0 0 1 12 0c0 3.9-3 5.5-3 7.5z"/><path d="M9.5 21h5"/><path class="rays" d="M12 1.5V1M3 10H1.5M22.5 10H21M5.3 3.8 4.2 2.7M18.7 3.8l1.1-1.1"/>');
 /** Luce della prenotazione: se è nel prezzo, se è pagata, e il pulsante per aggiungerla o toglierla. */
 function vLight(b) {
   const cost = R.lightCost(S.cfg, b.sport), paid = !due(b), each = c => `${eur(split(c, b.pl.length)[0])} a testa`;
-  const text = b.light ? `${eur(b.light)}, ${each(b.light)}, ${paid ? 'pagata' : 'da pagare'}` : cost ? `Non compresa nel prezzo: ${eur(cost)} in totale` : 'Senza costo';
+  const text = b.light ? `${eur(b.light)}, ${each(b.light)}` : cost ? `Non compresa, ${eur(cost)} in totale` : 'Senza costo';
   const btn = !live(b) ? '' : b.light ? '<button id="light" data-a="light" aria-label="Togli la luce dalla prenotazione">Togli</button>' : cost ? `<button id="light" data-a="light" aria-label="Accendi la luce, ${each(cost)} in più">Accendi, + ${each(cost)}</button>` : '';
-  return `<div class="row light"><div><h3>Luce</h3><p class="${b.light && !paid ? 'err' : 'mut'} small">${text}</p></div>${btn}</div>`;
+  return `<div class="light${b.light ? ' lit' : ''}">${BULB}<div><h3>${b.light ? 'Luce accesa' : cost ? 'Luce spenta' : 'Luce'}${b.light ? ` <span class="tag${paid ? ' ok' : ''}">${paid ? 'Pagata' : 'Da pagare'}</span>` : ''}</h3><p class="small">${text}</p></div>${btn}</div>`;
 }
 function vDlg() {
   const C = S.cfg;
