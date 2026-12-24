@@ -360,13 +360,20 @@ function vPlay() {
 const close = '<button data-a="x">Chiudi</button>';
 /** Sotto il nome: il telefono della scheda, o quello già scritto in una prenotazione vecchia. */
 const whoText = f => f.phone ? 'Telefono ' + esc(f.phone) : f.person ? 'Dall’anagrafica, senza telefono.' : '';
+/** Luce della prenotazione: se è nel prezzo, se è pagata, e il pulsante per aggiungerla o toglierla. */
+function vLight(b) {
+  const cost = R.lightCost(S.cfg, b.sport), paid = !due(b);
+  const text = b.light ? `${eur(b.light)}, ${paid ? 'pagata' : 'da pagare'}` : cost ? 'Non compresa nel prezzo' : 'Senza costo';
+  const btn = !live(b) ? '' : b.light ? '<button id="light" data-a="light" aria-label="Togli la luce dalla prenotazione">Togli</button>' : cost ? `<button id="light" data-a="light" aria-label="Accendi la luce, ${eur(cost)} in più">Accendi, + ${eur(cost)}</button>` : '';
+  return `<div class="row light"><div><h3>Luce</h3><p class="${b.light && !paid ? 'err' : 'mut'} small">${text}</p></div>${btn}</div>`;
+}
 function vDlg() {
   const C = S.cfg;
   if (D.k === 'form') {
     const f = D.f, c = court(f.court), g = f.type === 'gioco', { open, close: shutAt } = R.hours(C, f.date), starts = []; for (let t = open; t < shutAt; t += 30) starts.push([t, hm(t)]); if (!starts.some(s => s[0] === f.start)) starts.push([f.start, hm(f.start)]);
     const lo = g ? C.sp[f.sport].dur : 30; if (f.dur < lo) f.dur = lo;
     const durs = [...new Set([...Array(16).keys()].map(i => 30 * (i + 1)).filter(d => d >= lo).concat(f.dur))].sort((a, b) => a - b).map(d => [d, d + ' minuti']);
-    const k = D.chk, o = f.old, same = o && ['type', 'sport', 'cat', 'dur', 'start'].every(x => o[x] === f[x]) && R.isDouble(o.sport, o.pl.length) === R.isDouble(f.sport, f.np), pr = same ? o.price : R.price(C, f.sport, f.cat, f.start, f.dur, f.np);
+    const k = D.chk, o = f.old, same = o && ['type', 'sport', 'cat', 'dur', 'start'].every(x => o[x] === f[x]) && R.isDouble(o.sport, o.pl.length) === R.isDouble(f.sport, f.np), pr = same ? o.price : R.price(C, f.sport, f.cat, f.start, f.dur, f.np, o?.light_set);
     return `<h2 id="dt">${f.id ? 'Modifica o sposta' : 'Nuova prenotazione'}</h2><div class="f">
   <label>Tipo<select id="f-type">${opts(Object.entries(TYPES), f.type)}</select></label>
   <label>Campo<select id="f-court">${opts(COURTS.map(c => [c.id, C.courts[c.id]]), f.court)}</select></label>
@@ -384,6 +391,7 @@ function vDlg() {
     const q = shares(b);
     return `<h2 id="dt">${esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono <a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione fissa settimanale' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: restano quote da restituire.</span>' })[b.st] || ''}</p>
   ${q.length ? `<div class="row" style="margin:16px 0 8px;justify-content:space-between"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(b.price)}</h3>${due(b) ? '<button data-a="payall">Segna tutti pagati</button>' : ''}</div>${b.pl.map((p, i) => { const who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i]; return `<div class="pl"><div class="combo addp"><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato'}, cerca in anagrafica o scrivi un nome" value="${who}"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button></div><span>${eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid)}</span><button data-a="pay" data-i="${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? 'segna come restituito' : ok ? 'pagato, segna come non pagato' : 'segna come pagato'}">${over ? 'Da rendere' : ok ? (b.st === 'annullata' ? 'A posto' : 'Pagato') : 'Da pagare'}</button></div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
+  ${q.length && b.st !== 'annullata' ? vLight(b) : ''}
   ${b.type === 'lezione' ? `<div class="row lesson"><h3>Pagamento della lezione</h3><button data-a="lesson" ${on(b.paid)} aria-label="${b.paid ? 'Pagata, segna come non pagata' : 'Da pagare, segna come pagata'}">${b.paid ? 'Pagata' : 'Da pagare'}</button></div>` : ''}
   <div class="row" style="margin-top:18px">${live(b) ? `<button class="main" data-a="edit">Modifica o sposta</button>${b.person ? `<button data-a="card" data-id="${b.person}">Scheda persona</button>` : ''}${b.type === 'gioco' ? `<button data-a="noshow">${b.st === 'assente' ? 'Si sono presentati' : 'Non presentati'}</button>` : ''}<button class="danger" data-a="del">Annulla${b.series ? ' solo questa' : ' prenotazione'}</button>${b.series ? '<button class="danger" data-a="delall">Annulla questa e le successive</button>' : ''}` : b.st === 'tardiva' ? '<button class="danger" data-a="del">Non far pagare la quota</button>' : ''}${close}</div>
   ${live(b) ? '<p class="mut small" style="margin-top:12px">Per spostarla puoi anche trascinarla nel calendario. Dal telefono tienila premuta, poi trascina.</p>' : ''}
@@ -537,6 +545,11 @@ const ACT = {
   async pay(e) { const b = cur(), i = +e.i; put((await post(at(b) + '/pay', { rev: b.rev, i, paid: b.pl[i].paid !== shares(b)[i] })).b); await refresh(); },
   async payall() { const b = cur(); put((await post(at(b) + '/pay', { rev: b.rev, all: true })).b); await refresh(); },
   async lesson() { const b = cur(); put((await post(at(b) + '/lesson-paid', { rev: b.rev, paid: !b.paid })).b); await refresh(); },
+  async light() {
+    const old = cur(), { b } = await post(at(old) + '/light', { rev: old.rev, on: !old.light });
+    put(b); await refresh();
+    toast(`Luce ${b.light ? 'aggiunta' : 'tolta'}: il totale passa da ${eur(old.price)} a ${eur(b.price)}.`);
+  },
   async noshow() { const b = cur(); put((await post(at(b) + '/noshow', { rev: b.rev })).b); },
   async del() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev }); hide(); await refresh(); toast(refund({ ...b, st: 'annullata' }) ? 'Annullata. Ci sono quote da restituire: le trovi nel Riepilogo, dall’ingranaggio.' : 'Prenotazione annullata.', r.op); },
   async delall() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev, following: true }); hide(); await refresh(); toast(r.n > 1 ? `Annullate ${r.n} prenotazioni` : 'Prenotazione annullata.', r.op); },

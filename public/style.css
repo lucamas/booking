@@ -113,7 +113,7 @@ dialog::backdrop{background:rgb(10 16 30/.6)}
 .pick button[aria-pressed=true]{border-color:var(--act);box-shadow:inset 0 0 0 2px var(--act)}
 .tot{background:var(--pan);border-radius:10px;padding:12px 14px;margin:0 0 14px}.tot b{font-size:22px}
 .pl{display:grid;grid-template-columns:minmax(0,1fr) 70px 118px;gap:8px;align-items:center;margin-bottom:6px}
-.lesson{margin-top:16px;justify-content:space-between}
+.lesson,.light{margin-top:16px;justify-content:space-between}
 .pl button[aria-pressed=true],.lesson button[aria-pressed=true]{background:var(--calcio);color:#fff;border-color:var(--calcio)}
 
 #toast{position:fixed;inset:auto auto 20px 50%;margin:0;border:0;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;display:flex;gap:14px;align-items:center;width:max-content;max-width:calc(100vw - 24px);z-index:9}

@@ -125,6 +125,40 @@ test('quote, incassi e restituzioni tornano al centesimo', async () => {
   assert.equal((await state()).b.find(x => x.id === b.id), undefined);
 });
 
+test('luce: si aggiunge dopo il pagamento e resta da incassare solo la differenza', async () => {
+  const d = R.add(D, 45), f = form({ court: 'p2', date: d }); // padel: luce 4 euro, compresa dalle 17
+  const cash = async () => total((await state(R.today(), R.today())).cash), c0 = await cash();
+  let { b: [b] } = await desk('/api/bookings', f);
+  const go = async (path, body) => { const r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...body }); assert.equal(r.status, 200); b = r.b; };
+  assert.deepEqual([b.price, b.light], [4000, 0]);
+  await go('/pay', { all: true }); assert.equal(R.isPaid(b), true);
+  await go('/light', { on: true });
+  assert.deepEqual([b.price, b.light, R.due(b), R.isPaid(b)], [4400, 400, 400, false]); assert.equal(await cash() - c0, 4000);
+  await go('/light', { on: true }); assert.equal(b.price, 4400, 'non si aggiunge due volte');
+  await go('/pay', { all: true }); assert.equal(R.isPaid(b), true); assert.equal(await cash() - c0, 4400);
+  // Spostata in un'altra ora di giorno la luce resta; con il ripristino torna tutto com'era.
+  const m = await desk('/api/bookings/' + b.id, { ...f, rev: b.rev, start: 690 });
+  assert.deepEqual([m.b.price, m.b.light], [4400, 400]);
+  assert.equal((await desk('/api/undo', { op: m.op })).status, 200);
+  b = (await state(d, d)).b[0]; assert.deepEqual([b.start, b.price, b.light, b.light_set], [600, 4400, 400, true]);
+  await go('/light', { on: false }); assert.deepEqual([b.price, b.light, R.refund(b)], [4000, 0, 400]);
+  assert.equal((await anna(`/api/bookings/${b.id}/light`, { rev: b.rev, on: true })).status, 403);
+  // Di sera è già compresa. Tolta a mano, non torna da sola cambiando orario.
+  b = (await desk('/api/bookings', { ...f, start: 1140 })).b[0]; assert.deepEqual([b.price, b.light], [5600, 400]);
+  await go('/light', { on: false }); assert.equal(b.price, 5200);
+  await go('', { ...f, rev: b.rev, start: 1170 }); assert.deepEqual([b.price, b.light], [5200, 0]);
+  // Senza costo in Configurazione non c'è nulla da aggiungere; una lezione non ha importi.
+  const { b: [s] } = await desk('/api/bookings', form({ court: 's1', sport: 'squash', date: d, dur: 60, np: 2 }));
+  assert.equal((await desk(`/api/bookings/${s.id}/light`, { rev: s.rev, on: true })).status, 400);
+  const { b: [l] } = await desk('/api/bookings', form({ type: 'lezione', court: 'p3', date: d, start: 1140 }));
+  assert.equal(l.light, 0); assert.equal((await desk(`/api/bookings/${l.id}/light`, { rev: l.rev, on: true })).status, 409);
+  // L'aggiornamento riconosce la luce già compresa nelle prenotazioni di sera, senza cambiare i prezzi.
+  const { b: [e] } = await desk('/api/bookings', { ...f, court: 'p1', start: 1140 });
+  await pool.query('ALTER TABLE bookings DROP COLUMN light, DROP COLUMN light_set; DELETE FROM schema_version WHERE v >= 12'); await migrate(pool);
+  const after = (await state(d, d)).b, of = x => { const y = after.find(z => z.id === x.id); return [y.price, y.light]; };
+  assert.deepEqual(of(e), [5600, 400]); assert.deepEqual(of(s), [s.price, 0]); assert.deepEqual(of(l), [0, 0]);
+});
+
 test('lezioni: si segnano pagate, senza importi negli incassi', async () => {
   const d = R.add(D, 52), f = form({ type: 'lezione', court: 't1', sport: 'tennis', date: d, start: 600, dur: 60, name: 'Lezione Paolo' });
   let { b: [b] } = await desk('/api/bookings', f);

@@ -166,6 +166,11 @@ UPDATE payments y SET company = CASE WHEN CASE WHEN s.person IS NULL THEN s.cat 
   WHERE s.id = y.id AND y.company IS NULL;
 ALTER TABLE payments ALTER COLUMN company SET NOT NULL;
 CREATE INDEX IF NOT EXISTS payments_booking ON payments (booking_id) WHERE booking_id IS NOT NULL;
+`, `
+-- Luce: quanto pesa nel prezzo. light_set = scelta della segreteria, vuota se decide l'orario. Le prenotazioni già fatte seguono l'orario.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS light int NOT NULL DEFAULT 0 CHECK (light >= 0), ADD COLUMN IF NOT EXISTS light_set boolean;
+UPDATE bookings b SET light = least(b.price, round((c.data#>>ARRAY['sp', b.sport, 'l'])::numeric * 100)::int)
+  FROM config c WHERE b.type = 'gioco' AND b.light = 0 AND b.light_set IS NULL AND b.start_min + b.dur > (c.data->>'luci')::int;
 `];
 
 export function connect(url) {
