@@ -29,6 +29,8 @@ header :focus-visible{outline-color:var(--ball)}
 main{padding:18px max(16px,2.5vw) 40px}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
 .bar h2,.bar h3{margin-right:auto}.bar input[type=date]{width:auto}.bar .find{width:210px}
+/* Larghezza del giorno più lungo: le frecce restano ferme mentre si cambia data. */
+.bar h2:has(~.end){margin-right:0;min-width:11em}.bar .end{flex:1 1 320px;display:flex;gap:10px;justify-content:flex-end}.bar .end button{flex:none}
 .chips.secs{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:18px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .chips button{padding:6px 14px;border-radius:22px}.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -58,7 +60,13 @@ main{padding:18px max(16px,2.5vw) 40px}
 .ghost.no{background:var(--grey);box-shadow:0 0 0 3px var(--err)}
 .now{position:absolute;left:0;right:0;height:2px;background:var(--err);z-index:2;pointer-events:none}
 .closed{padding:48px 20px;text-align:center;background:var(--pan);border-radius:10px}
-@media(min-width:861px){.cal{max-height:max(420px,calc(100dvh - 244px))}} /* tutto il calendario sta nello schermo */
+/* Il calendario arriva fino in fondo allo schermo, qualunque sia l'altezza di ciò che gli sta sopra. */
+@media(min-width:861px){
+body:has(.cal){height:100dvh;display:flex;flex-direction:column}
+#app:has(.cal){flex:1;min-height:0;display:flex;flex-direction:column}
+main:has(.cal){flex:1;min-height:0;display:flex;flex-direction:column;padding-bottom:16px}
+main .cal{flex:0 1 auto;min-height:420px;max-height:none}
+}
 /* giocatore */
 .play{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:32px;max-width:1160px;margin:auto}
 .sports{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0 22px}
@@ -101,7 +109,7 @@ dialog::backdrop{background:rgb(10 16 30/.6)}
 #toast[hidden]{display:none}#toast button{background:none;border-color:currentColor}
 footer{padding:0 max(16px,2.5vw) 32px;font-size:14px;color:var(--mut)}footer .row{justify-content:space-between}
 @media(max-width:860px){.play{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.sports{grid-template-columns:repeat(2,minmax(0,1fr))}.sports button{flex-direction:row;padding:10px 12px;font-size:16px;text-align:left}.sports svg{height:60px}.bar h2{width:100%}.bar .find{flex:1 1 100%}header .sw{width:100%}.sw button{flex:1}.pl{grid-template-columns:1fr 118px;margin-bottom:14px}.pl .addp{grid-column:1/-1}th,td{font-size:14px;padding-inline:4px}}
+@media(max-width:600px){.sports{grid-template-columns:repeat(2,minmax(0,1fr))}.sports button{flex-direction:row;padding:10px 12px;font-size:16px;text-align:left}.sports svg{height:60px}.bar h2{width:100%}.bar .end{flex-basis:100%}.bar .find{flex:1}header .sw{width:100%}.sw button{flex:1}.pl{grid-template-columns:1fr 118px;margin-bottom:14px}.pl .addp{grid-column:1/-1}th,td{font-size:14px;padding-inline:4px}}
 
 /* accesso e intestazione */
 header .who{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
