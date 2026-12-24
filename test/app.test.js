@@ -685,6 +685,56 @@ test('conto crediti: ricarica con lo sconto della categoria, incassato solo quan
   assert.deepEqual(await delta(), [0, 0]); assert.equal((await desk('/api/credits/search', { q: '' })).total, 3);
 });
 
+test('conto crediti: paga quote e Proshop fin dove basta, senza contare due volte l’incasso', async () => {
+  const t = R.today(), d = R.add(D, 60), look = async () => { const s = await state(t, t); return [total(s.cash), s.used[t] ?? 0]; };
+  await boss('/api/config', { key: 'credit.pct', value: 0 });
+  const mk = async (name, paid) => { const p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Spesa', name })).person; if (paid) assert.equal((await desk('/api/credits', { key: crypto.randomUUID(), person: p.id, paid, bonus: 0 })).status, 200); return p; };
+  const uno = await mk('Uno', 2500), due = await mk('Due', 600), zero = await mk('Zero'), saldo = async p => (await desk('/api/people/' + p.id)).person.credit;
+  let z = await look(); const delta = async () => { const n = await look(), x = n.map((v, i) => v - z[i]); z = n; return x; };
+  const book = async o => (await desk('/api/bookings', form({ court: 'p1', date: d, person: uno.id, ...o }))).b[0];
+  let b = await book({ start: 600 });
+  const go = async (path, body, status = 200) => { const r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...body }); assert.equal(r.status, status); if (r.b) b = r.b; return r; };
+  // Quote da 10 €: posti 0 e 3 di Uno, 1 di Due che ha solo 6 €, 2 di un ospite fuori anagrafica.
+  await go('/player', { i: 1, person: due.id }); await go('/player', { i: 2, n: 'Ospite' });
+  await go('/pay', { i: 2, credit: true }, 409);
+  const { purse } = await go('/pay', { all: true, credit: true }); assert.deepEqual(purse, { [uno.id]: 500, [due.id]: 0 });
+  assert.deepEqual(b.pl.map(p => [p.paid, p.cr ?? 0]), [[1000, 1000], [600, 600], [0, 0], [1000, 1000]]); assert.equal(R.due(b), 1400);
+  assert.deepEqual([await saldo(uno), await saldo(due)], [500, 0]); assert.deepEqual(await delta(), [0, 2600], 'nessun nuovo incasso');
+  assert.deepEqual((await state()).purse[uno.id], 500); assert.equal((await state()).purse[due.id], undefined);
+  await go('/pay', { i: 1, credit: true }, 409);
+  assert.equal((await go('/pay', { i: 1, paid: false })).purse[due.id], 600, 'il credito già usato si può rimettere sul conto'); await go('/pay', { i: 1, credit: true }); await delta();
+  await go('/pay', { i: 1, paid: true }); assert.deepEqual(await delta(), [400, 0], 'in contanti solo il resto');
+  // Il posto cambia nome: il credito resta di chi l'ha speso, e torna a lui insieme al denaro.
+  await go('/player', { i: 1, person: zero.id }); await go('/pay', { i: 1, paid: false });
+  assert.deepEqual([b.pl[1].paid, b.pl[1].cr, await saldo(due), await saldo(zero)], [0, undefined, 600, 0]); assert.deepEqual(await delta(), [-400, -600]);
+  // Annullata: si rende il credito, non denaro.
+  await go('/cancel', {}); b = (await state(d, d)).b.find(x => x.id === b.id); assert.equal(R.refund(b), 2000);
+  await go('/pay', { i: 0, paid: true }); await go('/pay', { i: 3, paid: true }); assert.equal(await saldo(uno), 2500); assert.deepEqual(await delta(), [0, -2000]);
+  // Due pagamenti nello stesso istante su prenotazioni diverse: il saldo non va sotto zero.
+  const two = await Promise.all([book({ start: 720 }), book({ start: 840 }), book({ start: 960 })]);
+  const rs = await Promise.all(two.map(x => desk(`/api/bookings/${x.id}/pay`, { rev: x.rev, all: true, credit: true })));
+  assert.equal(rs.flatMap(r => r.b?.pl ?? []).reduce((s, p) => s + (p.cr ?? 0), 0), 2500); assert.equal(await saldo(uno), 0); assert.deepEqual(await delta(), [0, 2500]);
+  // Proshop: serve chi compra, si usa solo il credito visto e il resto si incassa.
+  const { article: a } = await boss('/api/articles', { name: 'Fascia', price: 1000 });
+  const sell = o => desk('/api/sales', { key: crypto.randomUUID(), person: due.id, items: [{ id: a.id, q: 1, price: 1000 }], credit: 600, ...o });
+  assert.equal((await sell({ person: null })).status, 400); for (const credit of [500, 1000]) assert.equal((await sell({ credit })).status, 409); assert.equal((await sell({ credit: -1 })).status, 400);
+  assert.deepEqual(await delta(), [0, 0]);
+  const key = crypto.randomUUID(), s = (await sell({ key })).sale; assert.equal(s.credit, 600);
+  const again = (await sell({ key })).sale; assert.deepEqual([again.id, again.credit], [s.id, 600]);
+  assert.equal(await saldo(due), 0); assert.deepEqual(await delta(), [400, 600]);
+  await desk('/api/credits', { key: crypto.randomUUID(), person: due.id, paid: 5000, bonus: 0 }); await delta();
+  await sell({ credit: 1000 }); assert.deepEqual(await delta(), [0, 1000], 'tutto con il credito');
+  // Movimenti con il saldo dopo ognuno, dal più recente.
+  const { credits } = await desk('/api/credits/search', { q: 'spesa due' });
+  assert.deepEqual(credits.map(k => [k.kind, k.amount, k.balance]), [['uso', -1000, 4000], ['ricarica', 5000, 5000], ['uso', -600, 0], ['storno', 600, 600], ['uso', -600, 0], ['storno', 600, 600], ['uso', -600, 0], ['ricarica', 600, 600]]);
+  assert.equal(credits[3].court, 'p1'); assert.equal(credits[0].sale > 0, true);
+  // Persona eliminata: il credito reso non torna a nessuno, e lo si dice.
+  b = await book({ start: 1080, person: due.id }); await go('/pay', { i: 0, credit: true });
+  assert.equal((await desk(`/api/people/${due.id}/delete`, { rev: due.rev })).status, 200);
+  b = (await state(d, d)).b.find(x => x.id === b.id);
+  assert.equal((await go('/pay', { i: 0, paid: false })).lost, R.shares(b)[0]); assert.equal(b.pl[0].paid, 0);
+});
+
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
   await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id; DROP TABLE credit_moves, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');

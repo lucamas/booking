@@ -218,6 +218,23 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS credit_id int REFERENCES credit_mo
 ALTER TABLE payments ADD CONSTRAINT one_reason CHECK (num_nonnulls(booking_id, membership_id, sale_id, credit_id) = 1);
 -- Nessuno sconto finché il gestore non lo scrive.
 UPDATE config SET data = '{"credit":{"pct":0,"who":"soci"}}' || data;
+`, `
+-- Il credito si spende (uso, amount negativo) in una prenotazione o nel Proshop, e nelle prenotazioni può tornare sul conto (storno).
+-- Non passa da payments: il denaro è già stato incassato con la ricarica. In bookings.pl la voce cr è la parte di paid pagata così.
+ALTER TABLE credit_moves
+  ADD COLUMN IF NOT EXISTS booking_id int REFERENCES bookings,
+  ADD COLUMN IF NOT EXISTS player int,
+  ADD COLUMN IF NOT EXISTS sale_id int REFERENCES sales,
+  ALTER COLUMN company DROP NOT NULL, -- solo le ricariche sono un incasso
+  DROP CONSTRAINT IF EXISTS credit_moves_kind_check,
+  DROP CONSTRAINT IF EXISTS credit_moves_reason;
+ALTER TABLE credit_moves
+  ADD CONSTRAINT credit_moves_kind_check CHECK (kind IN ('ricarica','uso','storno')),
+  ADD CONSTRAINT credit_moves_reason CHECK (CASE kind WHEN 'ricarica' THEN company IS NOT NULL AND num_nonnulls(booking_id, sale_id) = 0
+    ELSE paid = 0 AND bonus = 0 AND num_nonnulls(booking_id, sale_id) = 1 AND num_nonnulls(booking_id, player) <> 1 AND (amount < 0) = (kind = 'uso') AND amount <> 0 END);
+CREATE INDEX IF NOT EXISTS credit_moves_booking ON credit_moves (booking_id) WHERE booking_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS credit_moves_sale ON credit_moves (sale_id) WHERE sale_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS credit_moves_at ON credit_moves (at);
 `];
 
 export function connect(url) {
