@@ -70,6 +70,8 @@ export const split = (tot, n) => { const q = Math.floor(tot / n); return Array.f
 /** Quota di ciascun giocatore. Una prenotazione annullata non costa nulla. */
 export const shares = b => b.type !== 'gioco' || !b.pl.length ? [] : split(b.st === 'annullata' ? 0 : b.price, b.pl.length);
 export const due = b => shares(b).reduce((s, q, i) => s + Math.max(0, q - b.pl[i].paid), 0);
+/** Nome nel posto i. Un posto non ancora assegnato (n vuoto) porta il nome di chi ha prenotato. */
+export const playerName = (b, i) => b.pl[i].n || b.name;
 export const refund = b => shares(b).reduce((s, q, i) => s + Math.max(0, b.pl[i].paid - q), 0);
 
 /** Una prenotazione disdetta, in tempo o in ritardo, lascia libero il campo. */

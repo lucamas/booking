@@ -223,7 +223,7 @@ function showCf() {
 // ---------- ricerca del luogo di nascita ----------
 let placeN = 0, placeT;
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ form: '#f-name', sell: '#s-name', user: '#u-person', person: '#p-place' }[D.k]);
+const box = () => $({ det: '#pl-' + D.at, form: '#f-name', sell: '#s-name', user: '#u-person', person: '#p-place' }[D.k]);
 /** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l) return;
@@ -245,6 +245,11 @@ function searchBooker() {
 }
 function chooseBooker(p) {
   clearTimeout(placeT); placeN++;
+  if (D.k === 'det') {
+    const { id, at: i } = D;
+    D.list = []; D.sel = -1; showList(); $('#pl-' + i).value = p.surname + ' ' + p.name;
+    return act(() => setPlayer(id, i, { person: p.id }));
+  }
   if (D.k === 'user') {
     const u = D.u; D.f.name = p.surname + ' ' + p.name;
     Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
@@ -318,7 +323,7 @@ function vDlg() {
     const b = cur(); if (!b) return null;
     const q = shares(b);
     return `<h2 id="dt">${esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono <a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione fissa settimanale' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: restano quote da restituire.</span>' })[b.st] || ''}</p>
-  ${q.length ? `<div class="row" style="margin:16px 0 8px;justify-content:space-between"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(b.price)}</h3>${due(b) ? '<button data-a="payall">Segna tutti pagati</button>' : ''}</div>${b.pl.map((p, i) => { const over = p.paid > q[i], ok = p.paid === q[i]; return `<div class="pl"><input data-pl="${i}" id="pl-${i}" maxlength="60" aria-label="Nome del giocatore ${i + 1}" value="${esc(p.n)}"><span>${eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid)}</span><button data-a="pay" data-i="${i}" ${on(ok)} aria-label="${esc(p.n)}: ${over ? 'segna come restituito' : ok ? 'pagato, segna come non pagato' : 'segna come pagato'}">${over ? 'Da rendere' : ok ? (b.st === 'annullata' ? 'A posto' : 'Pagato') : 'Da pagare'}</button></div>`; }).join('')}` : ''}
+  ${q.length ? `<div class="row" style="margin:16px 0 8px;justify-content:space-between"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(b.price)}</h3>${due(b) ? '<button data-a="payall">Segna tutti pagati</button>' : ''}</div>${b.pl.map((p, i) => { const who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i]; return `<div class="pl"><div class="combo addp"><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato'}, cerca in anagrafica o scrivi un nome" value="${who}"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button></div><span>${eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid)}</span><button data-a="pay" data-i="${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? 'segna come restituito' : ok ? 'pagato, segna come non pagato' : 'segna come pagato'}">${over ? 'Da rendere' : ok ? (b.st === 'annullata' ? 'A posto' : 'Pagato') : 'Da pagare'}</button></div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
   <div class="row" style="margin-top:18px">${live(b) ? `<button class="main" data-a="edit">Modifica o sposta</button>${b.person ? `<button data-a="card" data-id="${b.person}">Scheda persona</button>` : ''}${b.type === 'gioco' ? `<button data-a="noshow">${b.st === 'assente' ? 'Si sono presentati' : 'Non presentati'}</button>` : ''}<button class="danger" data-a="del">Annulla${b.series ? ' solo questa' : ' prenotazione'}</button>${b.series ? '<button class="danger" data-a="delall">Annulla questa e le successive</button>' : ''}` : b.st === 'tardiva' ? '<button class="danger" data-a="del">Non far pagare la quota</button>' : ''}${close}</div>
   ${live(b) ? '<p class="mut small" style="margin-top:12px">Per spostarla puoi anche trascinarla nel calendario. Dal telefono tienila premuta, poi trascina.</p>' : ''}
   <details data-log="${b.id}"><summary>Chi l’ha modificata</summary><ul class="log"><li>Caricamento…</li></ul></details>`;
@@ -456,7 +461,7 @@ const ACT = {
   async conf(e) { U.conf = e.v; if (['users', 'cards'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
-  slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id }; show(); }, x() { hide(); },
+  slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id, list: [], sel: -1, at: 0, f: { name: '' } }; show(); }, x() { hide(); },
   async save() {
     const f = D.f, g = f.type === 'gioco';
     if (!f.name.trim()) { const p = $('#ferr'); p.className = 'err'; p.textContent = g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.'; $('#f-name').focus(); return; }
@@ -505,14 +510,20 @@ const ACT = {
   },
 
   /** Dalla prenotazione: inserisce chi non è in anagrafica e torna con la persona già scelta. */
-  quick() {
+  quick(e) {
     clearTimeout(placeT); placeN++; D.list = []; D.sel = -1;
-    const f = D.f, [surname = '', ...rest] = f.person ? [] : f.name.trim().split(/\s+/); // l'elenco mostra prima il cognome
+    let f = D.f;
+    if (D.k === 'det') {
+      const b = cur(), i = D.at = +e.i, el = box(), v = el.value, known = i ? b.pl[i].p || !b.pl[i].n : b.person;
+      el.value = el.defaultValue; // il nome scritto passa alla nuova finestra, qui non va salvato
+      f = known && v === el.value ? { name: '', phone: '' } : { name: v, phone: i || v !== b.name ? '' : b.phone };
+    }
+    const [surname = '', ...rest] = f.person ? [] : f.name.trim().split(/\s+/); // l'elenco mostra prima il cognome
     D = { k: 'quick', back: D, dup: null, p: { surname, name: rest.join(' '), phone: f.person ? '' : f.phone } };
     show(); $(surname && !rest.length ? '#q-name' : '#q-surname').focus();
   },
-  'quick-back'() { D = D.back; show(); $('#f-name').focus(); act(check); },
-  'quick-use'() { const p = D.dup; D = D.back; chooseBooker(p); show(); $('#f-name').focus(); },
+  'quick-back'() { D = D.back; show(); box()?.focus(); if (D?.k === 'form') act(check); },
+  'quick-use'() { quickDone(D, D.dup); },
   async 'quick-save'() {
     const d = D, p = d.p, fail = (m, k) => { $('#qerr').textContent = m; if (k) $('#q-' + k).focus(); };
     if (!p.surname.trim()) return fail('Scrivi il cognome.', 'surname');
@@ -529,7 +540,7 @@ const ACT = {
       r = await post('/api/people', p);
     } catch (e) { if (D === d) return fail(e.message); throw e; }
     if (D !== d) return;
-    D = d.back; chooseBooker(r.person); show(); $('#f-name').focus(); toast('Persona inserita in anagrafica.');
+    quickDone(d, r.person); toast('Persona inserita in anagrafica.');
   },
 
   sell: () => openSell(),
@@ -583,6 +594,18 @@ const ACT = {
   pw() { D = { k: 'pw' }; show(); },
   async logout() { await post('/api/logout'); ME = null; S = empty(); hide(); draw(); },
 };
+/** Torna alla finestra di partenza con la persona scelta. */
+function quickDone(d, p) { D = d.back; show(); if (!D) return; box().focus(); chooseBooker(p); if (D.k === 'form') { show(); box().focus(); } }
+/** Assegna un posto: una persona dell'anagrafica, oppure un nome scritto a mano. */
+async function setPlayer(id, i, who) {
+  const old = S.b.find(b => b.id === +id), open = () => D?.k === 'det' && D.id === id;
+  if (!old || who.n === R.playerName(old, i)) return; // la persona appena scelta: uscendo dalla casella non va riscritta come nome a mano
+  let b; try { ({ b } = await post(at(old) + '/player', { rev: old.rev, i, ...who })); } catch (e) { if (open()) show(); throw e; }
+  S.b = S.b.map(x => x.id === b.id ? b : x); draw();
+  // Un nome scritto a mano in un altro posto non ridisegna la finestra: chi scrive può essere già nella casella dopo.
+  if (open()) { if (!i || who.person) show(); else if (document.activeElement !== $('#pl-' + i)) $('#pl-' + i).value = R.playerName(b, i); }
+  if (b.price !== old.price) toast(`Ora vale la tariffa ${b.cat}: il prezzo passa da ${eur(old.price)} a ${eur(b.price)}.`);
+}
 async function saveCfg(key, value) { const r = await post('/api/config', { key, value }); S.cfg = r.cfg; if (!/^(sp|courts)\.|^(open|close|sera|luci|adv|free|name)$/.test(key)) draw(); $('#club').textContent = S.cfg.name; toast('Salvato'); return r.n; }
 
 /** Esegue un'azione alla volta, così un doppio clic non prenota due volte, e mostra gli errori. */
@@ -664,6 +687,7 @@ document.addEventListener('input', e => {
     if (D.f.person || D.f.id) { const d = D; clearTimeout(catT); catT = setTimeout(() => D === d && check(), 250); }
     if (D.f.person) D.f.phone = ''; // era quello della persona scelta prima
     D.f.person = null; t.maxLength = 60; $('#f-who').innerHTML = whoText(D.f); searchBooker(); }
+  if (t.dataset.pl) { D.at = +t.dataset.pl; D.f.name = t.value; D.sel = -1; t.parentNode.append($('#p-list')); searchBooker(); }
   if (t.id === 'u-person') { D.f.name = t.value; D.u.person = D.u.card = null; $('#u-who').textContent = userWho(D.u); searchBooker(); }
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
   if (D?.k === 'quick' && t.id.startsWith('q-')) { D.p[t.id.slice(2)] = t.value; if (D.dup) { D.dup = null; show(); } else $('#qerr').textContent = ''; }
@@ -682,19 +706,21 @@ document.addEventListener('input', e => {
   if (t.id === 'find') { U.find = t.value; draw(); }
 });
 let findT, catT;
+// Il posto porta già un nome: entrando si seleziona, così basta scrivere per cercarne un altro.
+dlg.addEventListener('focusin', e => { if (e.target.dataset?.pl) e.target.select(); });
 dlg.addEventListener('keydown', e => {
-  if (!['p-place', 'f-name', 's-name', 'u-person'].includes(e.target.id) || !D.list?.length) return;
-  if (D.k === 'form' && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito
+  if (!(['p-place', 'f-name', 's-name', 'u-person'].includes(e.target.id) || e.target.dataset.pl) || !D.list?.length) return;
+  if (['form', 'det'].includes(D.k) && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito
   const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showList(); }
   else if (e.key === 'Enter') { e.preventDefault(); pick(Math.max(D.sel, 0)); }
   else if (e.key === 'Escape') { e.preventDefault(); D.list = []; D.sel = -1; showList(); }
 });
 // Con "mousedown" annullato la casella non perde il cursore prima della scelta.
-dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list')) e.preventDefault(); });
+dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list, .pl .addp button')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell' || e.target.id === 'u-person' && D?.k === 'user') && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
@@ -703,7 +729,7 @@ document.addEventListener('change', e => {
   else if (id === 'u-role') { D.u.role = t.value; D.list = []; show(); }
   else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }
   else if (id === 't-active') D.t.active = t.value === 'true';
-  else if (t.dataset.pl !== undefined) { act(async () => { const { b } = await post(at(cur()) + '/player', { rev: cur().rev, i: +t.dataset.pl, n: t.value }); const { price: was, phone } = cur(); S.b = S.b.map(x => x.id === b.id ? b : x); draw(); if (b.phone !== phone) show(); if (b.price !== was) { show(); toast(`Ora vale la tariffa ${b.cat}: il prezzo passa da ${eur(was)} a ${eur(b.price)}.`); } }); }
+  else if (t.dataset.pl !== undefined) { if (D?.k === 'det') { const { id } = D; clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); act(() => setPlayer(id, +t.dataset.pl, { n: t.value })); } }
   else if (id.startsWith('f-') && id !== 'f-name') {
     const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np', 'weeks'].includes(k) ? +t.value : t.value;
     if (k === 'court' || k === 'sport') { const c = court(f.court); if (k === 'court' && !c.sp.includes(f.sport)) f.sport = c.sp[0]; if (f.sport !== was) { f.dur = S.cfg.sp[f.sport].dur; f.np = SPORTS[f.sport].pl[0]; } }
