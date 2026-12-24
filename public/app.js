@@ -294,7 +294,14 @@ function vCredits() {
 const catOf = p => p.card ? 'socio' : 'esterno';
 /** Importo scritto nella finestra di ricarica, in centesimi; 0 se manca o non è valido. */
 const topPaid = () => { const n = Math.round(+D.amount * 100); return n >= 1 && n <= 1e6 ? n : 0; };
-const topWho = p => !p ? 'Se non c’è, aggiungila con il +.' : `${p.card ? 'Socio' : 'Frequentatore'}, saldo attuale ${eur(p.credit)}.`;
+const topWho = p => p ? '' : 'Se non c’è, aggiungila con il +.';
+/** Il conto come una carta: di chi è, categoria e saldo, sopra le linee di un campo. acts = pulsanti. */
+const wallet = (p, acts = '') => `<div class="wallet${p ? '' : ' off'}"><svg class="lines" viewBox="112 8 200 154" preserveAspectRatio="xMinYMid slice" aria-hidden="true"><path d="M120 18H306V152H120ZM120 40H306M120 130H306M168 40V130M168 85H258M258 40V130M213 6V164"/></svg>
+ <div class="top"><span>Conto crediti</span>${p ? `<span class="cat${p.card ? ' soc' : ''}">${p.card ? 'Socio' : 'Frequentatore'}</span>` : ''}</div>
+ <div class="bal"><small>Saldo</small><b>${p ? eur(p.credit) : '- €'}</b></div>
+ <div class="bot"><span>${p ? esc(p.surname + ' ' + p.name) : 'Scegli la persona'}</span>${acts && `<div class="row">${acts}</div>`}</div></div>`;
+/** Un taglio, con sotto lo sconto che spetta alla persona scelta. */
+const cutText = n => { const p = D.f.person, b = p ? R.creditBonus(S.cfg, catOf(p), n) : 0; return eur(n) + (b ? `<small>+ ${eur(b)}</small>` : ''); };
 function topSum() {
   const p = D.f.person, paid = topPaid(), pct = p ? R.creditPct(S.cfg, catOf(p)) : 0, bonus = p ? R.creditBonus(S.cfg, catOf(p), paid) : 0;
   if (!p || !paid) return p ? 'Scegli un importo.' : 'Scegli la persona e l’importo.';
@@ -304,9 +311,9 @@ function topSum() {
 const topText = () => 'Incassa' + (topPaid() ? ' ' + eur(topPaid()) : '');
 /** Aggiorna i conti senza ridisegnare la casella in cui si sta scrivendo. */
 function showTop() {
-  $('#r-who').textContent = topWho(D.f.person); $('#r-sum').innerHTML = topSum(); $('#rerr').textContent = '';
+  $('#r-who').textContent = topWho(D.f.person); $('#r-card').innerHTML = wallet(D.f.person); $('#r-sum').innerHTML = topSum(); $('#rerr').textContent = '';
   const b = $('#r-ok'); b.textContent = topText(); b.disabled = !D.f.person || !topPaid();
-  for (const x of dlg.querySelectorAll('.cuts button')) x.setAttribute('aria-pressed', +x.dataset.v === topPaid());
+  for (const x of dlg.querySelectorAll('.cuts button')) { x.setAttribute('aria-pressed', +x.dataset.v === topPaid()); x.innerHTML = cutText(+x.dataset.v); }
 }
 function openTop(p) {
   D = { k: 'topup', list: [], sel: -1, amount: '', f: { person: p ?? null, name: p ? p.surname + ' ' + p.name : '', phone: '' } };
@@ -504,7 +511,7 @@ function vDlg() {
   }
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
-    return `<h2 id="dt">${esc(D.title)}</h2><div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>${p.id ? `<div class="row kind"><span>Conto crediti: <b>${eur(p.credit)}</b></span><button data-a="person-topup">Ricarica</button></div>` : ''}<div class="f">
+    return `<h2 id="dt">${esc(D.title)}</h2><div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>${p.id ? wallet(p, '<button data-a="person-moves">Movimenti</button><button class="go" data-a="person-topup">Ricarica</button>') : ''}<div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
   ${t('birth', 'Data di nascita', `type="date" min="1900-01-01" max="${today()}"`)}
@@ -535,9 +542,9 @@ function vDlg() {
   }
   if (D.k === 'topup') {
     const { f } = D, paid = topPaid();
-    return `<h2 id="dt">Ricarica il conto</h2>
+    return `<h2 id="dt">Ricarica il conto</h2><div id="r-card">${wallet(f.person)}</div>
   <div class="combo buyer"><label for="r-name">Persona</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="r-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="r-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="r-who" class="mut small">${topWho(f.person)}</p>
-  <div class="cuts" role="group" aria-label="Importo della ricarica">${R.TOPUPS.map(n => `<button id="r-cut-${n}" data-a="cut" data-v="${n}" ${on(n === paid)}>${eur(n)}</button>`).join('')}</div>
+  <div class="cuts" role="group" aria-label="Importo della ricarica">${R.TOPUPS.map(n => `<button id="r-cut-${n}" data-a="cut" data-v="${n}" ${on(n === paid)}>${cutText(n)}</button>`).join('')}</div>
   <label class="other">Oppure scrivi l’importo €<input id="r-amount" type="number" min="0.01" max="10000" step="0.01" inputmode="decimal" autocomplete="off" value="${esc(D.amount)}"></label>
   <p class="tot" id="r-sum" aria-live="polite">${topSum()}</p><p id="rerr" class="err" role="alert"></p>
   <div class="row"><button class="main" id="r-ok" data-a="topup-ok" ${f.person && paid ? '' : 'disabled'}>${topText()}</button>${close}</div>`;
@@ -697,6 +704,11 @@ const ACT = {
   async 'person-topup'() {
     if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
     openTop((await get('/api/people/' + D.p.id)).person);
+  },
+  /** Le ricariche di questa persona, nella pagina del conto crediti. */
+  async 'person-moves'() {
+    if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
+    U.credit = D.p.surname + ' ' + D.p.name; U.tab = 'credit'; hide(); await refresh();
   },
   cut(e) { D.amount = String(e.v / 100); $('#r-amount').value = D.amount; showTop(); },
   async 'topup-ok'() {
