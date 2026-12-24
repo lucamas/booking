@@ -132,6 +132,10 @@ ALTER TABLE payments
 -- L'accesso di un giocatore può indicare la sua scheda: la tariffa segue la tessera e users.cat non si usa più.
 ALTER TABLE users ADD COLUMN person_id int CONSTRAINT users_person_fk REFERENCES people ON DELETE SET NULL;
 CREATE UNIQUE INDEX users_person ON users (person_id) WHERE person_id IS NOT NULL;
+`, `
+-- Tennis: tariffe del doppio separate. Partono uguali a quelle in uso, così nessun prezzo cambia finché il gestore non le scrive.
+UPDATE config SET data = jsonb_set(data, '{sp,tennis}', jsonb_build_object(
+  'dgs', data#>'{sp,tennis,gs}', 'dge', data#>'{sp,tennis,ge}', 'dss', data#>'{sp,tennis,ss}', 'dse', data#>'{sp,tennis,se}') || (data#>'{sp,tennis}'));
 `];
 
 export function connect(url) {

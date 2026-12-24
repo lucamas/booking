@@ -123,9 +123,43 @@ test('quote, incassi e restituzioni tornano al centesimo', async () => {
 });
 
 test('chi ha pagato non sparisce riducendo i giocatori', async () => {
-  let { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 900 }));
+  const f = o => form({ court: 't2', sport: 'tennis', start: 480, dur: 60, np: 4, ...o });
+  let { b: [b] } = await desk('/api/bookings', f());
   b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 3, paid: true })).b;
-  assert.equal((await desk('/api/bookings/' + b.id, form({ rev: b.rev, court: 'p2', start: 900, np: 2 }))).status, 409);
+  assert.equal((await desk('/api/bookings/' + b.id, f({ rev: b.rev, np: 2 }))).status, 409);
+});
+
+test('tennis: singolo e doppio hanno tariffe diverse, gli altri sport una sola', async () => {
+  const d = R.add(D, 33), f = o => form({ court: 't1', sport: 'tennis', date: d, start: 600, dur: 60, np: 2, ...o }), prices = async np => (await desk('/api/bookings', f({ np, start: 540 + np * 60 }))).b[0].price;
+  assert.equal(await prices(2), 2000); assert.equal(await prices(4), 2800);
+  assert.equal((await desk('/api/bookings', f({ np: 3, start: 900 }))).status, 400);
+  assert.equal((await desk('/api/bookings', form({ date: d, np: 2 }))).status, 400, 'il padel è sempre doppio');
+  // Da singolo a doppio cambia il prezzo; con lo stesso formato resta quello concordato.
+  let { b: [b] } = await desk('/api/bookings', f({ start: 960 }));
+  assert.equal((await desk('/api/config', { key: 'sp.tennis.dge', value: 30 })).status, 403);
+  assert.equal((await boss('/api/config', { key: 'sp.tennis.dge', value: 30 })).status, 200);
+  assert.equal((await boss('/api/config', { key: 'sp.padel.dge', value: 30 })).status, 400);
+  b = (await desk('/api/bookings/' + b.id, f({ start: 960, np: 4, rev: b.rev }))).b;
+  assert.equal(b.price, 3000); assert.equal(b.pl.length, 4);
+  await boss('/api/config', { key: 'sp.tennis.dge', value: 28 });
+  b = (await desk('/api/bookings/' + b.id, f({ start: 960, np: 4, rev: b.rev, phone: '333 000 1111' }))).b;
+  assert.equal(b.price, 3000);
+  // Una prenotazione di padel fatta in passato per 2 si può ancora modificare.
+  const { b: [p] } = await desk('/api/bookings', form({ date: d }));
+  await pool.query('UPDATE bookings SET pl = $2 WHERE id = $1', [p.id, JSON.stringify(p.pl.slice(0, 2))]);
+  assert.equal((await desk('/api/bookings/' + p.id, form({ date: d, start: 630, np: 2, rev: p.rev }))).b.pl.length, 2);
+});
+
+test('aggiornamento: le tariffe del doppio partono uguali a quelle già in uso', async () => {
+  const { data } = (await pool.query('SELECT data FROM config')).rows[0], old = structuredClone(data);
+  for (const k of ['dgs', 'dge', 'dss', 'dse']) delete old.sp.tennis[k];
+  old.sp.tennis.ge = 21;
+  await pool.query('UPDATE config SET data = $1', [old]);
+  await pool.query('DELETE FROM schema_version WHERE v = 6');
+  await migrate(pool);
+  const t = (await pool.query('SELECT data FROM config')).rows[0].data.sp.tennis;
+  assert.deepEqual([t.dgs, t.dge, t.dss, t.dse], [t.gs, 21, t.ss, t.se]);
+  await pool.query('UPDATE config SET data = $1', [data]);
 });
 
 test('prenotazione fissa: salta le date occupate, si annulla e si ripristina insieme', async () => {
