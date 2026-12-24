@@ -74,6 +74,9 @@ export const due = b => shares(b).reduce((s, q, i) => s + Math.max(0, q - b.pl[i
 export const playerName = (b, i) => b.pl[i].n || b.name;
 export const refund = b => shares(b).reduce((s, q, i) => s + Math.max(0, b.pl[i].paid - q), 0);
 
+/** Pagata per intero. Le lezioni non hanno quote: vale il segno messo dalla segreteria. */
+export const isPaid = b => b.type === 'lezione' ? b.paid : b.type === 'gioco' && !due(b);
+
 /** Una prenotazione disdetta, in tempo o in ritardo, lascia libero il campo. */
 export const live = b => b.st === 'ok' || b.st === 'assente';
 export const clash = (bs, c, date, a, z, skip) => bs.find(b => b.id !== skip && live(b) && b.court === c && b.date === date && b.start < z && b.start + b.dur > a);

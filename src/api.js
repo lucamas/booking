@@ -21,8 +21,8 @@ const text = (v, max, empty) => {
 const phone = v => { const s = text(v, 25, ''); if (s && !/^\+?[\d\s./-]{5,}$/.test(s)) throw bad('Numero di telefono non valido.'); return s; };
 const password = v => { if (typeof v !== 'string' || v.length < 10 || v.length > 200) throw bad('La password deve avere almeno 10 caratteri.'); return v; };
 
-const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, pl, st, series, user_id AS by, person_id AS person, rev`;
-const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', pl: 'pl', st: 'st', person: 'person_id' };
+const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, pl, st, paid, series, user_id AS by, person_id AS person, rev`;
+const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', pl: 'pl', st: 'st', paid: 'paid', person: 'person_id' };
 const val = (k, v) => k === 'pl' ? JSON.stringify(v) : v;
 const config = async (db, lock = '') => (await db.query(`SELECT data FROM config WHERE id = 1 ${lock}`)).rows[0].data;
 /** Posti di una prenotazione: il primo è di chi prenota, gli altri restano vuoti finché non si assegnano. p = persona in anagrafica. */
@@ -238,6 +238,7 @@ export const routes = {
     const gone = b.pl.slice(np).find(p => p.paid);
     if (gone) throw new Fail(409, `${gone.n || 'Uno dei giocatori da togliere'} ha già pagato: prima segna la quota come non pagata.`);
     f.pl = g ? players(f.name, np).map((p, i) => !b.pl[i] ? p : i ? b.pl[i] : { ...b.pl[i], n: f.name }) : [];
+    if (b.paid && f.type !== 'lezione') throw new Fail(409, 'Questa lezione è segnata come pagata: prima segnala come non pagata.');
     const op = randomUUID();
     return { b: await change(c, op, me, moved ? 'spostata' : 'modificata', b, f), moved, op };
   })],
@@ -251,6 +252,11 @@ export const routes = {
       await c.query('INSERT INTO payments (booking_id, player, amount, user_id) VALUES ($1,$2,$3,$4)', [b.id, i, diff, me.id]);
     }
     return { b: await change(c, randomUUID(), me, 'pagamento', b, { pl }) };
+  })],
+  'POST /api/bookings/:id/lesson-paid': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const b = await lockBooking(c, +id, q.rev);
+    if (!R.live(b) || b.type !== 'lezione') throw new Fail(409, 'Questa lezione non c’è più.');
+    return { b: await change(c, randomUUID(), me, 'pagamento', b, { paid: q.paid === true }) };
   })],
   'POST /api/bookings/:id/player': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
@@ -295,9 +301,9 @@ export const routes = {
       const b = await lockBooking(c, o.id, after.rev);
       const x = await findClash(c, o, o.id);
       if (x) throw new Fail(409, 'Non si può ripristinare. ' + clashText(cfg, x));
-      const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st } = o;
+      const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid = false } = o;
       const person = o.person ? (await c.query('SELECT id FROM people WHERE id = $1 FOR SHARE', [o.person])).rows[0]?.id ?? null : null; // nel frattempo può essere stata eliminata
-      await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, person });
+      await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid, person });
     }
     return { n: rows.length };
   })],

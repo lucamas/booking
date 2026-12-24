@@ -140,6 +140,9 @@ UPDATE config SET data = jsonb_set(data, '{sp,tennis}', jsonb_build_object(
 -- I posti non assegnati, prima "Giocatore 2", ora sono vuoti: si mostra il nome di chi ha prenotato.
 UPDATE bookings SET pl = (SELECT jsonb_agg(CASE WHEN i > 1 AND p->>'n' ~ '^Giocatore [0-9]+$' THEN p || '{"n":""}' ELSE p END ORDER BY i)
   FROM jsonb_array_elements(pl) WITH ORDINALITY AS t(p, i)) WHERE pl::text LIKE '%"Giocatore %';
+`, `
+-- Le lezioni non hanno tariffa né quote: si segna solo se sono state pagate.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS paid boolean NOT NULL DEFAULT false CHECK (NOT paid OR type = 'lezione');
 `];
 
 export function connect(url) {
