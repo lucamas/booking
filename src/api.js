@@ -130,7 +130,8 @@ function readPerson(q) {
   if (p.prov && !/^[A-Z]{2}$/.test(p.prov)) throw bad('Per la provincia servono due lettere, per esempio BG.');
   p.email = text(q.email, 120, '');
   if (p.email && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/.test(p.email)) throw bad('Indirizzo email non valido.');
-  p.phone = phone(q.phone);
+  // Obbligatorio per chi si inserisce o si modifica; le schede più vecchie possono non averlo.
+  text(q.phone, 25, 'Scrivi il telefono.'); p.phone = phone(q.phone);
   // Vuoto = da calcolare. Scritto a mano = quello della tessera, che in caso di omocodia è diverso.
   p.cf = CF.clean(q.cf) || CF.compute({ ...p, code: p.birth_code });
   if (p.cf && !CF.valid(p.cf)) throw bad('Il codice fiscale non è valido: ricontrolla lettere e numeri.');

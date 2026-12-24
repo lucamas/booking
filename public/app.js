@@ -373,7 +373,7 @@ function vDlg() {
   }
   if (D.k === 'quick') {
     const x = D.dup, t = (k, l, a) => `<label class="w">${l}<input id="q-${k}" autocomplete="off" value="${esc(D.p[k])}" ${a}></label>`;
-    return `<h2 id="dt">Nuova persona</h2><div class="f">${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}${t('phone', 'Telefono (facoltativo)', 'type="tel" maxlength="25"')}</div>
+    return `<h2 id="dt">Nuova persona</h2><div class="f">${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}${t('phone', 'Telefono', 'type="tel" maxlength="25"')}</div>
   <p id="qerr" class="err" role="alert">${x ? `In anagrafica c’è già ${esc(x.surname + ' ' + x.name)}${x.phone ? ', telefono ' + esc(x.phone) : ', senza telefono'}.` : ''}</p>
   <div class="row" style="margin-top:14px">${x ? '<button class="main" data-a="quick-use">Usa questa persona</button><button data-a="quick-save">Inserisci comunque</button>' : '<button class="main" data-a="quick-save">Salva e scegli</button>'}<button data-a="quick-back">Indietro</button></div>`;
   }
@@ -501,6 +501,7 @@ const ACT = {
     const p = D.p, fail = (m, f) => { $('#perr').textContent = m; if (f) $('#p-' + f).focus(); };
     if (!p.surname.trim()) return fail('Scrivi il cognome.', 'surname');
     if (!p.name.trim()) return fail('Scrivi il nome.', 'name');
+    if (!p.phone.trim()) return fail('Scrivi il telefono.', 'phone');
     if ($('#p-birth').validity.badInput) return fail('Completa la data di nascita.', 'birth');
     if (D.q.trim() && !p.place) return fail('Scegli il luogo di nascita dall’elenco, oppure svuota la casella.', 'place');
     try { await post('/api/people' + (p.id ? '/' + p.id : ''), p); } catch (e) { if (D?.p === p) return fail(e.message); throw e; }
@@ -524,6 +525,7 @@ const ACT = {
     const d = D, p = d.p, fail = (m, k) => { $('#qerr').textContent = m; if (k) $('#q-' + k).focus(); };
     if (!p.surname.trim()) return fail('Scrivi il cognome.', 'surname');
     if (!p.name.trim()) return fail('Scrivi il nome.', 'name');
+    if (!p.phone.trim()) return fail('Scrivi il telefono.', 'phone');
     let r;
     try {
       if (!d.dup) {
