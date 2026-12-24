@@ -158,12 +158,25 @@ header .ic[aria-current]{background:var(--ball);border-color:var(--ball);color:#
 .town{display:grid;grid-template-columns:5.5em minmax(0,1fr) 4.5em;gap:12px}.up{text-transform:uppercase}
 #f-who:not(:empty){margin-top:4px}
 .cf{letter-spacing:.06em;font-weight:600!important;text-transform:uppercase}
-#s-who,#u-who{margin-top:4px}.kind{justify-content:space-between;margin-top:12px;min-height:44px}
-#perr:not(:empty),#serr:not(:empty),#terr:not(:empty){margin-bottom:14px}
+/* conto crediti: una carta con le linee di un campo */
+.wallet{position:relative;isolation:isolate;overflow:hidden;margin-top:14px;padding:16px 18px;border-radius:16px;color:#fff;background:linear-gradient(120deg,#0f3576,#174a9c 55%,#1f62c4);display:grid;gap:10px}
+.wallet .lines{position:absolute;inset:0 0 0 auto;width:56%;height:100%;z-index:-1;fill:none;stroke:#fff;stroke-width:2;opacity:.16}
+.wallet .top,.wallet .bot{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.wallet .top{font-weight:600}.wallet .top span:first-child,.wallet .bot span{margin-right:auto}
+.wallet .cat{padding:2px 12px;border-radius:14px;border:1px solid rgb(255 255 255/.6);font-size:14px}.wallet .soc{background:var(--ball);border-color:var(--ball);color:#151a24}
+.wallet .bal small{display:block;font-size:14px}.wallet .bal b{display:block;font-size:44px;line-height:1.05;font-variant-numeric:tabular-nums}
+.wallet .bot{min-height:24px;font-size:18px;font-weight:600}.wallet button{font-size:16px;background:rgb(15 53 118/.7);color:#fff;border-color:rgb(255 255 255/.6)}.wallet button:hover{border-color:var(--ball)}
+.wallet .go{background:var(--ball);border-color:var(--ball);color:#151a24}.wallet :focus-visible{outline-color:var(--ball)}.wallet.off{background:var(--grey)}
+.cuts small{display:block;font-size:14px;font-weight:600;color:light-dark(#2b7539,#8fdc9f)}[aria-pressed=true]>small{color:var(--ball)!important}
+.cuts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:16px 0 12px}.cuts button{font-size:20px;line-height:1.2;padding:8px 4px;min-height:60px}.cuts button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.other{margin-bottom:14px}.set.credit{grid-template-columns:repeat(auto-fit,minmax(200px,260px));margin-bottom:16px}
+#r-who,#s-who,#u-who{margin-top:4px}.kind{justify-content:space-between;margin-top:12px;min-height:44px}
+#rerr:not(:empty),#perr:not(:empty),#serr:not(:empty),#terr:not(:empty){margin-bottom:14px}
 button.link{border:0;background:none;padding:0 4px;min-height:32px;color:var(--act);text-decoration:underline;font-size:inherit}
 .users .link{min-height:44px;padding:0;text-align:left}
 .temp{font-size:26px;font-weight:700;letter-spacing:.04em;user-select:all}
 .log{margin:8px 0 0;padding:0;list-style:none;font-size:14px;color:var(--mut)}
 details{margin-top:16px}summary{cursor:pointer;font-weight:600;min-height:32px}
 [hidden]{display:none!important}
-@media(max-width:600px){header h1{flex:1}header nav{margin:0}header .who{width:100%;justify-content:space-between}}
+@media(max-width:600px){.wallet .bot .row{width:100%}.wallet .bot button{flex:1}header h1{flex:1}header nav{margin:0}header .who{width:100%;justify-content:space-between}
+/* In segreteria le icone hanno una riga loro, altrimenti coprono il nome del circolo. */
+header nav:not(:empty){order:1;width:100%;justify-content:space-between}header nav:not(:empty)+.who{width:auto}}

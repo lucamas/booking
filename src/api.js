@@ -143,7 +143,8 @@ async function lockUser(c, me, id) {
 const TODAY = `(now() AT TIME ZONE '${R.TZ}')::date`;
 const cardUntil = when => `(SELECT max(end_date) FROM memberships m WHERE m.person_id = people.id AND m.st = 'ok' AND ${when})`;
 const PERSON = `id, surname, name, sex, birth, birth_code, birth_place, cf, address, cap, city, prov, email, phone, rev,
-  ${cardUntil(`${TODAY} BETWEEN start_date AND end_date`)} AS card, ${cardUntil(`end_date >= ${TODAY}`)} AS card_last`;
+  ${cardUntil(`${TODAY} BETWEEN start_date AND end_date`)} AS card, ${cardUntil(`end_date >= ${TODAY}`)} AS card_last,
+  (SELECT coalesce(sum(amount), 0) FROM credit_moves k WHERE k.person_id = people.id) AS credit`;
 const fullName = p => p.surname + ' ' + p.name;
 /** Chi prenota, se scelto dall'anagrafica: il nome è quello della scheda. */
 async function booker(c, q) {
@@ -217,6 +218,10 @@ async function addItems(c, items, art) {
 const SALE = `s.id, s.person_id AS person, s.items, s.total, s.company, s.st, s.at`;
 const paySale = (c, me, s, amount) => c.query('INSERT INTO payments (sale_id, amount, user_id, company) VALUES ($1,$2,$3,$4)', [s.id, amount, me.id, s.company]);
 const logSale = (c, me, action, s) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { sale: s.id, person: s.person }]);
+
+// ---------- conto crediti ----------
+const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.company, k.at`;
+const isKey = v => typeof v === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 
 // ---------- tessere ----------
 const CARD = `m.id, m.person_id AS person, m.name, m.price, m.start_date AS start, m.end_date AS end, m.st`;
@@ -553,7 +558,7 @@ export const routes = {
     return { total: r[0]?.n ?? 0, sales: r.map(({ n, ...s }) => s) };
   }],
   'POST /api/sales': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
-    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(q.key)) throw bad('Vendita non valida.');
+    if (!isKey(q.key)) throw bad('Vendita non valida.');
     const done = (await c.query(`SELECT ${SALE} FROM sales s WHERE key = $1`, [q.key])).rows[0];
     if (done) return { sale: done }; // già registrata: la risposta si era persa per strada
     const who = await booker(c, { type: 'gioco', person: q.person }), items = [];
@@ -565,6 +570,34 @@ export const routes = {
     await paySale(c, me, sale, total);
     await logSale(c, me, 'vendita Proshop', sale);
     return { sale };
+  })],
+
+  // --- conto crediti: si ricarica pagando subito, e il gestore può regalare una percentuale in più. Una ricarica registrata non si annulla ---
+  'POST /api/credits/search': [STAFF, async ({ pool, q }) => {
+    // Il saldo dopo ogni movimento si calcola prima di cercare, su tutti i movimenti della persona.
+    const r = (await pool.query(`SELECT k.*, p.surname || ' ' || p.name AS who, count(*) OVER () AS n
+      FROM (SELECT ${CREDIT}, sum(k.amount) OVER (PARTITION BY k.person_id ORDER BY k.id) AS balance FROM credit_moves k) k LEFT JOIN people p ON p.id = k.person
+      WHERE p.search LIKE ALL ($1::text[]) ORDER BY k.id DESC LIMIT 200`, [likes(q.q)])).rows;
+    return { total: r[0]?.n ?? 0, credits: r.map(({ n, ...k }) => k) };
+  }],
+  'POST /api/credits': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
+    if (!isKey(q.key)) throw bad('Ricarica non valida.');
+    const paid = int(q.paid, 1, 1e6, 'Importo');
+    // La persona resta bloccata fino alla fine: due invii uguali insieme sono una ricarica sola.
+    const p = (await c.query('SELECT id FROM people WHERE id = $1 FOR UPDATE', [int(q.person, 1, 2 ** 31 - 1, 'Persona')])).rows[0];
+    if (!p) throw new Fail(409, 'La persona scelta non è più in anagrafica.');
+    const balance = async () => (await c.query('SELECT coalesce(sum(amount), 0) AS n FROM credit_moves WHERE person_id = $1', [p.id])).rows[0].n;
+    const done = (await c.query(`SELECT ${CREDIT} FROM credit_moves k WHERE key = $1`, [q.key])).rows[0];
+    if (done) return { credit: done, balance: await balance() }; // già registrata: la risposta si era persa per strada
+    const cfg = await config(c), cat = R.catOn(await cardsOf(c, p.id), R.today()), bonus = R.creditBonus(cfg, cat, paid);
+    // Chi ha visto un altro sconto deve ricontrollare prima di incassare.
+    if (q.bonus !== bonus) throw new Fail(409, 'Lo sconto per questa persona è appena cambiato: ricontrolla e riprova.');
+    // È un incasso della sola cifra pagata, con la stessa regola del Proshop: azienda dei soci se è socio oggi, altrimenti fiscale.
+    const credit = (await c.query(`INSERT INTO credit_moves AS k (key, person_id, kind, amount, paid, bonus, pct, company, user_id) VALUES ($1,$2,'ricarica',$3,$4,$5,$6,$7,$8) RETURNING ${CREDIT}`,
+      [q.key, p.id, paid + bonus, paid, bonus, R.creditPct(cfg, cat), cat === 'socio' ? 'soci' : 'fiscale', me.id])).rows[0];
+    await c.query('INSERT INTO payments (credit_id, amount, user_id, company) VALUES ($1,$2,$3,$4)', [credit.id, paid, me.id, credit.company]);
+    await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'ricarica del conto', { credit: credit.id, person: p.id }]);
+    return { credit, balance: await balance() };
   })],
 
   // --- tessere: i tipi li decide il gestore, le vende anche la segreteria ---

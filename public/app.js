@@ -18,11 +18,11 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, mycards: [], companies: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, mycards: [], companies: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
-const U = { tab: 'cal', conf: '', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '' };
+const U = { tab: 'cal', conf: '', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '', credit: '' };
 const staff = () => ME && ME.role !== 'giocatore';
 const boss = () => ME?.role === 'gestore';
 /** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
@@ -59,6 +59,7 @@ async function load() {
     if (conf() === 'co') next.companies = (await get('/api/companies')).companies;
     if (U.tab === 'cards') { const r = await post('/api/memberships/search', { q: U.card }); next.cards = r.cards; next.cardTotal = r.total; }
     if (U.tab === 'shop') { const r = await post('/api/sales/search', { q: U.sale }); next.sales = r.sales; next.saleTotal = r.total; }
+    if (U.tab === 'credit') { const r = await post('/api/credits/search', { q: U.credit }); next.credits = r.credits; next.creditTotal = r.total; }
     if (U.tab === 'people') Object.assign(next, await post('/api/people/search', { q: U.who }));
   } else next = await read('/api/play');
   if (n !== loadN || me !== ME) return false; // superata da una lettura più recente
@@ -85,6 +86,7 @@ const FUNCS = [
   ['people', 'Persone', ico('<circle cx="9" cy="8" r="3.8"/><path d="M2 20.5c0-3.9 3.1-6.3 7-6.3s7 2.4 7 6.3M16 4.5a3.8 3.8 0 0 1 0 7M18.3 14.8c2.3.8 3.7 2.8 3.7 5.7"/>')],
   ['cards', 'Tessere', ico('<rect x="2" y="5" width="20" height="14" rx="2.5"/><circle cx="8" cy="10.6" r="2"/><path d="M4.8 16c.4-1.6 1.6-2.4 3.2-2.4s2.8.8 3.2 2.4M14.5 10h4.5M14.5 14h4.5"/>')],
   ['shop', 'Proshop', ico('<path d="M5 8h14l1.2 12.5H3.8z"/><path d="M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11"/>')],
+  ['credit', 'Conto crediti', ico('<path d="M19 7.5V5.5a2 2 0 0 0-2-2H5a2.5 2.5 0 0 0 0 5h14.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2.5 2.5 0 0 1-2.5-2.5V6"/><path d="M21.5 12.5h-4a2 2 0 0 0 0 4h4"/>')],
   ['conf', 'Configurazione', GEAR],
 ];
 function nav() {
@@ -94,10 +96,10 @@ function nav() {
     return `<button class="ic${todo ? ' todo' : ''}" id="nav-${k}" data-a="tab" data-v="${k}"${U.tab === k ? ' aria-current="page"' : ''} aria-label="${t}" title="${t}">${i}</button>`;
   }).join('');
 }
-const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, shop: vShop, conf: vConf })[U.tab]();
+const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, shop: vShop, credit: vCredits, conf: vConf })[U.tab]();
 function vConf() {
-  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['co', 'Aziende'], ['cards', 'Tessere'], ['art', 'Articoli']] : []), ['users', 'Accessi']];
-  return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, co: vCompanies, cards: vTypes, art: vArticles, users: vUsers })[k]();
+  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['co', 'Aziende'], ['cards', 'Tessere'], ['art', 'Articoli'], ['credit', 'Conto crediti']] : []), ['users', 'Accessi']];
+  return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, co: vCompanies, cards: vTypes, art: vArticles, credit: vCreditSet, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno"><div class="end">${x}</div></div>`;
 /** Sport mostrato toccando il nome di un campo: per i campi doppi il secondo, perché il primo si sceglie già dagli altri campi. */
@@ -141,9 +143,9 @@ function vSum() {
   const cell = (c, b) => { const v = occ(c, b); return v === null ? '<td>-</td>' : `<td class="h" style="--p:${v}">${v}%</td>`; };
   return dateBar(`<div class="chips" style="margin:0"><button data-a="range" data-v="1" ${on(U.range === 1)}>Un giorno</button><button data-a="range" data-v="7" ${on(U.range === 7)}>7 giorni</button></div>`) +
     `<div class="figs"><div><b>${all === null ? '-' : all + '%'}</b>campi occupati</div><div><b>${eur(tot)}</b>valore delle prenotazioni</div>${sold ? `<div><b>${eur(sold)}</b>articoli venduti</div>` : ''}<div><b>${eur(left)}</b>da incassare</div>${back ? `<div><b>${eur(back)}</b>da restituire</div>` : ''}<div><b>${eur(cash)}</b>${U.range === 1 ? 'incassati in questo giorno' : 'incassati in questi giorni'}</div></div>
- <section class="firms" aria-labelledby="firms"><h3 id="firms">Incassi per azienda</h3><div class="figs">${firms.map(k => `<div><b>${eur(cashOf(k))}</b>${esc(S.firms[k] || CO.COMPANIES[k].n)}<br><span class="mut small">${k === 'soci' ? 'quote e articoli dei soci, tessere' : 'quote e articoli dei frequentatori'}</span></div>`).join('')}</div>
- <p class="mut small">Quote e articoli vanno all’azienda di chi li paga: conta se è socio il giorno della partita, o della vendita nel Proshop. I posti senza nome seguono chi ha prenotato; le vendite del Proshop senza nome vanno all’azienda fiscale.</p></section>
- <p class="mut small" style="margin:0 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, e le tessere e gli articoli del Proshop venduti quel giorno. Così si confrontano con la cassa.</p>
+ <section class="firms" aria-labelledby="firms"><h3 id="firms">Incassi per azienda</h3><div class="figs">${firms.map(k => `<div><b>${eur(cashOf(k))}</b>${esc(S.firms[k] || CO.COMPANIES[k].n)}<br><span class="mut small">${k === 'soci' ? 'quote, articoli e ricariche dei soci, tessere' : 'quote, articoli e ricariche dei frequentatori'}</span></div>`).join('')}</div>
+ <p class="mut small">Quote, articoli e ricariche del conto crediti vanno all’azienda di chi paga: conta se è socio il giorno della partita, della vendita nel Proshop o della ricarica. I posti senza nome seguono chi ha prenotato; le vendite del Proshop senza nome vanno all’azienda fiscale.</p></section>
+ <p class="mut small" style="margin:0 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, le tessere e gli articoli del Proshop venduti quel giorno e le ricariche del conto crediti, senza lo sconto. Così si confrontano con la cassa.</p>
  <div class="two"><section><h3>Occupazione per campo e fascia oraria</h3><table><thead><tr><th>Campo</th><th>Fino alle 13</th><th>13-18</th><th>Dalle 18</th><th>Totale</th></tr></thead><tbody>${COURTS.map(c => `<tr><td>${cn(c.id)}</td>${bands.map(b => cell(c.id, b)).join('')}</tr>`).join('')}</tbody></table></section>
  <section>${rl.length ? `<h3>Da restituire</h3>${rl.map(row).join('')}<br>` : ''}<h3>Da incassare</h3>${dl.slice(0, U.all ? 999 : 10).map(row).join('') || '<p class="mut">Nulla da incassare.</p>'}${dl.length > 10 ? `<button data-a="all" style="margin-top:12px">${U.all ? 'Mostra meno' : `Mostra tutte (${dl.length})`}</button>` : ''}</section></div>`;
 }
@@ -250,9 +252,10 @@ function vArticles() {
 }
 // ---------- Proshop ----------
 const itemsText = xs => xs.map(x => `${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}`).join(', ');
+const when = t => new Date(t).toLocaleString('it-IT', { timeZone: R.TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const firm = k => S.firms[k] || CO.COMPANIES[k].n;
 function vShop() {
-  const { sales: xs, saleTotal: n } = S, q = U.sale.trim(), when = t => new Date(t).toLocaleString('it-IT', { timeZone: R.TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const { sales: xs, saleTotal: n } = S, q = U.sale.trim();
   return `<div class="bar"><h2>Proshop</h2><input class="find" id="sfind" type="search" placeholder="Cerca una persona" aria-label="Cerca le vendite a una persona" value="${esc(U.sale)}"><button class="main" id="till" data-a="till">Nuova vendita</button></div>
  ${xs.length ? `<div class="users sales"><table><thead><tr><th>Quando</th><th>Articoli</th><th>Chi ha comprato</th><th>Incassato</th></tr></thead><tbody>${xs.map(s => `<tr class="${s.st === 'ok' ? '' : 'off'}"><td>${when(s.at)}</td><td>${itemsText(s.items)}</td><td>${s.who ? `<button class="link" data-a="card" data-id="${s.person}">${esc(s.who)}</button>` : '<span class="mut">Senza nome</span>'}</td><td>${s.st === 'ok' ? eur(s.total) : 'Annullata'}</td></tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${q ? 'Nessuna vendita trovata' : 'Nessuna vendita'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Qui compaiono gli articoli venduti senza prenotazione.'}</p></div>`}`;
@@ -273,6 +276,50 @@ function addArticle(a) { D.n[a.id] = Math.min(99, (D.n[a.id] || 0) + 1); D.list 
 /** Totale degli articoli scelti e non ancora addebitati. */
 const shopSum = () => D.arts.reduce((s, a) => s + a.price * (D.n[a.id] || 0), 0);
 const shopText = () => (D.k === 'till' ? 'Incassa' : 'Addebita') + (shopSum() ? ' ' + eur(shopSum()) : '');
+// ---------- conto crediti ----------
+const pctText = n => n.toLocaleString('it-IT', { maximumFractionDigits: 2 }) + '%';
+function vCreditSet() {
+  const { pct, who } = S.cfg.credit;
+  return `<h3>Sconto sulle ricariche</h3><p class="mut">Lo sconto è credito in più: chi ricarica paga l’importo intero e sul conto ne trova di più. Vale per le prossime ricariche, quelle già fatte restano com’erano.</p>
+ <div class="set credit"><label>Sconto in percentuale<input type="number" min="0" max="100" step="0.5" inputmode="decimal" id="c-credit-pct" data-cfg="credit.pct" value="${pct}"></label>
+ <label>A chi spetta<select id="c-credit-who" data-cfg="credit.who">${opts([['soci', 'Solo ai soci'], ['tutti', 'Ai soci e ai frequentatori']], who)}</select></label></div>
+ <p class="tot">${pct ? `Con ${eur(10000)} pagati, sul conto ${who === 'tutti' ? `arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 'socio', 10000))}</b>, per soci e frequentatori.` : `di un socio arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 'socio', 10000))}</b>, su quello di un frequentatore ${eur(10000)}.`}` : 'Ora non c’è nessuno sconto: sul conto arriva l’importo pagato.'}</p>`;
+}
+function vCredits() {
+  const { credits: xs, creditTotal: n } = S, q = U.credit.trim();
+  return `<div class="bar"><h2>Conto crediti</h2><input class="find" id="rfind" type="search" placeholder="Cerca una persona" aria-label="Cerca le ricariche di una persona" value="${esc(U.credit)}"><button class="main" id="topup" data-a="topup">Nuova ricarica</button></div>
+ ${xs.length ? `<div class="users"><table><thead><tr><th>Quando</th><th>Persona</th><th>Pagato</th><th>Sconto</th><th>Accreditato</th><th>Saldo dopo</th></tr></thead><tbody>${xs.map(k => `<tr class="${k.person ? '' : 'off'}"><td>${when(k.at)}</td><td>${k.person ? `<button class="link" data-a="card" data-id="${k.person}">${esc(k.who)}</button>` : 'Persona eliminata'}</td><td>${eur(k.paid)}</td><td>${k.bonus ? `${eur(k.bonus)} (${pctText(k.pct)})` : ''}</td><td>${eur(k.amount)}</td><td>${k.person ? `<b>${eur(k.balance)}</b>` : ''}</td></tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
+    : `<div class="closed"><h3>${q ? 'Nessuna ricarica trovata' : 'Nessuna ricarica'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Qui compaiono le ricariche dei conti, con il saldo di ogni persona.'}</p></div>`}`;
+}
+const catOf = p => p.card ? 'socio' : 'esterno';
+/** Importo scritto nella finestra di ricarica, in centesimi; 0 se manca o non è valido. */
+const topPaid = () => { const n = Math.round(+D.amount * 100); return n >= 1 && n <= 1e6 ? n : 0; };
+const topWho = p => p ? '' : 'Se non c’è, aggiungila con il +.';
+/** Il conto come una carta: di chi è, categoria e saldo, sopra le linee di un campo. acts = pulsanti. */
+const wallet = (p, acts = '') => `<div class="wallet${p ? '' : ' off'}"><svg class="lines" viewBox="112 8 200 154" preserveAspectRatio="xMinYMid slice" aria-hidden="true"><path d="M120 18H306V152H120ZM120 40H306M120 130H306M168 40V130M168 85H258M258 40V130M213 6V164"/></svg>
+ <div class="top"><span>Conto crediti</span>${p ? `<span class="cat${p.card ? ' soc' : ''}">${p.card ? 'Socio' : 'Frequentatore'}</span>` : ''}</div>
+ <div class="bal"><small>Saldo</small><b>${p ? eur(p.credit) : '- €'}</b></div>
+ <div class="bot"><span>${p ? esc(p.surname + ' ' + p.name) : 'Scegli la persona'}</span>${acts && `<div class="row">${acts}</div>`}</div></div>`;
+/** Un taglio, con sotto lo sconto che spetta alla persona scelta. */
+const cutText = n => { const p = D.f.person, b = p ? R.creditBonus(S.cfg, catOf(p), n) : 0; return eur(n) + (b ? `<small>+ ${eur(b)}</small>` : ''); };
+function topSum() {
+  const p = D.f.person, paid = topPaid(), pct = p ? R.creditPct(S.cfg, catOf(p)) : 0, bonus = p ? R.creditBonus(S.cfg, catOf(p), paid) : 0;
+  if (!p || !paid) return p ? 'Scegli un importo.' : 'Scegli la persona e l’importo.';
+  const none = S.cfg.credit.pct && !pct ? 'Nessuno sconto: spetta solo ai soci.' : 'Nessuno sconto.';
+  return `<b>${eur(paid + bonus)}</b> sul conto<br>${bonus ? `${eur(paid)} pagati + ${eur(bonus)} di sconto (${pctText(pct)}).` : none} Il saldo diventa ${eur(p.credit + paid + bonus)}.`;
+}
+const topText = () => 'Incassa' + (topPaid() ? ' ' + eur(topPaid()) : '');
+/** Aggiorna i conti senza ridisegnare la casella in cui si sta scrivendo. */
+function showTop() {
+  $('#r-who').textContent = topWho(D.f.person); $('#r-card').innerHTML = wallet(D.f.person); $('#r-sum').innerHTML = topSum(); $('#rerr').textContent = '';
+  const b = $('#r-ok'); b.textContent = topText(); b.disabled = !D.f.person || !topPaid();
+  for (const x of dlg.querySelectorAll('.cuts button')) { x.setAttribute('aria-pressed', +x.dataset.v === topPaid()); x.innerHTML = cutText(+x.dataset.v); }
+}
+function openTop(p) {
+  D = { k: 'topup', list: [], sel: -1, amount: '', f: { person: p ?? null, name: p ? p.surname + ' ' + p.name : '', phone: '' } };
+  show(); if (!p && matchMedia('(pointer:fine)').matches) $('#r-name').focus();
+}
+
 /** Una nuova tessera parte da oggi, o dal giorno dopo la scadenza di quella che ha già. */
 const cardStart = p => p?.card_last ? add(p.card_last, 1) : today();
 async function openSell(p) {
@@ -315,7 +362,7 @@ function showCf() {
 // ---------- ricerca del luogo di nascita ----------
 let placeN = 0, placeT;
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ det: '#pl-' + D.at, form: '#f-name', sell: '#s-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find' }[D.k]);
+const box = () => $({ det: '#pl-' + D.at, form: '#f-name', sell: '#s-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name' }[D.k]);
 /** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l) return;
@@ -345,7 +392,7 @@ function chooseBooker(p) {
   if (D.k === 'user') {
     const u = D.u; D.f.name = p.surname + ' ' + p.name;
     Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
-  } else if (D.k === 'till') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name });
+  } else if (D.k === 'till' || D.k === 'topup') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name });
   else if (D.k === 'sell') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
   else Object.assign(D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
   D.list = []; D.sel = -1;
@@ -464,7 +511,7 @@ function vDlg() {
   }
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
-    return `<h2 id="dt">${esc(D.title)}</h2><div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div><div class="f">
+    return `<h2 id="dt">${esc(D.title)}</h2><div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>${p.id ? wallet(p, '<button data-a="person-moves">Movimenti</button><button class="go" data-a="person-topup">Ricarica</button>') : ''}<div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
   ${t('birth', 'Data di nascita', `type="date" min="1900-01-01" max="${today()}"`)}
@@ -474,7 +521,7 @@ function vDlg() {
   ${t('address', 'Residenza: via e numero civico', 'data-w maxlength="120"')}
   <div class="w town">${t('cap', 'CAP', 'maxlength="12"')}${t('city', 'Comune', 'maxlength="80"')}${t('prov', 'Prov.', 'maxlength="2" autocapitalize="characters" class="up"')}</div>
   ${t('phone', 'Telefono', 'type="tel" maxlength="25"')}${t('email', 'Email', 'type="email" maxlength="120" autocapitalize="none" spellcheck="false"')}</div>
-  ${D.sure ? '<p class="mut" style="margin-bottom:10px">Le sue prenotazioni restano nel calendario, con il nome.' + (p.card_last ? ` <b>Ha una tessera fino al ${itD(p.card_last)}</b>: l’incasso resta, ma non si saprà più di chi era.` : '') + '</p>' : ''}<p id="perr" class="err" role="alert"></p>
+  ${D.sure ? '<p class="mut" style="margin-bottom:10px">Le sue prenotazioni restano nel calendario, con il nome.' + (p.card_last ? ` <b>Ha una tessera fino al ${itD(p.card_last)}</b>: l’incasso resta, ma non si saprà più di chi era.` : '') + (p.credit ? ` <b>Ha ${eur(p.credit)} sul conto crediti</b>: il credito va perso, gli incassi restano.` : '') + '</p>' : ''}<p id="perr" class="err" role="alert"></p>
   <div class="row"><button class="main" data-a="person-save">Salva</button>${close}${p.id ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
   }
   if (D.k === 'quick') {
@@ -492,6 +539,15 @@ function vDlg() {
     return `${who}${buyer}<div class="combo find-art"><label for="a-find">Aggiungi un articolo</label><input id="a-find" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" placeholder="Scegli dall’elenco o scrivi per cercare">${list('art')}</div>
   <div class="shop">${some.map(a => `<div><span>${esc(a.name)}<br><span class="mut small">${eur(a.price)}</span></span><button data-a="qty" data-id="${a.id}" data-v="-1" id="s-less-${a.id}" aria-label="Uno in meno: ${esc(a.name)}">−</button><output>${D.n[a.id]}</output><button data-a="qty" data-id="${a.id}" data-v="1" id="s-more-${a.id}" aria-label="Uno in più: ${esc(a.name)}">+</button></div>`).join('') || '<p class="mut">Nessun articolo scelto.</p>'}</div>
   <p id="aerr" class="err" role="alert"></p><div class="row"><button class="main" id="s-ok" data-a="${till ? 'till-ok' : 'shop-ok'}" ${shopSum() ? '' : 'disabled'}>${shopText()}</button>${till ? close : '<button data-a="shop-back">Indietro</button>'}</div>`;
+  }
+  if (D.k === 'topup') {
+    const { f } = D, paid = topPaid();
+    return `<h2 id="dt">Ricarica il conto</h2><div id="r-card">${wallet(f.person)}</div>
+  <div class="combo buyer"><label for="r-name">Persona</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="r-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="r-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="r-who" class="mut small">${topWho(f.person)}</p>
+  <div class="cuts" role="group" aria-label="Importo della ricarica">${R.TOPUPS.map(n => `<button id="r-cut-${n}" data-a="cut" data-v="${n}" ${on(n === paid)}>${cutText(n)}</button>`).join('')}</div>
+  <label class="other">Oppure scrivi l’importo €<input id="r-amount" type="number" min="0.01" max="10000" step="0.01" inputmode="decimal" autocomplete="off" value="${esc(D.amount)}"></label>
+  <p class="tot" id="r-sum" aria-live="polite">${topSum()}</p><p id="rerr" class="err" role="alert"></p>
+  <div class="row"><button class="main" id="r-ok" data-a="topup-ok" ${f.person && paid ? '' : 'disabled'}>${topText()}</button>${close}</div>`;
   }
   if (D.k === 'article') {
     const t = D.t;
@@ -584,7 +640,7 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['people', 'cards', 'shop'].includes(U.tab) || ['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); },
+  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['people', 'cards', 'shop', 'credit'].includes(U.tab) || ['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
   async conf(e) { U.conf = e.v; badCo = {}; if (['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
@@ -643,6 +699,31 @@ const ACT = {
     if (D === d) hide();
     toast(`Venduto: incassati ${eur(r.sale.total)}, ${firm(r.sale.company)}.`);
     await refresh(); $('#till')?.focus();
+  },
+  topup: () => openTop(),
+  async 'person-topup'() {
+    if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
+    openTop((await get('/api/people/' + D.p.id)).person);
+  },
+  /** Le ricariche di questa persona, nella pagina del conto crediti. */
+  async 'person-moves'() {
+    if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
+    U.credit = D.p.surname + ' ' + D.p.name; U.tab = 'credit'; hide(); await refresh();
+  },
+  cut(e) { D.amount = String(e.v / 100); $('#r-amount').value = D.amount; showTop(); },
+  async 'topup-ok'() {
+    const d = D, p = d.f.person, paid = topPaid(), q = { person: p.id, paid, bonus: R.creditBonus(S.cfg, catOf(p), paid) }, sig = JSON.stringify(q);
+    if (d.sig !== sig) { d.sig = sig; d.key = crypto.randomUUID(); } // riprovando la stessa ricarica non se ne registra un'altra
+    let r; try { r = await post('/api/credits', { ...q, key: d.key }); }
+    catch (e) {
+      // Sconto o categoria cambiati nel frattempo: si mostrano quelli di adesso.
+      if (e.status === 409) { await load().catch(() => {}); const x = await get('/api/people/' + p.id).catch(() => null); if (D === d) { if (x) d.f.person = x.person; show(); } }
+      if (D !== d || !$('#rerr')) throw e;
+      $('#rerr').textContent = e.message; return;
+    }
+    if (D === d) hide();
+    toast(`Incassati ${eur(r.credit.paid)}, ${firm(r.credit.company)}. Conto di ${d.f.name}: ${eur(r.balance)}.`);
+    await refresh(); $('#topup')?.focus();
   },
   async unsell(e) {
     const old = cur(), i = +e.i, k = +e.k, { b } = await post(at(old) + '/unsell', { rev: old.rev, i, k });
@@ -858,7 +939,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'article'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'article'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 // Esc nell'inserimento veloce e nella vendita torna alla prenotazione, senza perderla.
@@ -886,6 +967,9 @@ document.addEventListener('input', e => {
   if (t.id === 's-name') { D.f.name = t.value; D.f.person = null; $('#s-who').textContent = sellWho(null); searchBooker(); }
   if (['t-name', 't-price', 't-expires'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'b-name') { listAt('who'); D.f.name = t.value; D.f.person = null; D.sel = -1; $('#b-who').textContent = buyerText(null); searchBooker(); }
+  if (t.id === 'r-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; showTop(); searchBooker(); }
+  if (t.id === 'r-amount') { D.amount = t.value; showTop(); }
+  if (t.id === 'rfind') { U.credit = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 'sfind') { U.sale = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 'a-find') listArticles();
   if (['a-name', 'a-price'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
@@ -906,7 +990,7 @@ dlg.addEventListener('click', e => { if (e.target.id !== 'a-find') return; if (D
 dlg.addEventListener('keydown', e => { if (e.target.id === 'a-find' && e.key === 'ArrowDown' && !D.list.length) listArticles(); });
 dlg.addEventListener('focusin', e => { if (e.target.dataset?.pl) e.target.select(); });
 dlg.addEventListener('keydown', e => {
-  if (!(['p-place', 'f-name', 's-name', 'u-person', 'a-find', 'b-name'].includes(e.target.id) || e.target.dataset.pl) || !D.list?.length) return;
+  if (!(['p-place', 'f-name', 's-name', 'u-person', 'a-find', 'b-name', 'r-name'].includes(e.target.id) || e.target.dataset.pl) || !D.list?.length) return;
   if (['form', 'det'].includes(D.k) && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito
   const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showList(); }
@@ -917,7 +1001,7 @@ dlg.addEventListener('keydown', e => {
 dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list, .pl [data-a=quick]')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
@@ -934,7 +1018,7 @@ document.addEventListener('change', e => {
   } else if (t.dataset.co) { const { co, k } = t.dataset, v = t.value; act(() => saveCompany(co, k, v)); }
   else if (t.dataset.logo) { const f = t.files[0]; t.value = ''; if (f) act(() => saveLogo(t.dataset.logo, f)); }
   else if (t.dataset.cfg) {
-    const k = t.dataset.cfg, v = /^(name|courts\.)/.test(k) ? t.value : k.endsWith('.ext') ? t.value === 'true' : t.value === '' ? NaN : +t.value;
+    const k = t.dataset.cfg, v = /^(name|courts\.|credit\.who)/.test(k) ? t.value : k.endsWith('.ext') ? t.value === 'true' : t.value === '' ? NaN : +t.value;
     act(() => saveCfg(k, v).catch(x => { draw(); throw x; }));
   }
 });

@@ -647,9 +647,47 @@ test('Proshop: articoli venduti senza prenotazione, incassati subito dall’azie
   assert.equal((await list('')).length, 3); assert.deepEqual(await delta(), [0, 0, 0]);
 });
 
+test('conto crediti: ricarica con lo sconto della categoria, incassato solo quanto pagato', async () => {
+  const t = R.today(), cash = async () => { const c = (await state(t, t)).cash[t] ?? {}; return [c.fiscale ?? 0, c.soci ?? 0]; };
+  let z = await cash(); const delta = async () => { const n = await cash(), d = n.map((x, i) => x - z[i]); z = n; return d; };
+  const set = (key, value, who = boss) => who('/api/config', { key, value });
+  const mk = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Credito', name })).person, socio = await mk('Socio'), altro = await mk('Altro');
+  assert.equal(socio.credit, 0);
+  const { type } = await boss('/api/card-types', { name: 'Credito', price: 0, expires: R.add(t, 9) });
+  await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 0, end: type.expires });
+  const top = (o, who = desk) => who('/api/credits', { key: crypto.randomUUID(), person: socio.id, paid: 10000, bonus: 0, ...o });
+  // All'inizio nessuno sconto; lo cambia solo il gestore.
+  assert.deepEqual((await state()).cfg.credit, { pct: 0, who: 'soci' });
+  assert.equal((await set('credit.pct', 10, desk)).status, 403);
+  for (const [k, v] of [['credit.pct', -1], ['credit.pct', 101], ['credit.pct', null], ['credit.who', 'esterno'], ['credit.x', 1]]) assert.equal((await set(k, v)).status, 400);
+  assert.equal((await set('credit.pct', 10)).status, 200);
+  assert.equal((await top({}, anna)).status, 403); assert.equal((await anna('/api/credits/search', { q: '' })).status, 403);
+  for (const x of [{ paid: 0 }, { paid: -100 }, { paid: 10.5 }, { paid: 1e6 + 1 }, { key: 'x' }, { key: undefined }, { person: null }]) assert.equal((await top({ bonus: 1000, ...x })).status, 400);
+  assert.equal((await top({ person: 999999 })).status, 409);
+  assert.equal((await top()).status, 409, 'sconto diverso da quello visto');
+  assert.deepEqual(await delta(), [0, 0]);
+  // Lo stesso invio ripetuto, anche nello stesso istante, è una ricarica sola.
+  const key = crypto.randomUUID(), same = await Promise.all([1, 2, 3].map(() => top({ key, bonus: 1000 })));
+  assert.deepEqual(same.map(r => [r.status, r.balance, r.credit.id]), Array(3).fill([200, 11000, same[0].credit.id]));
+  assert.deepEqual(await delta(), [0, 10000], 'lo sconto non è un incasso');
+  // Il frequentatore ha lo sconto solo se il gestore lo dà a tutti.
+  assert.equal((await top({ person: altro.id, bonus: 1000 })).status, 409);
+  assert.equal((await top({ person: altro.id })).balance, 10000); assert.deepEqual(await delta(), [10000, 0]);
+  await set('credit.who', 'tutti'); await set('credit.pct', 7.5);
+  assert.equal((await top({ person: altro.id, paid: 1050, bonus: 79 })).balance, 11129); assert.deepEqual(await delta(), [1050, 0]);
+  // Il saldo si vede nella scheda e dopo ogni movimento; le ricariche fatte restano com'erano.
+  assert.equal((await desk('/api/people/' + socio.id)).person.credit, 11000);
+  const list = async q => (await desk('/api/credits/search', { q })).credits.map(k => [k.who, k.paid, k.bonus, k.pct, k.balance]);
+  assert.deepEqual(await list('credito'), [['Credito Altro', 1050, 79, 7.5, 11129], ['Credito Altro', 10000, 0, 0, 10000], ['Credito Socio', 10000, 1000, 10, 11000]]);
+  assert.equal((await list('socio credito')).length, 1);
+  // Eliminando la persona gli incassi restano.
+  assert.equal((await desk(`/api/people/${altro.id}/delete`, { rev: altro.rev })).status, 200);
+  assert.deepEqual(await delta(), [0, 0]); assert.equal((await desk('/api/credits/search', { q: '' })).total, 3);
+});
+
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
-  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id; DROP TABLE sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
+  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id; DROP TABLE credit_moves, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);
