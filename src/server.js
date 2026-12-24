@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { connect, migrate } from './db.js';
 import * as A from './auth.js';
 import { routes, Fail } from './api.js';
+import { LOGO_MAX } from '../public/company.js';
 
 const PUB = new URL('../public/', import.meta.url);
 const MIME = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' };
@@ -19,9 +20,9 @@ const table = Object.entries(routes).map(([k, [roles, fn]]) => {
   return { method, re: new RegExp('^' + path.replace(':id', '(\\d{1,9})') + '$'), roles, fn };
 });
 
-async function readBody(req) {
+async function readBody(req, max) {
   let n = 0; const parts = [];
-  for await (const p of req) { if ((n += p.length) > 32768) throw new Fail(413, 'Richiesta troppo grande.'); parts.push(p); }
+  for await (const p of req) { if ((n += p.length) > max) throw new Fail(413, 'Richiesta troppo grande.'); parts.push(p); }
   let q;
   try { q = JSON.parse(Buffer.concat(parts).toString() || '{}'); } catch { throw new Fail(400, 'Richiesta non valida.'); }
   if (!q || typeof q !== 'object' || Array.isArray(q)) throw new Fail(400, 'Richiesta non valida.');
@@ -48,7 +49,7 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
     const token = /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
     // Una pagina di un altro sito non può inviare questa intestazione a nome dell'utente.
     if (req.method === 'POST' && req.headers['x-app'] !== '1') throw new Fail(403, 'Richiesta non consentita.');
-    const q = req.method === 'POST' ? await readBody(req) : Object.fromEntries(url.searchParams);
+    const q = req.method === 'POST' ? await readBody(req, url.pathname === '/api/companies/logo' ? LOGO_MAX * 1.4 : 32768) : Object.fromEntries(url.searchParams);
     const at = req.method + ' ' + url.pathname;
     if (at === 'POST /api/login') return login(req, q);
     if (at === 'POST /api/logout') { if (token) await A.closeSession(pool, token); return { cookie: '' }; }
@@ -76,6 +77,11 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
       if (url.pathname === '/healthz') return send(200, { ok: true }); // senza database: i controlli continui dell'hosting lo terrebbero sempre acceso
       if (url.pathname.startsWith('/api/')) {
         const { cookie, ...out } = await api(req, url);
+        if (out.file) {
+          // L'indirizzo contiene la versione: la copia nel browser resta valida finché l'immagine non cambia.
+          res.writeHead(200, { 'Content-Type': out.file.type, 'Cache-Control': 'private, max-age=31536000, immutable' });
+          return res.end(out.file.body);
+        }
         if (cookie !== undefined) res.setHeader('Set-Cookie', A.cookie(cookie, secure));
         return send(200, out);
       }

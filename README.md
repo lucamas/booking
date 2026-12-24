@@ -7,7 +7,7 @@ Le prenotazioni stanno in un unico database, quindi tutti vedono lo stesso calen
 
 | Ruolo | Può |
 |---|---|
-| Gestore | Tutto, compresi orari, tariffe, tipi di tessera e accessi del personale |
+| Gestore | Tutto, compresi orari, tariffe, dati delle due aziende, tipi di tessera e accessi del personale |
 | Segreteria | Prenotare, spostare, annullare, incassare, segnare le lezioni pagate, vedere il riepilogo, tenere l'anagrafica delle persone e scegliere da lì chi prenota, vendere le tessere, creare gli accessi dei giocatori |
 | Giocatore | Vedere gli orari liberi, prenotare e disdire le proprie prenotazioni |
 
@@ -57,9 +57,10 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 ## Com'è fatto
 
 - `public/rules.js`: campi, durate, prezzi e quote. Lo usano sia il server sia le pagine.
-- `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Persone, Tessere e Configurazione, che contiene riepilogo, orari, tariffe, nomi, tipi di tessera e accessi. Da Accessi la segreteria cambia anche la propria password; il giocatore, che non ha l'ingranaggio, la cambia dalla banda blu.
+- `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Persone, Tessere e Configurazione, che contiene riepilogo, orari, tariffe, nomi, aziende, tipi di tessera e accessi. Da Accessi la segreteria cambia anche la propria password; il giocatore, che non ha l'ingranaggio, la cambia dalla banda blu.
 - Nel calendario il nome di un campo mostra solo i campi di quello sport, la × nell'angolo li mostra di nuovo tutti. I campi tennis e calcio a 5 filtrano il calcio a 5.
 - `public/cf.js`: calcolo e controllo del codice fiscale, omocodia compresa.
+- `public/company.js`: caselle e controlli delle due aziende del circolo, quella fiscale (attività dei frequentatori) e quella non fiscale (attività dei soci). I dati e il logo, sempre PNG, stanno nella tabella `companies`; per ora non sono collegati agli incassi.
 - `src/luoghi.json`: comuni, anche soppressi, e Stati esteri con il loro codice. Si aggiorna con `tools/luoghi.mjs`, di solito una volta l'anno.
   Dati da [python-codicefiscale](https://github.com/fabiocaccamo/python-codicefiscale), licenza MIT, copyright Fabio Caccamo.
 - `src/api.js`: le operazioni, con i permessi di ogni ruolo.

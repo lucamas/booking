@@ -4,6 +4,7 @@ import { connect, migrate } from '../src/db.js';
 import { createApp, firstUser } from '../src/server.js';
 import * as R from '../public/rules.js';
 import * as CF from '../public/cf.js';
+import * as CO from '../public/company.js';
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/test/.test(new URL(url).pathname)) throw new Error('Imposta TEST_DATABASE_URL su un database con "test" nel nome: i test lo svuotano.');
@@ -470,6 +471,39 @@ test('accesso collegato: la tariffa del giocatore segue la tessera della sua sch
   assert.deepEqual((await rita('/api/play?v=' + v2)).mycards, []);
   assert.equal((await rita('/api/play', { ...f, start: 720, cat: 'socio' })).b.price, 1400);
   assert.equal((await desk(`/api/memberships/${card.id}/cancel`, {})).status, 200);
+});
+
+test('aziende: controlli su partita IVA, IBAN e altri codici', () => {
+  const ok = { vat: ['IT 0074 3110157', '00743110157'], cf: ['00743110157', '00743110157'], iban: ['it60 X054 2811 1010 0000 0123 456', 'IT60X0542811101000000123456'],
+    sdi: ['abc1234', 'ABC1234'], rea: ['bg 123456', 'BG-123456'], prov: ['bg', 'BG'], web: ['www.circolo.it', 'www.circolo.it'] };
+  for (const [k, x] of Object.entries(ok)) assert.deepEqual(CO.read(k, x[0]), { v: x[1] }, k);
+  for (const [k, v] of [['vat', '00743110158'], ['vat', '00000000000'], ['cf', 'RSSMRA80A01H501X'], ['iban', 'IT60X0542811101000000123457'], ['sdi', '12345'], ['cap', '2412'],
+    ['web', 'javascript:alert(1)'], ['pec', 'x@'], ['regime', 'Inventato'], ['name', 'x'.repeat(121)], ['__proto__', 'x'], ['altro', 'x'], ['name', 1]]) assert.ok(CO.read(k, v).error, k + ' ' + v);
+  for (const k of Object.keys(CO.FIELDS)) assert.deepEqual(CO.read(k, '  '), { v: '' }, 'si può lasciare vuoto: ' + k);
+});
+
+test('aziende: due, solo per il gestore, una casella alla volta, con il logo', async () => {
+  const list = async () => Object.fromEntries((await boss('/api/companies')).companies.map(c => [c.id, c]));
+  assert.deepEqual(Object.keys(await list()), ['fiscale', 'soci']);
+  for (const c of [desk, anna]) for (const [p, b] of [['/api/companies'], ['/api/companies', { id: 'soci', key: 'name', value: 'x' }], ['/api/companies/logo?id=soci'], ['/api/companies/logo', { id: 'soci' }]])
+    assert.equal((await c(p, b)).status, 403);
+  // Due salvataggi insieme su caselle diverse restano entrambi.
+  await Promise.all([boss('/api/companies', { id: 'soci', key: 'name', value: ' ASD  Prova ' }), boss('/api/companies', { id: 'soci', key: 'cf', value: '00743110157' })]);
+  assert.equal((await boss('/api/companies', { id: 'soci', key: 'vat', value: '123' })).status, 400);
+  assert.equal((await boss('/api/companies', { id: 'terza', key: 'name', value: 'x' })).status, 400);
+  assert.deepEqual((await list()).soci.data, { name: 'ASD Prova', cf: '00743110157' });
+  assert.deepEqual((await list()).fiscale.data, {});
+
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(200000, 7)]), send = b => boss('/api/companies/logo', { id: 'soci', png: b.toString('base64') });
+  assert.equal((await send(Buffer.from('<svg/>'))).status, 400);
+  assert.equal((await send(Buffer.concat([png, Buffer.alloc(CO.LOGO_MAX - png.length + 1)]))).status, 400);
+  const { company } = await send(png); assert.ok(company.logo);
+  const get = () => fetch(base + '/api/companies/logo?id=soci', { headers: { cookie: boss.cookie() } }), r = await get();
+  assert.equal(r.headers.get('content-type'), 'image/png');
+  assert.ok(png.equals(Buffer.from(await r.arrayBuffer())));
+  assert.equal((await boss('/api/companies', { id: 'soci', key: 'name', value: 'y'.repeat(40000) })).status, 413, 'il limite più alto vale solo per il logo');
+  assert.equal((await boss('/api/companies/logo', { id: 'soci' })).company.logo, null);
+  assert.equal((await get()).status, 404);
 });
 
 test('l’aggiornamento conserva i dati già inseriti', async () => {

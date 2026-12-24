@@ -146,6 +146,15 @@ UPDATE config SET data = jsonb_build_object('wopen', data->'open', 'wclose', dat
 `, `
 -- Le lezioni non hanno tariffa né quote: si segna solo se sono state pagate.
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS paid boolean NOT NULL DEFAULT false CHECK (NOT paid OR type = 'lezione');
+`, `
+-- Le due aziende del circolo: quella fiscale (frequentatori) e quella non fiscale (soci). Il logo è sempre un PNG.
+CREATE TABLE IF NOT EXISTS companies (
+  id text PRIMARY KEY CHECK (id IN ('fiscale','soci')),
+  data jsonb NOT NULL DEFAULT '{}',
+  logo bytea,
+  logo_v text -- cambia con il logo, così il browser può tenerne una copia
+);
+INSERT INTO companies (id) VALUES ('fiscale'), ('soci') ON CONFLICT DO NOTHING;
 `];
 
 export function connect(url) {
