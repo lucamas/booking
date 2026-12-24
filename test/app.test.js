@@ -122,6 +122,28 @@ test('quote, incassi e restituzioni tornano al centesimo', async () => {
   assert.equal((await state()).b.find(x => x.id === b.id), undefined);
 });
 
+test('lezioni: si segnano pagate, senza importi negli incassi', async () => {
+  const d = R.add(D, 52), f = form({ type: 'lezione', court: 't1', sport: 'tennis', date: d, start: 600, dur: 60, name: 'Lezione Paolo' });
+  let { b: [b] } = await desk('/api/bookings', f);
+  assert.equal(R.isPaid(b), false); assert.equal(R.due(b), 0);
+  const cash = (await state(R.today(), R.today())).cash;
+  b = (await desk(`/api/bookings/${b.id}/lesson-paid`, { rev: b.rev, paid: true })).b;
+  assert.equal(R.isPaid(b), true); assert.deepEqual((await state(R.today(), R.today())).cash, cash);
+  // Resta pagata se si sposta o si ripristina, ma non può diventare una prenotazione normale.
+  const m = await desk('/api/bookings/' + b.id, { ...f, rev: b.rev, start: 660 });
+  assert.equal(m.b.paid, true);
+  assert.equal((await desk('/api/bookings/' + b.id, { ...f, rev: m.b.rev, type: 'gioco', np: 2 })).status, 409);
+  assert.equal((await desk('/api/undo', { op: m.op })).status, 200);
+  b = (await state(d, d)).b[0];
+  assert.deepEqual([b.start, b.paid], [600, true]);
+  b = (await desk(`/api/bookings/${b.id}/lesson-paid`, { rev: b.rev, paid: false })).b;
+  assert.equal(R.isPaid(b), false);
+  assert.equal((await anna(`/api/bookings/${b.id}/lesson-paid`, { rev: b.rev, paid: true })).status, 403);
+  // Vale solo per le lezioni.
+  const { b: [g] } = await desk('/api/bookings', form({ date: d }));
+  assert.equal((await desk(`/api/bookings/${g.id}/lesson-paid`, { rev: g.rev, paid: true })).status, 409);
+});
+
 test('chi ha pagato non sparisce riducendo i giocatori', async () => {
   const f = o => form({ court: 't2', sport: 'tennis', start: 480, dur: 60, np: 4, ...o });
   let { b: [b] } = await desk('/api/bookings', f());

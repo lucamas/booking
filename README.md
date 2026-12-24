@@ -8,7 +8,7 @@ Le prenotazioni stanno in un unico database, quindi tutti vedono lo stesso calen
 | Ruolo | Può |
 |---|---|
 | Gestore | Tutto, compresi orari, tariffe, tipi di tessera e accessi del personale |
-| Segreteria | Prenotare, spostare, annullare, incassare, vedere il riepilogo, tenere l'anagrafica delle persone e scegliere da lì chi prenota, vendere le tessere, creare gli accessi dei giocatori |
+| Segreteria | Prenotare, spostare, annullare, incassare, segnare le lezioni pagate, vedere il riepilogo, tenere l'anagrafica delle persone e scegliere da lì chi prenota, vendere le tessere, creare gli accessi dei giocatori |
 | Giocatore | Vedere gli orari liberi, prenotare e disdire le proprie prenotazioni |
 
 ## Avvio in locale
