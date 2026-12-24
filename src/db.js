@@ -235,6 +235,10 @@ ALTER TABLE credit_moves
 CREATE INDEX IF NOT EXISTS credit_moves_booking ON credit_moves (booking_id) WHERE booking_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS credit_moves_sale ON credit_moves (sale_id) WHERE sale_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS credit_moves_at ON credit_moves (at);
+`, `
+-- Prenotazioni continuative: anche corsi e chiusure, con il nome che si legge sul tabellone e senza importo.
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_type_check;
+ALTER TABLE bookings ADD CONSTRAINT bookings_type_check CHECK (type IN ('gioco','lezione','torneo','manutenzione','corso','chiusura'));
 `];
 
 export function connect(url) {

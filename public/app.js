@@ -80,9 +80,10 @@ function pic(sp){
 // ---------- segreteria ----------
 const GEAR = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.1l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.27-2.9l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 const ico = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-/** Le funzioni della segreteria, una per icona nella banda blu: [sezione, nome, icona]. Le prossime si aggiungono qui. */
+/** Le funzioni della segreteria, una per icona nella banda blu: [sezione, nome, icona, azione se non apre una sezione]. Le prossime si aggiungono qui. */
 const FUNCS = [
   ['cal', 'Calendario', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/>')],
+  ['series', 'Prenotazioni continuative', ico('<path d="M17 2.5l3.5 3.5L17 9.5"/><path d="M3.5 11.5V9a3 3 0 0 1 3-3h14M7 21.5L3.5 18 7 14.5"/><path d="M20.5 12.5V15a3 3 0 0 1-3 3h-14"/>'), 'series'],
   ['people', 'Persone', ico('<circle cx="9" cy="8" r="3.8"/><path d="M2 20.5c0-3.9 3.1-6.3 7-6.3s7 2.4 7 6.3M16 4.5a3.8 3.8 0 0 1 0 7M18.3 14.8c2.3.8 3.7 2.8 3.7 5.7"/>')],
   ['cards', 'Tessere', ico('<rect x="2" y="5" width="20" height="14" rx="2.5"/><circle cx="8" cy="10.6" r="2"/><path d="M4.8 16c.4-1.6 1.6-2.4 3.2-2.4s2.8.8 3.2 2.4M14.5 10h4.5M14.5 14h4.5"/>')],
   ['shop', 'Proshop', ico('<path d="M5 8h14l1.2 12.5H3.8z"/><path d="M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11"/>')],
@@ -91,9 +92,9 @@ const FUNCS = [
 ];
 function nav() {
   if (!staff() || ME.must_change || !S.cfg) return '';
-  return FUNCS.map(([k, l, i]) => {
+  return FUNCS.map(([k, l, i, a = 'tab']) => {
     const todo = k === 'conf' && boss() && !S.cfg.checked, t = l + (todo ? ': tariffe da controllare' : '');
-    return `<button class="ic${todo ? ' todo' : ''}" id="nav-${k}" data-a="tab" data-v="${k}"${U.tab === k ? ' aria-current="page"' : ''} aria-label="${t}" title="${t}">${i}</button>`;
+    return `<button class="ic${todo ? ' todo' : ''}" id="nav-${k}" data-a="${a}" data-v="${k}"${U.tab === k ? ' aria-current="page"' : ''} aria-label="${t}" title="${t}">${i}</button>`;
   }).join('');
 }
 const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, shop: vShop, credit: vCredits, conf: vConf })[U.tab]();
@@ -121,8 +122,8 @@ function vCal() {
       h += `<button class="slot" style="top:${px(t - A)}px;height:${px(R.SLOT)}px" data-a="slot" data-c="${c.id}" data-t="${t}" aria-label="Prenota ${cn(c.id)} alle ${hm(t)}">+ ${hm(t)}</button>`;
     for (const b of bs.filter(b => b.court === c.id)) {
       const d = due(b), r = refund(b), sub = b.type === 'gioco' ? (b.st === 'assente' ? 'Non presentati' : d ? 'Da pagare ' + eur(d) : r ? 'Da rendere ' + eur(r) : 'Pagato') : b.type === 'lezione' ? (b.paid ? 'Lezione pagata' : 'Lezione da pagare') : TYPES[b.type];
-      const hit = q && b.name.toLowerCase().includes(q), color = b.type === 'gioco' ? b.sport : b.type === 'lezione' ? 'lezione' : 'grey';
-      h += `<button class="bk ${b.type}${isPaid(b) ? ' paid' : ''}${q ? (hit ? ' hit' : ' dim') : ''}" style="--c:var(--${color});top:${px(b.start - A) + 1}px;height:${px(b.dur) - 2}px" data-a="open" data-id="${b.id}" aria-label="${esc(`${b.name}, ${SPORTS[b.sport].n}, ${S.cfg.courts[c.id]}, dalle ${hm(b.start)} alle ${hm(b.start + b.dur)}, ${sub}`)}"><b>${esc(b.name)}</b><span>${sub}</span>${b.dur >= 60 ? `<span>${hm(b.start)}-${hm(b.start + b.dur)}${c.sp[1] ? ' ' + SPORTS[b.sport].n : ''}</span>` : ''}</button>`;
+      const hit = q && b.name.toLowerCase().includes(q), color = b.type === 'gioco' ? b.sport : ['lezione', 'corso'].includes(b.type) ? b.type : 'grey';
+      h += `<button class="bk ${b.type}${isPaid(b) ? ' paid' : ''}${q ? (hit ? ' hit' : ' dim') : ''}" style="--c:var(--${color});top:${px(b.start - A) + 1}px;height:${px(b.dur) - 2}px" data-a="open" data-id="${b.id}" aria-label="${esc(`${b.name}, ${SPORTS[b.sport].n}, ${S.cfg.courts[c.id]}, dalle ${hm(b.start)} alle ${hm(b.start + b.dur)}, ${sub}`)}"><b>${esc(b.name)}</b><span>${sub}</span>${b.dur >= 60 ? `<span>${hm(b.start)}-${hm(b.start + b.dur)}${c.sp[1] && b.type !== 'chiusura' ? ' ' + SPORTS[b.sport].n : ''}</span>` : ''}</button>`;
     }
     if (U.date === now.date && now.min >= A && now.min < Z) h += `<div class="now" style="top:${px(now.min - A)}px"></div>`;
     h += '</div>';
@@ -137,7 +138,7 @@ function vSum() {
   const bands = [[0, 780], [780, 1080], [1080, 1440], [0, 1440]];
   /** Minuti tra x e y dentro la fascia e dentro l'orario di apertura di quel giorno. */
   const inside = (d, [a, z], x = 0, y = 1440) => { const h = R.hours(C, d); return Math.max(0, Math.min(z, h.close, y) - Math.max(a, h.open, x)); };
-  const occ = (c, k) => { const av = openDays.reduce((s, d) => s + inside(d, k), 0) * (c ? 1 : COURTS.length); if (!av) return null; return Math.round(100 * bs.filter(b => live(b) && b.type !== 'manutenzione' && (!c || b.court === c) && !C.closed.includes(b.date)).reduce((s, b) => s + inside(b.date, k, b.start, b.start + b.dur), 0) / av); };
+  const occ = (c, k) => { const av = openDays.reduce((s, d) => s + inside(d, k), 0) * (c ? 1 : COURTS.length); if (!av) return null; return Math.round(100 * bs.filter(b => live(b) && !['manutenzione', 'chiusura'].includes(b.type) && (!c || b.court === c) && !C.closed.includes(b.date)).reduce((s, b) => s + inside(b.date, k, b.start, b.start + b.dur), 0) / av); };
   const all = occ(null, bands[3]), row = b => `<button class="due" data-a="open" data-id="${b.id}"><span>${esc(b.name)}<br><span class="mut small">${fmt(b.date, { weekday: 'short', day: 'numeric', month: 'short' })}, ${hm(b.start)}, ${cn(b.court)}${({ tardiva: ', disdetta tardiva', assente: ', non presentati', annullata: ', annullata' })[b.st] || ''}</span></span><b>${eur(due(b) || refund(b))}</b></button>`;
   const dl = g.filter(due).sort((a, b) => (b.st !== 'ok') - (a.st !== 'ok') || a.date.localeCompare(b.date) || a.start - b.start), rl = g.filter(refund);
   const cell = (c, b) => { const v = occ(c, b); return v === null ? '<td>-</td>' : `<td class="h" style="--p:${v}">${v}%</td>`; };
@@ -372,7 +373,7 @@ function showCf() {
 // ---------- ricerca del luogo di nascita ----------
 let placeN = 0, placeT;
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ det: '#pl-' + D.at, form: '#f-name', sell: '#s-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name' }[D.k]);
+const box = () => $({ det: '#pl-' + D.at, form: '#f-name', series: '#g-name', sell: '#s-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name' }[D.k]);
 /** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l) return;
@@ -479,7 +480,7 @@ function vDlg() {
     const durs = [...new Set([...Array(16).keys()].map(i => 30 * (i + 1)).filter(d => d >= lo).concat(f.dur))].sort((a, b) => a - b).map(d => [d, d + ' minuti']);
     const k = D.chk, o = f.old, same = o && ['type', 'sport', 'cat', 'dur', 'start'].every(x => o[x] === f[x]) && R.isDouble(o.sport, o.pl.length) === R.isDouble(f.sport, f.np), pr = same ? o.price : R.price(C, f.sport, f.cat, f.start, f.dur, f.np, o?.light_set);
     return `<h2 id="dt">${f.id ? 'Modifica o sposta' : 'Nuova prenotazione'}</h2><div class="f">
-  <label>Tipo<select id="f-type">${opts(Object.entries(TYPES), f.type)}</select></label>
+  <label>Tipo<select id="f-type">${opts(Object.entries(TYPES).filter(([t]) => !['corso', 'chiusura'].includes(t) || f.old?.type === t), f.type)}</select></label>
   <label>Campo<select id="f-court">${opts(COURTS.map(c => [c.id, C.courts[c.id]]), f.court)}</select></label>
   ${c.sp[1] ? `<label class="w">Sport<select id="f-sport">${opts(c.sp.map(s => [s, SPORTS[s].n]), f.sport)}</select></label>` : ''}
   <label>Giorno<input type="date" id="f-date" value="${f.date}"></label><label>Inizio<select id="f-start">${opts(starts, f.start)}</select></label>
@@ -490,16 +491,18 @@ function vDlg() {
   <p id="ferr" class="${k.err ? 'err' : 'mut'}" role="alert" style="margin-bottom:14px">${esc(k.msg)}</p>
   <div class="row"><button class="main" data-a="save" ${k.dates.length ? '' : 'disabled'}>${f.id ? 'Salva' : k.dates.length > 1 ? `Prenota ${k.dates.length} date` : 'Prenota'}</button>${close}</div>`;
   }
+  if (D.k === 'series') return D.rows ? vSeriesList() : vSeries();
   if (D.k === 'det') {
     const b = cur(); if (!b) return null;
-    const q = shares(b);
-    return `<h2 id="dt">${esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono <a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione fissa settimanale' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: resta' + (refund(b) ? 'no quote da restituire' : 'no articoli da pagare') + '.</span>' })[b.st] || ''}</p>
+    // Gli altri campi della stessa serie cadono negli stessi giorni: basta guardare quelli già caricati.
+    const q = shares(b), wide = b.series && S.b.some(x => x.series === b.series && x.court !== b.court && live(x));
+    return `<h2 id="dt">${esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono <a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione continuativa' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: resta' + (refund(b) ? 'no quote da restituire' : 'no articoli da pagare') + '.</span>' })[b.st] || ''}</p>
   ${q.length ? `<div class="pl sum"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) + (due(b) < R.total(b) ? ` <span class="mut">su ${eur(R.total(b))}</span>` : '') : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(R.total(b))}</h3>${due(b) ? `<div class="cash">${vPay(b, 'all', 'Tutte le quote')}</div>` : ''}</div>${b.pl.map((p, i) => { const who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i], sum = eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid); return `<div class="pl"><div class="combo addp"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato'}, cerca in anagrafica o scrivi un nome" value="${who}">${live(b) ? `<button type="button" data-a="shop" data-i="${i}" id="shop-${i}" aria-label="Vendi articoli a ${who}, posto ${i + 1}" title="Vendi articoli">${CART}</button>` : ''}</div><div class="cash">${!ok && !over ? vPay(b, i, `${who}, posto ${i + 1}`) + (p.cr ? `<button class="back" data-a="pay" data-i="${i}" data-v="off" aria-label="Rimetti ${eur(p.cr)} sul conto crediti, posto ${i + 1}" title="Rimetti sul conto crediti">già ${eur(p.cr)} dal conto <span aria-hidden="true">×</span></button>` : '')
       : `<button data-a="pay" data-i="${i}" data-v="off" id="pay-${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? `da rendere ${sum}, segna come restituito` : `pagato ${sum}, segna come non pagato`}"><span>${over ? 'Da rendere ' + sum : q[i] || b.st !== 'annullata' ? 'Pagato ' + sum : 'A posto'}${p.cr ? `<small>${p.cr < p.paid ? eur(p.cr) + ' ' : ''}con il conto crediti</small>` : ''}</span></button>`}</div>${p.art ? `<div class="art">${p.art.map((x, k) => `<button data-a="unsell" data-i="${i}" data-k="${k}" aria-label="Togli ${x.q > 1 ? 'uno: ' : ''}${esc(x.n)} dal conto di ${who}" title="Togli dal conto">${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}, ${eur(x.c * x.q)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : ''}</div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
   ${q.length && b.st !== 'annullata' ? vLight(b) : ''}
   ${b.type === 'lezione' ? `<div class="row lesson"><h3>Pagamento della lezione</h3><button data-a="lesson" ${on(b.paid)} aria-label="${b.paid ? 'Pagata, segna come non pagata' : 'Da pagare, segna come pagata'}">${b.paid ? 'Pagata' : 'Da pagare'}</button></div>` : ''}
   <div class="acts">${live(b) ? `<button class="main" data-a="edit">${MOVE}Modifica o sposta</button><button class="danger" data-a="del">${BIN}Annulla ${b.series ? 'solo questa' : 'prenotazione'}</button>` : b.st === 'tardiva' ? `<button class="danger" data-a="del">${BIN}Non far pagare la quota</button>` : ''}<button data-a="x">${CROSS}Chiudi</button></div>
-  ${live(b) && b.series ? '<button class="danger all" data-a="delall">Annulla questa e le successive</button>' : ''}
+  ${live(b) && b.series ? `<button class="danger all" data-a="delall" data-v="${wide ? 'court' : ''}">Annulla questa e le successive${wide ? ', solo ' + cn(b.court) : ''}</button>${wide ? '<button class="danger all" data-a="delall">Annulla questa e le successive, tutti i campi</button>' : ''}` : ''}
   ${live(b) ? '<p class="mut small" style="margin-top:12px">Per spostarla puoi anche trascinarla nel calendario. Dal telefono tienila premuta, poi trascina.</p>' : ''}
   <details data-log="${b.id}"><summary>Chi l’ha modificata</summary><ul class="log"><li>Caricamento…</li></ul></details>`;
   }
@@ -605,9 +608,9 @@ const pwForm = () => `<form class="login" style="margin:16px 0 0;max-width:none"
  <p class="err" role="alert"></p><div class="row"><button class="main">Salva la nuova password</button>${D ? '<button type="button" data-a="x">Chiudi</button>' : ''}</div></form>`;
 const cur = () => S.b.find(b => String(b.id) === String(D.id));
 
-/** Chiede al server se le date scelte sono libere, anche fuori dal periodo già caricato. Le ricorrenti (weeks > 1) avranno una finestra loro. */
+/** Chiede al server se il campo è libero, anche fuori dal periodo già caricato. */
 async function check() {
-  const d = D, f = d.f, C = S.cfg, me = d.n = (d.n || 0) + 1, sh = k => fmt(k, { day: 'numeric', month: 'short' });
+  const d = D, f = d.f, C = S.cfg, me = d.n = (d.n || 0) + 1;
   const set = c => { d.chk = { dates: [], ...c }; if (D === d) show(); };
   if (!f.date) return set({ err: 1, msg: 'Scegli il giorno.' });
   if (f.type === 'gioco' && f.dur < C.sp[f.sport].dur) f.dur = C.sp[f.sport].dur;
@@ -615,14 +618,44 @@ async function check() {
   set({ msg: 'Controllo se il campo è libero…' });
   let r; try { r = await post('/api/check', f); } catch (e) { return d.n === me && set({ err: 1, msg: e.message }); }
   if (d.n !== me) return;
-  if (r.cats.length) f.cat = r.cats[0];
-  if (f.weeks === 1) return set(r.busy[0] ? { err: 1, msg: r.busy[0].why } : { dates: r.free, msg: 'Il campo è libero.' });
-  if (!r.free.length) return set({ err: 1, msg: 'Il campo è occupato in tutte le date.' });
-  set({ dates: r.free, msg: r.busy.length ? `Libero in ${r.free.length} date su ${f.weeks}. Restano fuori: ${r.busy.map(b => sh(b.date)).join(', ')}.` : `Libero in tutte le ${f.weeks} date, fino al ${sh(r.free.at(-1))}.` });
+  f.cat = r.cat;
+  set(r.why ? { err: 1, msg: r.why } : { dates: [f.date], msg: 'Il campo è libero.' });
 }
+
+// ---------- prenotazioni continuative: prima la richiesta, poi l'elenco delle date da confermare ----------
+const DAYS = [[1, 'lunedì'], [2, 'martedì'], [3, 'mercoledì'], [4, 'giovedì'], [5, 'venerdì'], [6, 'sabato'], [0, 'domenica']];
+function openSeries() {
+  D = { k: 'series', list: [], sel: -1, err: '', rows: null, f: { type: 'gioco', courts: [], days: [], from: U.date < today() ? today() : U.date, to: '', start: 1080, end: 1170, sport: 'tennis', np: 2, name: '', phone: '', person: null, title: '' } };
+  show();
+}
+function vSeries() {
+  const C = S.cfg, f = D.f, g = f.type === 'gioco', cs = COURTS.filter(c => f.courts.includes(c.id)), dual = R.isPlay(f.type) && cs.some(c => c.sp[1]);
+  const dbl = g && cs.some(c => SPORTS[c.sp[1] ? f.sport : c.sp[0]].dbl), lo = Math.min(C.open, C.wopen), hi = Math.max(C.close, C.wclose);
+  const times = (a, z, v) => opts([...new Set([...Array((z - a) / R.SLOT + 1).keys()].map(i => a + i * R.SLOT).concat(v))].sort((x, y) => x - y).map(t => [t, hm(t)]), v);
+  return `<h2 id="dt">Prenotazioni continuative</h2>
+  <div class="chips kinds" role="group" aria-label="Categoria">${Object.entries(R.SERIES).map(([k, l]) => `<button id="g-type-${k}" data-a="g-type" data-v="${k}" ${on(f.type === k)}>${l}</button>`).join('')}</div>
+  <h3 id="g-courts">Campi</h3><div class="chips many" role="group" aria-labelledby="g-courts">${COURTS.map(c => `<button id="g-court-${c.id}" data-a="g-court" data-v="${c.id}" ${on(f.courts.includes(c.id))}>${cn(c.id)}</button>`).join('')}<button class="link" id="g-court-all" data-a="g-court" data-v="all">${cs.length === COURTS.length ? 'Nessuno' : 'Tutti'}</button></div>
+  <h3 id="g-days">Giorni della settimana</h3><div class="chips week" role="group" aria-labelledby="g-days">${DAYS.map(([v, l]) => `<button id="g-day-${v}" data-a="g-day" data-v="${v}" ${on(f.days.includes(v))} aria-label="${l}">${l.slice(0, 3)}</button>`).join('')}</div>
+  <div class="f"><label>Dal<input type="date" id="g-from" min="${today()}" value="${f.from}"></label><label>Al<input type="date" id="g-to" min="${f.from || today()}" value="${f.to}"></label>
+  <label>Dalle ore<select id="g-start">${times(lo, hi - R.SLOT, f.start)}</select></label><label>Alle ore<select id="g-end">${times(lo + R.SLOT, hi, f.end)}</select></label>
+  ${dual ? `<label>Sport nei campi multisport<select id="g-sport">${opts(COURTS.find(c => c.sp[1]).sp.map(s => [s, SPORTS[s].n]), f.sport)}</select></label>` : ''}${dbl ? `<label>Singolo o doppio<select id="g-np">${opts(formats('tennis'), f.np)}</select></label>` : ''}
+  ${g ? `<div class="w combo"><label for="g-name">Chi prenota</label><div class="addp"><button type="button" id="g-add" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="g-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="g-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="g-who" class="mut small">${whoText(f)}</p></div>`
+    : `<label class="w">Nome sul tabellone<input id="g-title" maxlength="60" autocomplete="off" placeholder="Per esempio: ${f.type === 'corso' ? 'Scuola tennis' : 'Rifacimento del fondo'}" value="${esc(f.title)}"></label>`}</div>
+  <p id="gerr" class="err" role="alert">${esc(D.err)}</p><div class="row"><button class="main" data-a="g-check">Controlla le date</button>${close}</div>`;
+}
+function vSeriesList() {
+  const f = D.f, rows = D.rows, free = rows.filter(r => !r.why), no = rows.length - free.length, sum = free.reduce((s, r) => s + r.price, 0), year = rows[0].date.slice(0, 4) !== rows.at(-1).date.slice(0, 4);
+  const days = DAYS.filter(([v]) => f.days.includes(v)).map(([, l]) => l).join(', ');
+  return `<h2 id="dt">Controlla e conferma</h2><p>${R.SERIES[f.type] === 'Normale' ? '' : R.SERIES[f.type] + ': '}<b>${esc(f.type === 'gioco' ? f.name : f.title.trim())}</b><br>${days[0].toUpperCase() + days.slice(1)}, ${hm(f.start)}-${hm(f.end)}</p>
+  <p class="tot" style="margin-top:12px"><b>${free.length === 1 ? '1 prenotazione' : free.length + ' prenotazioni'}</b>${sum ? `, ${eur(sum)} in tutto` : ''}${no ? `<br><span class="err">${no === 1 ? '1 non disponibile, non verrà prenotata' : no + ' non disponibili, non verranno prenotate'}</span>` : ''}</p>
+  <ul class="dates" tabindex="0" aria-label="Date">${rows.map((r, i) => `<li${r.why ? ' class="no"' : ''}><b>${rows[i - 1]?.date === r.date ? '' : fmt(r.date, { weekday: 'short', day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) })}</b><span>${cn(r.court)}</span><span>${r.why ? 'Non disponibile<small>' + esc(r.why) + '</small>' : 'Disponibile' + (r.price ? ', ' + eur(r.price) : '')}</span></li>`).join('')}</ul>
+  <p id="gerr" class="err" role="alert">${esc(D.err)}</p><div class="row"><button class="main" data-a="g-ok" ${free.length ? '' : 'disabled'}>Conferma</button><button data-a="g-back">Indietro</button></div>`;
+}
+/** Dati da inviare: solo quelli che servono alla categoria scelta. */
+const seriesForm = () => { const { name, phone, ...f } = D.f; return f; };
 function openForm(o) {
   const c = court(o.court || 't1'), sp = o.sport || (c.sp.includes(U.filter) ? U.filter : c.sp[0]);
-  D = { k: 'form', list: [], sel: -1, chk: { dates: [], msg: '' }, f: { type: 'gioco', court: c.id, sport: sp, date: U.date, start: 1080, dur: S.cfg.sp[sp].dur, cat: 'esterno', name: '', phone: '', person: null, np: SPORTS[sp].pl[0], weeks: 1, ...o } };
+  D = { k: 'form', list: [], sel: -1, chk: { dates: [], msg: '' }, f: { type: 'gioco', court: c.id, sport: sp, date: U.date, start: 1080, dur: S.cfg.sp[sp].dur, cat: 'esterno', name: '', phone: '', person: null, np: SPORTS[sp].pl[0], ...o } };
   return check();
 }
 
@@ -672,6 +705,34 @@ const ACT = {
     U.date = f.id ? r.b.date : r.b[0].date; hide(); await refresh();
     const old = f.old?.price;
     toast(f.id ? (r.moved ? 'Prenotazione spostata.' : 'Prenotazione aggiornata.') + (r.b.price !== old ? ` Il prezzo passa da ${eur(old)} a ${eur(r.b.price)}.` : '') : r.b.length > 1 ? `Prenotate ${r.b.length} date` : 'Prenotazione inserita.', r.op);
+  },
+  series() { if (U.tab !== 'cal') { U.tab = 'cal'; draw(); } openSeries(); },
+  'g-type'(e) { D.f.type = e.v; D.err = ''; D.list = []; show(); },
+  'g-court'(e) { const f = D.f, a = f.courts; f.courts = e.v === 'all' ? (a.length === COURTS.length ? [] : COURTS.map(c => c.id)) : a.includes(e.v) ? a.filter(x => x !== e.v) : [...a, e.v]; show(); },
+  'g-day'(e) { const f = D.f, v = +e.v; f.days = f.days.includes(v) ? f.days.filter(x => x !== v) : [...f.days, v]; show(); },
+  async 'g-check'() {
+    const d = D, f = d.f, fail = (m, id) => { d.err = m; if (D === d) { show(); if (id) $(id).focus(); } };
+    if (!f.courts.length) return fail('Scegli almeno un campo.', '#g-court-t1');
+    if (!f.days.length) return fail('Scegli almeno un giorno della settimana.', '#g-day-1');
+    if (!f.from) return fail('Scegli la data di inizio.', '#g-from');
+    if (!f.to) return fail('Scegli la data di fine.', '#g-to');
+    if (f.end <= f.start) return fail('L’ora di fine deve essere dopo quella di inizio.', '#g-end');
+    if (f.type === 'gioco' ? !f.person : !f.title.trim()) return f.type === 'gioco' ? fail('Scegli dall’elenco chi prenota. Se non c’è, inseriscilo con il +.', '#g-name') : fail('Scrivi il nome da mostrare sul tabellone.', '#g-title');
+    try { const r = await post('/api/series/check', seriesForm()); d.err = ''; Object.assign(d, r); if (D === d) { show(); dlg.scrollTop = 0; } } catch (e) { fail(e.message); }
+  },
+  'g-back'() { D.rows = null; D.err = ''; show(); },
+  async 'g-ok'() {
+    const d = D;
+    let r; try { r = await post('/api/series', { ...seriesForm(), sig: d.sig }); }
+    catch (e) {
+      d.err = e.message;
+      // Qualcuno ha prenotato nel frattempo: si mostra l'elenco di adesso, da confermare di nuovo.
+      if (e.status === 409) try { Object.assign(d, await post('/api/series/check', seriesForm())); } catch (x) { d.rows = null; d.err = x.message; }
+      if (D === d) show(); else throw e;
+      return;
+    }
+    if (D === d) hide();
+    U.filter = 'tutti'; await goto(r.date); toast(r.n === 1 ? 'Inserita 1 prenotazione.' : `Inserite ${r.n} prenotazioni.`);
   },
   edit() { const b = cur(); return openForm({ id: b.id, rev: b.rev, old: b, type: b.type, court: b.court, sport: b.sport, date: b.date, start: b.start, dur: b.dur, cat: b.cat, name: b.name, phone: b.phone, person: b.person, np: b.pl.length || SPORTS[b.sport].pl[0] }); },
   /** i = posto, o 'all'. v = cash, credit, oppure off per togliere il pagamento o rendere ciò che è di troppo. */
@@ -776,7 +837,7 @@ const ACT = {
     await post(`/api/articles/${D.t.id}/delete`); hide(); await refresh(); toast('Articolo eliminato.');
   },
   async del() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev }); hide(); await refresh(); toast(refund({ ...b, st: 'annullata' }) ? 'Annullata. Ci sono quote da restituire: le trovi nel Riepilogo, dall’ingranaggio.' : due({ ...b, st: 'annullata' }) ? 'Annullata. Restano articoli da incassare: li trovi nel Riepilogo, dall’ingranaggio.' : 'Prenotazione annullata.', r.op); },
-  async delall() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev, following: true }); hide(); await refresh(); toast(r.n > 1 ? `Annullate ${r.n} prenotazioni` : 'Prenotazione annullata.', r.op); },
+  async delall(e) { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev, following: true, court: e.v === 'court' }); hide(); await refresh(); toast(r.n > 1 ? `Annullate ${r.n} prenotazioni` : 'Prenotazione annullata.', r.op); },
   async undo() { const op = undoOp; if (!op) return; undoOp = null; $('#toast').hidden = true; await post('/api/undo', { op }); await refresh(); toast('Ripristinata.'); },
   'logo-del': e => saveLogo(e.v),
   async cfg(e) { await saveCfg(e.k, e.v); },
@@ -941,7 +1002,7 @@ function dragMove(){
  const cols=[...document.querySelectorAll('.col')], b=G.b, C=S.cfg, H=R.hours(C,b.date), away=x=>{const q=x.getBoundingClientRect();return Math.max(q.left-G.x,G.x-q.right,0)};
  const col=cols.reduce((m,x)=>away(x)<away(m)?x:m), c=court(col.dataset.col), from=+$('#cal').dataset.from;
  let t=Math.round((from+(G.y-col.getBoundingClientRect().top)*60/56-G.grab)/30)*30;t=Math.max(H.open,Math.min(H.close-b.dur,t));
- const free=b.type==='manutenzione'||b.type==='torneo', x=clash(S.b,c.id,b.date,t,t+b.dur,b.id);
+ const free=!R.isPlay(b.type), x=clash(S.b,c.id,b.date,t,t+b.dur,b.id);
  const why=!free&&!c.sp.includes(b.sport)?'Campo non adatto: '+SPORTS[b.sport].n:C.closed.includes(b.date)?'Circolo chiuso':t<H.open?'Fuori orario':x?'Occupato: '+x.name:'';
  G.to={court:c.id,start:t,why};G.gh.classList.toggle('no',!!why);G.gh.style.top=(t-from)*56/60+1+'px';
  G.gh.textContent=hm(t)+'-'+hm(t+b.dur)+' '+(why||b.name);if(G.gh.parentNode!==col)col.append(G.gh)}
@@ -970,11 +1031,11 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'article'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'article'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 // Esc nell'inserimento veloce e nella vendita torna alla prenotazione, senza perderla.
-dlg.addEventListener('cancel', e => { if (D?.k === 'quick') { e.preventDefault(); act(ACT['quick-back']); } if (D?.k === 'shop') { e.preventDefault(); act(ACT['shop-back']); } });
+dlg.addEventListener('cancel', e => { if (D?.k === 'quick') { e.preventDefault(); act(ACT['quick-back']); } if (D?.k === 'shop') { e.preventDefault(); act(ACT['shop-back']); } if (D?.k === 'series' && D.rows) { e.preventDefault(); act(ACT['g-back']); } });
 dlg.addEventListener('keydown', e => { if (e.key === 'Enter' && D?.k === 'quick' && e.target.tagName === 'INPUT') { e.preventDefault(); if (!D.dup) act(ACT['quick-save'], true); } });
 dlg.addEventListener('toggle', async e => {
   const el = e.target, id = el.dataset?.log; if (!id || !el.open) return;
@@ -989,6 +1050,8 @@ document.addEventListener('input', e => {
     if (D.f.person || D.f.id) { const d = D; clearTimeout(catT); catT = setTimeout(() => D === d && check(), 250); }
     if (D.f.person) D.f.phone = ''; // era quello della persona scelta prima
     D.f.person = null; t.maxLength = 60; $('#f-who').innerHTML = whoText(D.f); searchBooker(); }
+  if (t.id === 'g-title') D.f.title = t.value;
+  if (t.id === 'g-name') { Object.assign(D.f, { name: t.value, person: null, phone: '' }); D.sel = -1; $('#g-who').textContent = ''; searchBooker(); }
   if (t.dataset.pl) { D.at = +t.dataset.pl; D.f.name = t.value; D.sel = -1; t.parentNode.append($('#p-list')); searchBooker(); }
   if (t.id === 'u-person') { D.f.name = t.value; D.u.person = D.u.card = null; $('#u-who').textContent = userWho(D.u); searchBooker(); }
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
@@ -1021,7 +1084,7 @@ dlg.addEventListener('click', e => { if (e.target.id !== 'a-find') return; if (D
 dlg.addEventListener('keydown', e => { if (e.target.id === 'a-find' && e.key === 'ArrowDown' && !D.list.length) listArticles(); });
 dlg.addEventListener('focusin', e => { if (e.target.dataset?.pl) e.target.select(); });
 dlg.addEventListener('keydown', e => {
-  if (!(['p-place', 'f-name', 's-name', 'u-person', 'a-find', 'b-name', 'r-name'].includes(e.target.id) || e.target.dataset.pl) || !D.list?.length) return;
+  if (!(['p-place', 'f-name', 'g-name', 's-name', 'u-person', 'a-find', 'b-name', 'r-name'].includes(e.target.id) || e.target.dataset.pl) || !D.list?.length) return;
   if (['form', 'det'].includes(D.k) && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito
   const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showList(); }
@@ -1032,7 +1095,7 @@ dlg.addEventListener('keydown', e => {
 dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list, .pl [data-a=quick]')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 'g-name' && D?.k === 'series' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
@@ -1042,8 +1105,12 @@ document.addEventListener('change', e => {
   else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }
   else if (id === 't-active') D.t.active = t.value === 'true';
   else if (t.dataset.pl !== undefined) { if (D?.k === 'det') { const { id } = D; clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); act(() => setPlayer(id, +t.dataset.pl, { n: t.value })); } }
-  else if (id.startsWith('f-') && id !== 'f-name') {
-    const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np', 'weeks'].includes(k) ? +t.value : t.value;
+  else if (/^g-(from|to|start|end|sport|np)$/.test(id)) {
+    const k = id.slice(2), f = D.f, v = ['start', 'end', 'np'].includes(k) ? +t.value : t.value;
+    if (k === 'start') f.end = Math.min(f.end + v - f.start, Math.max(S.cfg.close, S.cfg.wclose)); // la durata resta quella
+    f[k] = v; if (k !== 'from' && k !== 'to') show();
+  } else if (id.startsWith('f-') && id !== 'f-name') {
+    const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np'].includes(k) ? +t.value : t.value;
     if (k === 'court' || k === 'sport') { const c = court(f.court); if (k === 'court' && !c.sp.includes(f.sport)) f.sport = c.sp[0]; if (f.sport !== was) { f.dur = S.cfg.sp[f.sport].dur; f.np = SPORTS[f.sport].pl[0]; } }
     check();
   } else if (t.dataset.co) { const { co, k } = t.dataset, v = t.value; act(() => saveCompany(co, k, v)); }

@@ -8,7 +8,7 @@ Le prenotazioni stanno in un unico database, quindi tutti vedono lo stesso calen
 | Ruolo | Può |
 |---|---|
 | Gestore | Tutto, compresi orari, tariffe, dati delle due aziende, tipi di tessera, articoli in vendita, sconto sulle ricariche e accessi del personale |
-| Segreteria | Prenotare, spostare, annullare, incassare, anche dal conto crediti, segnare le lezioni pagate, vedere il riepilogo, tenere l'anagrafica delle persone e scegliere da lì chi prenota, vendere le tessere e gli articoli, ricaricare i conti crediti, creare gli accessi dei giocatori |
+| Segreteria | Prenotare, anche in modo continuativo, spostare, annullare, incassare, anche dal conto crediti, segnare le lezioni pagate, vedere il riepilogo, tenere l'anagrafica delle persone e scegliere da lì chi prenota, vendere le tessere e gli articoli, ricaricare i conti crediti, creare gli accessi dei giocatori |
 | Giocatore | Vedere gli orari liberi, prenotare e disdire le proprie prenotazioni |
 
 ## Avvio in locale
@@ -57,7 +57,7 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 ## Com'è fatto
 
 - `public/rules.js`: campi, durate, prezzi e quote. Lo usano sia il server sia le pagine.
-- `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Persone, Tessere, Proshop, Conto crediti e Configurazione, che contiene riepilogo, orari, tariffe, nomi, aziende, tipi di tessera, articoli, conto crediti e accessi. Da Accessi la segreteria cambia anche la propria password; il giocatore, che non ha l'ingranaggio, la cambia dalla banda blu.
+- `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Prenotazioni continuative (una finestra), Persone, Tessere, Proshop, Conto crediti e Configurazione, che contiene riepilogo, orari, tariffe, nomi, aziende, tipi di tessera, articoli, conto crediti e accessi. Da Accessi la segreteria cambia anche la propria password; il giocatore, che non ha l'ingranaggio, la cambia dalla banda blu.
 - Nel calendario il nome di un campo mostra solo i campi di quello sport, la × nell'angolo li mostra di nuovo tutti. I campi tennis e calcio a 5 filtrano il calcio a 5.
 - `public/cf.js`: calcolo e controllo del codice fiscale, omocodia compresa.
 - `public/company.js`: caselle e controlli delle due aziende del circolo, quella fiscale (attività dei frequentatori) e quella non fiscale (attività dei soci). I dati e il logo, sempre PNG, stanno nella tabella `companies`; ogni incasso (`payments.company`) è di una delle due: la quota del campo ai soci se chi paga è socio il giorno della partita, altrimenti alla fiscale; le tessere sono sempre dei soci, gli articoli sempre della fiscale (`settle` in `api.js`). Le restituzioni escono dall'azienda che aveva incassato.
@@ -68,6 +68,7 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 - La categoria di una persona non si scrive: è Socio chi ha una tessera (`memberships`) valida oggi, altrimenti Frequentatore.
 - La tariffa segue chi prenota: socio se quel giorno ha una tessera valida, altrimenti esterno. Per i giocatori che prenotano da soli conta la persona collegata al loro accesso; senza collegamento sono esterni.
 - Dal pulsante + a sinistra del nome si inserisce una persona con cognome, nome e telefono; il resto della scheda si completa in Persone.
+- Le prenotazioni continuative (`planSeries` in `api.js`) sono normali, corsi o chiusure, su più campi e più giorni della settimana. `/api/series/check` dà l'elenco data per data, con il motivo di quelle non disponibili; `/api/series` lo ricalcola e prenota solo se è ancora quello visto (`sig`), altrimenti lo fa ricontrollare. Prezzo e tariffa sono quelli di una prenotazione singola; corsi e chiusure non hanno importo. Tutte hanno lo stesso `series`, con cui si annullano da una data in poi, su un campo o su tutti.
 - La luce è compresa nel prezzo se la partita finisce dopo “Luci dalle”. Dalla finestra della prenotazione la segreteria può aggiungerla o toglierla: `light` è il suo importo dentro `price`, `light_set` la scelta fatta a mano, che resta anche spostando la prenotazione. La voce non si vede per gli sport con la luce a 0. Riguarda solo il costo, non comanda l'impianto.
 - Gli articoli (`articles`, solo nome e prezzo) si vendono dal carrello accanto a ogni giocatore della prenotazione. Quelli venduti stanno nel suo posto (`pl[i].art`) con nome e prezzo di quel momento, si sommano alla sua quota del campo (`shares`) e si incassano insieme, ma sempre per l'azienda fiscale. Ciò che si paga copre prima la quota, poi gli articoli. Restano dovuti anche se la prenotazione viene annullata.
 - Dal Proshop si vendono gli stessi articoli senza prenotazione (`sales`): si incassano subito, sempre all'azienda fiscale. Indicare chi compra è facoltativo. Una vendita registrata non si può annullare; quelle annullate quando era possibile restano segnate così (`st`).

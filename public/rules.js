@@ -13,7 +13,13 @@ export const SPORTS = {
   tennis: { n: 'Tennis', pl: [2, 4], dbl: true }, padel: { n: 'Padel', pl: [4] },
   calcio: { n: 'Calcio a 5', pl: [10] }, squash: { n: 'Squash', pl: [2] },
 };
-export const TYPES = { gioco: 'Prenotazione', lezione: 'Lezione', torneo: 'Torneo', manutenzione: 'Manutenzione' };
+export const TYPES = { gioco: 'Prenotazione', lezione: 'Lezione', torneo: 'Torneo', manutenzione: 'Manutenzione', corso: 'Corso', chiusura: 'Chiusura' };
+/** Categorie delle prenotazioni continuative. */
+export const SERIES = { gioco: 'Normale', corso: 'Corso', chiusura: 'Chiusura' };
+/** Prenotazioni che si possono fare insieme, con una sola conferma. */
+export const SERIES_MAX = 500;
+/** Tipi in cui si gioca: il campo deve essere adatto allo sport. */
+export const isPlay = type => ['gioco', 'lezione', 'corso'].includes(type);
 export const ROLES = { gestore: 'Gestore', segreteria: 'Segreteria', giocatore: 'Giocatore' };
 
 // Valori di partenza: durate decise da Luca, tutto il resto è di esempio finché il gestore non lo conferma.
@@ -127,9 +133,15 @@ export const playerDurations = (cfg, sport) => (cfg.sp[sport].ext ? [0, 30, 60, 
 /** Perché quell'orario non è ammesso, oppure ''. Non guarda le altre prenotazioni. */
 export function timeProblem(cfg, { type, sport, date, start, dur }) {
   if (start % SLOT || dur % SLOT || dur < SLOT) return 'Orari e durate vanno di 30 in 30 minuti.';
+  const why = hoursProblem(cfg, { date, start, dur });
+  if (why) return why;
+  if (type === 'gioco' && dur < cfg.sp[sport].dur) return `La durata minima per ${SPORTS[sport].n.toLowerCase()} è ${cfg.sp[sport].dur} minuti.`;
+  return '';
+}
+/** Perché quell'orario è fuori dall'apertura del giorno, oppure ''. */
+export function hoursProblem(cfg, { date, start, dur }) {
   const { open, close } = hours(cfg, date);
   if (start < open || start + dur > close) return `${isWeekend(date) ? 'Il sabato e la domenica' : 'Dal lunedì al venerdì'} il circolo è aperto dalle ${hm(open)} alle ${hm(close)}.`;
-  if (type === 'gioco' && dur < cfg.sp[sport].dur) return `La durata minima per ${SPORTS[sport].n.toLowerCase()} è ${cfg.sp[sport].dur} minuti.`;
   return '';
 }
 
