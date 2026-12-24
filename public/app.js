@@ -361,6 +361,9 @@ const close = '<button data-a="x">Chiudi</button>';
 /** Sotto il nome: il telefono della scheda, o quello già scritto in una prenotazione vecchia. */
 const whoText = f => f.phone ? 'Telefono ' + esc(f.phone) : f.person ? 'Dall’anagrafica, senza telefono.' : '';
 const BULB = ico('<path class="glass" d="M9 17.5c0-2-3-3.6-3-7.5a6 6 0 0 1 12 0c0 3.9-3 5.5-3 7.5z"/><path d="M9.5 21h5"/><path class="rays" d="M12 1.5V1M3 10H1.5M22.5 10H21M5.3 3.8 4.2 2.7M18.7 3.8l1.1-1.1"/>');
+const MOVE = ico('<path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"/><path d="M14 6.5l3.5 3.5"/>');
+const BIN = ico('<path d="M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 14h10l1-14M10 10.5v6M14 10.5v6"/>');
+const CROSS = ico('<path d="M6 6l12 12M18 6 6 18"/>');
 /** Luce della prenotazione: se è nel prezzo, se è pagata, e il pulsante per aggiungerla o toglierla. */
 function vLight(b) {
   const cost = R.lightCost(S.cfg, b.sport), paid = !due(b), each = c => `${eur(split(c, b.pl.length)[0])} a testa`;
@@ -395,7 +398,8 @@ function vDlg() {
   ${q.length ? `<div class="pl sum"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) + (due(b) < b.price ? ` <span class="mut">su ${eur(b.price)}</span>` : '') : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(b.price)}</h3>${due(b) ? `<button data-a="payall">Paga tutto ${eur(due(b))}</button>` : ''}</div>${b.pl.map((p, i) => { const who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i], sum = eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid); return `<div class="pl"><div class="combo addp"><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato'}, cerca in anagrafica o scrivi un nome" value="${who}"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button></div><button data-a="pay" data-i="${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? `da rendere ${sum}, segna come restituito` : ok ? `pagato ${sum}, segna come non pagato` : `da pagare ${sum}, segna come pagato`}">${over ? 'Da rendere ' + sum : ok ? (b.st === 'annullata' ? 'A posto' : 'Pagato ' + sum) : 'Da pagare ' + sum}</button></div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
   ${q.length && b.st !== 'annullata' ? vLight(b) : ''}
   ${b.type === 'lezione' ? `<div class="row lesson"><h3>Pagamento della lezione</h3><button data-a="lesson" ${on(b.paid)} aria-label="${b.paid ? 'Pagata, segna come non pagata' : 'Da pagare, segna come pagata'}">${b.paid ? 'Pagata' : 'Da pagare'}</button></div>` : ''}
-  <div class="row" style="margin-top:18px">${live(b) ? `<button class="main" data-a="edit">Modifica o sposta</button>${b.person ? `<button data-a="card" data-id="${b.person}">Scheda persona</button>` : ''}${b.type === 'gioco' ? `<button data-a="noshow">${b.st === 'assente' ? 'Si sono presentati' : 'Non presentati'}</button>` : ''}<button class="danger" data-a="del">Annulla${b.series ? ' solo questa' : ' prenotazione'}</button>${b.series ? '<button class="danger" data-a="delall">Annulla questa e le successive</button>' : ''}` : b.st === 'tardiva' ? '<button class="danger" data-a="del">Non far pagare la quota</button>' : ''}${close}</div>
+  <div class="acts">${live(b) ? `<button class="main" data-a="edit">${MOVE}Modifica o sposta</button><button class="danger" data-a="del">${BIN}Annulla ${b.series ? 'solo questa' : 'prenotazione'}</button>` : b.st === 'tardiva' ? `<button class="danger" data-a="del">${BIN}Non far pagare la quota</button>` : ''}<button data-a="x">${CROSS}Chiudi</button></div>
+  ${live(b) && b.series ? '<button class="danger all" data-a="delall">Annulla questa e le successive</button>' : ''}
   ${live(b) ? '<p class="mut small" style="margin-top:12px">Per spostarla puoi anche trascinarla nel calendario. Dal telefono tienila premuta, poi trascina.</p>' : ''}
   <details data-log="${b.id}"><summary>Chi l’ha modificata</summary><ul class="log"><li>Caricamento…</li></ul></details>`;
   }
@@ -552,7 +556,6 @@ const ACT = {
     put(b); await refresh();
     toast(`Luce ${b.light ? 'aggiunta' : 'tolta'}: il totale passa da ${eur(old.price)} a ${eur(b.price)}.`);
   },
-  async noshow() { const b = cur(); put((await post(at(b) + '/noshow', { rev: b.rev })).b); },
   async del() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev }); hide(); await refresh(); toast(refund({ ...b, st: 'annullata' }) ? 'Annullata. Ci sono quote da restituire: le trovi nel Riepilogo, dall’ingranaggio.' : 'Prenotazione annullata.', r.op); },
   async delall() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev, following: true }); hide(); await refresh(); toast(r.n > 1 ? `Annullate ${r.n} prenotazioni` : 'Prenotazione annullata.', r.op); },
   async undo() { const op = undoOp; if (!op) return; undoOp = null; $('#toast').hidden = true; await post('/api/undo', { op }); await refresh(); toast('Ripristinata.'); },
