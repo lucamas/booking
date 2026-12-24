@@ -256,7 +256,7 @@ export const routes = {
     const patch = i ? { pl } : { pl, name: pl[0].n };
     // Un altro nome al posto della persona scelta: la tessera non vale più.
     if (!i && pl[0].n !== b.name && b.person) {
-      patch.person = null;
+      patch.person = null; patch.phone = '';
       if (b.cat === 'socio') Object.assign(patch, { cat: 'esterno', price: R.price(cfg, b.sport, 'esterno', b.start, b.dur, b.pl.length) });
     }
     return { b: await change(c, randomUUID(), me, 'modificata', b, patch) };

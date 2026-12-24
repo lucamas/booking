@@ -300,7 +300,8 @@ function tariffText(f) {
   if (f.person) return f.cat === 'socio' ? 'Tariffa socio: ha la tessera valida.' : 'Tariffa esterno: non ha una tessera valida quel giorno.';
   return f.cat === 'socio' ? 'Tariffa socio, come già concordato.' : 'Tariffa esterno. Per la tariffa socio scegli dall’anagrafica chi ha la tessera.';
 }
-const whoText = f => f.person ? 'Dall’anagrafica.' : '';
+/** Sotto il nome: il telefono della scheda, o quello già scritto in una prenotazione vecchia. */
+const whoText = f => f.phone ? 'Telefono ' + esc(f.phone) : f.person ? 'Dall’anagrafica, senza telefono.' : '';
 function vDlg() {
   const C = S.cfg;
   if (D.k === 'form') {
@@ -316,7 +317,6 @@ function vDlg() {
   <label>Durata<select id="f-dur">${opts(durs, f.dur)}</select></label>
   ${g && SPORTS[f.sport].dbl ? `<label>Singolo o doppio<select id="f-np">${opts(formats(f.sport), f.np)}</select></label>` : ''}
   <div class="w combo"><label for="f-name">${g ? 'Chi prenota' : 'Descrizione'}</label><input id="f-name" maxlength="${f.person ? 130 : 60}" autocomplete="off" spellcheck="false" value="${esc(f.name)}" ${g ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="f-who" placeholder="Cerca in anagrafica o scrivi un nome"' : ''}>${g ? `<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="f-who" class="mut small">${whoText(f)}</p>` : ''}</div>
-  ${g ? `<label class="w">Telefono (facoltativo)<input id="f-phone" type="tel" maxlength="25" autocomplete="off" value="${esc(f.phone)}"></label>` : ''}
   ${f.id ? '' : `<label class="w">Ripeti ogni settimana<select id="f-weeks">${opts([[1, 'No, solo questa volta'], ...[4, 8, 12, 16, 24].map(n => [n, 'Per ' + n + ' settimane'])], f.weeks)}</select></label>`}</div>
   ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa<br>${tariffText(f)}${C.checked ? '' : '<br><span class="small">Tariffa di esempio: il gestore deve ancora controllarla.</span>'}</p>` : ''}
   <p id="ferr" class="${k.err ? 'err' : 'mut'}" role="alert" style="margin-bottom:14px">${esc(k.msg)}</p>
@@ -628,11 +628,12 @@ dlg.addEventListener('toggle', async e => {
 }, true);
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'f-name' || t.id === 'f-phone') D.f[t.id.slice(2)] = t.value;
+  if (t.id === 'f-name') D.f.name = t.value;
   if (t.id === 'f-name' && D.f.type === 'gioco') {
     // Cambiando chi prenota può cambiare la tariffa.
     if (D.f.person || D.f.id) { const d = D; clearTimeout(catT); catT = setTimeout(() => D === d && check(), 250); }
-    D.f.person = null; t.maxLength = 60; $('#f-who').textContent = ''; searchBooker(); }
+    if (D.f.person) D.f.phone = ''; // era quello della persona scelta prima
+    D.f.person = null; t.maxLength = 60; $('#f-who').innerHTML = whoText(D.f); searchBooker(); }
   if (t.id === 'u-person') { D.f.name = t.value; D.u.person = D.u.card = null; $('#u-who').textContent = userWho(D.u); searchBooker(); }
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
   if (t.id === 'pfind') { U.who = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
@@ -671,8 +672,8 @@ document.addEventListener('change', e => {
   else if (id === 'u-role') { D.u.role = t.value; D.list = []; show(); }
   else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }
   else if (id === 't-active') D.t.active = t.value === 'true';
-  else if (t.dataset.pl !== undefined) { act(async () => { const { b } = await post(at(cur()) + '/player', { rev: cur().rev, i: +t.dataset.pl, n: t.value }); const was = cur().price; S.b = S.b.map(x => x.id === b.id ? b : x); draw(); if (b.price !== was) { show(); toast(`Ora vale la tariffa ${b.cat}: il prezzo passa da ${eur(was)} a ${eur(b.price)}.`); } }); }
-  else if (id.startsWith('f-') && !['f-name', 'f-phone'].includes(id)) {
+  else if (t.dataset.pl !== undefined) { act(async () => { const { b } = await post(at(cur()) + '/player', { rev: cur().rev, i: +t.dataset.pl, n: t.value }); const { price: was, phone } = cur(); S.b = S.b.map(x => x.id === b.id ? b : x); draw(); if (b.phone !== phone) show(); if (b.price !== was) { show(); toast(`Ora vale la tariffa ${b.cat}: il prezzo passa da ${eur(was)} a ${eur(b.price)}.`); } }); }
+  else if (id.startsWith('f-') && id !== 'f-name') {
     const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np', 'weeks'].includes(k) ? +t.value : t.value;
     if (k === 'court' || k === 'sport') { const c = court(f.court); if (k === 'court' && !c.sp.includes(f.sport)) f.sport = c.sp[0]; if (f.sport !== was) { f.dur = S.cfg.sp[f.sport].dur; f.np = SPORTS[f.sport].pl[0]; } }
     check();

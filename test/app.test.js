@@ -296,7 +296,8 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   // Cambiare a mano il primo nome scioglie il collegamento.
   const q = await add(), { b: [d] } = await desk('/api/bookings', { ...f, start: 900, person: q.id });
   assert.equal((await desk(`/api/bookings/${d.id}/player`, { rev: d.rev, i: 1, n: 'Ospite' })).b.person, q.id);
-  assert.equal((await desk(`/api/bookings/${d.id}/player`, { rev: d.rev + 1, i: 0, n: 'Altra' })).b.person, null);
+  const other = (await desk(`/api/bookings/${d.id}/player`, { rev: d.rev + 1, i: 0, n: 'Altra' })).b;
+  assert.equal(other.person, null); assert.equal(other.phone, '', 'il telefono era dell’altra persona');
   assert.equal((await anna('/api/people/' + q.id)).status, 403);
 });
 
