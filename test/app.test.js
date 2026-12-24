@@ -41,7 +41,7 @@ before(async () => {
   const mk = async (login, role, person = null) => { const r = await boss('/api/users', { login, name: login, role, person }); assert.equal(r.status, 200); return enter(login, r.temp, 'password-' + login); };
   desk = await mk('segreteria', 'segreteria'); marco = await mk('marco', 'giocatore');
   // Anna è socia: il suo accesso è collegato a una scheda con la tessera.
-  const { person } = await boss('/api/people', { surname: 'Socia', name: 'Anna' }), start = R.today(), expires = R.add(start, 100);
+  const { person } = await boss('/api/people', { phone: '333 000 0000', surname: 'Socia', name: 'Anna' }), start = R.today(), expires = R.add(start, 100);
   const { type } = await boss('/api/card-types', { name: 'Iniziale', price: 0, expires });
   assert.equal((await boss('/api/memberships', { person: person.id, type: type.id, start, price: 0, end: expires })).status, 200);
   anna = await mk('anna', 'giocatore', person.id);
@@ -123,9 +123,43 @@ test('quote, incassi e restituzioni tornano al centesimo', async () => {
 });
 
 test('chi ha pagato non sparisce riducendo i giocatori', async () => {
-  let { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 900 }));
+  const f = o => form({ court: 't2', sport: 'tennis', start: 480, dur: 60, np: 4, ...o });
+  let { b: [b] } = await desk('/api/bookings', f());
   b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 3, paid: true })).b;
-  assert.equal((await desk('/api/bookings/' + b.id, form({ rev: b.rev, court: 'p2', start: 900, np: 2 }))).status, 409);
+  assert.equal((await desk('/api/bookings/' + b.id, f({ rev: b.rev, np: 2 }))).status, 409);
+});
+
+test('tennis: singolo e doppio hanno tariffe diverse, gli altri sport una sola', async () => {
+  const d = R.add(D, 33), f = o => form({ court: 't1', sport: 'tennis', date: d, start: 600, dur: 60, np: 2, ...o }), prices = async np => (await desk('/api/bookings', f({ np, start: 540 + np * 60 }))).b[0].price;
+  assert.equal(await prices(2), 2000); assert.equal(await prices(4), 2800);
+  assert.equal((await desk('/api/bookings', f({ np: 3, start: 900 }))).status, 400);
+  assert.equal((await desk('/api/bookings', form({ date: d, np: 2 }))).status, 400, 'il padel è sempre doppio');
+  // Da singolo a doppio cambia il prezzo; con lo stesso formato resta quello concordato.
+  let { b: [b] } = await desk('/api/bookings', f({ start: 960 }));
+  assert.equal((await desk('/api/config', { key: 'sp.tennis.dge', value: 30 })).status, 403);
+  assert.equal((await boss('/api/config', { key: 'sp.tennis.dge', value: 30 })).status, 200);
+  assert.equal((await boss('/api/config', { key: 'sp.padel.dge', value: 30 })).status, 400);
+  b = (await desk('/api/bookings/' + b.id, f({ start: 960, np: 4, rev: b.rev }))).b;
+  assert.equal(b.price, 3000); assert.equal(b.pl.length, 4);
+  await boss('/api/config', { key: 'sp.tennis.dge', value: 28 });
+  b = (await desk('/api/bookings/' + b.id, f({ start: 960, np: 4, rev: b.rev, phone: '333 000 1111' }))).b;
+  assert.equal(b.price, 3000);
+  // Una prenotazione di padel fatta in passato per 2 si può ancora modificare.
+  const { b: [p] } = await desk('/api/bookings', form({ date: d }));
+  await pool.query('UPDATE bookings SET pl = $2 WHERE id = $1', [p.id, JSON.stringify(p.pl.slice(0, 2))]);
+  assert.equal((await desk('/api/bookings/' + p.id, form({ date: d, start: 630, np: 2, rev: p.rev }))).b.pl.length, 2);
+});
+
+test('aggiornamento: le tariffe del doppio partono uguali a quelle già in uso', async () => {
+  const { data } = (await pool.query('SELECT data FROM config')).rows[0], old = structuredClone(data);
+  for (const k of ['dgs', 'dge', 'dss', 'dse']) delete old.sp.tennis[k];
+  old.sp.tennis.ge = 21;
+  await pool.query('UPDATE config SET data = $1', [old]);
+  await pool.query('DELETE FROM schema_version WHERE v = 6');
+  await migrate(pool);
+  const t = (await pool.query('SELECT data FROM config')).rows[0].data.sp.tennis;
+  assert.deepEqual([t.dgs, t.dge, t.dss, t.dse], [t.gs, 21, t.ss, t.se]);
+  await pool.query('UPDATE config SET data = $1', [data]);
 });
 
 test('prenotazione fissa: salta le date occupate, si annulla e si ripristina insieme', async () => {
@@ -209,17 +243,17 @@ test('codice fiscale: calcolo, controllo e omocodia', () => {
 test('persone: inserimento, codice calcolato dal server, doppioni, ricerca ed eliminazione', async () => {
   const find = async q => (await desk('/api/people/search', { q })).people;
   assert.equal((await anna('/api/people/search', { q: '' })).status, 403);
-  assert.equal((await anna('/api/people', { surname: 'X', name: 'Y' })).status, 403);
+  assert.equal((await anna('/api/people', { phone: '333 000 0000', surname: 'X', name: 'Y' })).status, 403);
   const [roma] = (await desk('/api/places', { q: 'roma', birth: '1980-01-01' })).places;
   assert.equal(roma.code, 'H501');
   const mario = { surname: ' De  Rossi ', name: 'Mario', sex: 'M', birth: '1980-01-01', place: roma, phone: '+39 333 123 4567', email: 'mario@example.com' };
   const r = await desk('/api/people', mario), p = r.person;
   assert.equal(r.status, 200); assert.equal(p.surname, 'De Rossi'); assert.equal(p.cf, 'DRSMRA80A01H501S'); assert.equal(p.birth, '1980-01-01');
   assert.equal((await desk('/api/people', mario)).status, 409);
-  for (const bad of [{ surname: '' }, { name: '123' }, { birth: '2999-01-01' }, { birth: '1980-02-30' }, { place: { code: 'H501', label: 'Milano (MI)' } }, { email: 'mario' }, { cf: 'RSSMRA80A01H501A' }, { sex: 'X' }])
+  for (const bad of [{ surname: '' }, { name: '123' }, { phone: '' }, { phone: 'abc' }, { birth: '2999-01-01' }, { birth: '1980-02-30' }, { place: { code: 'H501', label: 'Milano (MI)' } }, { email: 'mario' }, { cf: 'RSSMRA80A01H501A' }, { sex: 'X' }])
     assert.equal((await desk('/api/people', { ...mario, ...bad })).status, 400, JSON.stringify(bad));
-  // Bastano nome e cognome: il codice resta vuoto e più persone possono averlo vuoto.
-  for (const name of ['Uno', 'Due']) assert.equal((await desk('/api/people', { surname: 'Incompleto', name })).person.cf, '');
+  // Bastano nome, cognome e telefono: il codice resta vuoto e più persone possono averlo vuoto.
+  for (const name of ['Uno', 'Due']) assert.equal((await desk('/api/people', { phone: '333 000 0000', surname: 'Incompleto', name })).person.cf, '');
   for (const q of ['rossi mario', 'DRSMRA80', '3331234567', '333 123', 'mario@example']) assert.equal((await find(q))[0]?.id, p.id, q);
   assert.equal((await find('100%')).length, 0);
   const u = await desk('/api/people/' + p.id, { ...p, cf: '', birth: '1981-01-01' });
@@ -241,7 +275,7 @@ test('luoghi: il comune di allora prima di quello di oggi, e gli Stati esteri', 
 
 test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, eliminazione senza perdere la prenotazione', async () => {
   const add = async o => (await desk('/api/people', { surname: 'Longhi', name: 'Ada', phone: '333 000 1111', ...o })).person;
-  assert.equal((await desk('/api/people', { surname: 'A', name: 'B', prov: '1x' })).status, 400);
+  assert.equal((await desk('/api/people', { phone: '333 000 0000', surname: 'A', name: 'B', prov: '1x' })).status, 400);
   let p = await add({ address: 'Via  Roma 1', cap: '24121', city: 'Bergamo', prov: 'bg' });
   assert.deepEqual([p.address, p.cap, p.city, p.prov], ['Via Roma 1', '24121', 'Bergamo', 'BG']);
   const w = R.add(D, 40), row = async id => (await state(w, w)).b.find(x => x.id === id), f = form({ date: w, start: 600, person: p.id, name: 'altro', phone: p.phone });
@@ -262,13 +296,14 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   // Cambiare a mano il primo nome scioglie il collegamento.
   const q = await add(), { b: [d] } = await desk('/api/bookings', { ...f, start: 900, person: q.id });
   assert.equal((await desk(`/api/bookings/${d.id}/player`, { rev: d.rev, i: 1, n: 'Ospite' })).b.person, q.id);
-  assert.equal((await desk(`/api/bookings/${d.id}/player`, { rev: d.rev + 1, i: 0, n: 'Altra' })).b.person, null);
+  const other = (await desk(`/api/bookings/${d.id}/player`, { rev: d.rev + 1, i: 0, n: 'Altra' })).b;
+  assert.equal(other.person, null); assert.equal(other.phone, '', 'il telefono era dell’altra persona');
   assert.equal((await anna('/api/people/' + q.id)).status, 403);
 });
 
 test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna frequentatore', async () => {
   const t0 = R.today(), end = R.add(t0, 200), end2 = R.add(end, 365), cash = async () => Object.values((await state(t0, t0)).cash)[0] || 0, c0 = await cash();
-  const add = async name => (await desk('/api/people', { surname: 'Tesserato', name })).person, get = async id => (await desk('/api/people/' + id)).person;
+  const add = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Tesserato', name })).person, get = async id => (await desk('/api/people/' + id)).person;
   assert.equal((await desk('/api/card-types', { name: 'Adulto', price: 12000, expires: end })).status, 403);
   for (const bad of [{ name: '' }, { price: -1 }, { price: 1.5 }, { expires: '' }, { expires: R.add(t0, -1) }]) assert.equal((await boss('/api/card-types', { name: 'Adulto', price: 12000, expires: end, ...bad })).status, 400);
   const { type } = await boss('/api/card-types', { name: 'Adulto', price: 12000, expires: end });
@@ -307,7 +342,7 @@ test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna f
 });
 
 test('tariffa: segue la tessera di chi prenota, data per data', async () => {
-  const w = R.add(D, 50), end = R.add(w, 7), p = (await desk('/api/people', { surname: 'Tariffa', name: 'Ugo' })).person;
+  const w = R.add(D, 50), end = R.add(w, 7), p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Tariffa', name: 'Ugo' })).person;
   const { type } = await boss('/api/card-types', { name: 'Prova', price: 0, expires: end }), t0 = R.today();
   const { card } = await desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 0, end });
   assert.equal(card.end, end);
@@ -329,7 +364,7 @@ test('tariffa: segue la tessera di chi prenota, data per data', async () => {
 
 test('accesso collegato: la tariffa del giocatore segue la tessera della sua scheda', async () => {
   const w = R.add(R.today(), 3), f = { court: 's1', sport: 'squash', date: w, dur: 60, np: 2 }, t0 = R.today();
-  const p = (await desk('/api/people', { surname: 'Collegata', name: 'Rita' })).person;
+  const p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Collegata', name: 'Rita' })).person;
   const r = await desk('/api/users', { login: 'rita', name: 'Rita', role: 'giocatore', person: p.id }), rita = await enter('rita', r.temp, 'password-rita');
   assert.equal(r.user.who, 'Collegata Rita'); assert.equal(r.user.card, null);
   assert.equal((await desk('/api/users', { login: 'rita2', name: 'Rita', role: 'giocatore', person: p.id })).status, 409, 'una persona, un accesso');

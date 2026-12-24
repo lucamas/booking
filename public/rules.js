@@ -8,8 +8,9 @@ export const COURTS = [
   { id: 'p1', n: 'Padel 1', sp: ['padel'] }, { id: 'p2', n: 'Padel 2', sp: ['padel'] }, { id: 'p3', n: 'Padel 3', sp: ['padel'] },
   { id: 's1', n: 'Squash', sp: ['squash'] },
 ];
+// pl = giocatori ammessi, il primo è quello proposto. dbl = singolo e doppio hanno tariffe diverse.
 export const SPORTS = {
-  tennis: { n: 'Tennis', pl: [2, 4] }, padel: { n: 'Padel', pl: [4, 2] },
+  tennis: { n: 'Tennis', pl: [2, 4], dbl: true }, padel: { n: 'Padel', pl: [4] },
   calcio: { n: 'Calcio a 5', pl: [10] }, squash: { n: 'Squash', pl: [2] },
 };
 export const TYPES = { gioco: 'Prenotazione', lezione: 'Lezione', torneo: 'Torneo', manutenzione: 'Manutenzione' };
@@ -21,7 +22,7 @@ export const defaultConfig = () => ({
   open: 480, close: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
   sp: {
-    tennis: { dur: 60, ext: true, gs: 14, ge: 20, ss: 18, se: 24, l: 4 },
+    tennis: { dur: 60, ext: true, gs: 14, ge: 20, ss: 18, se: 24, dgs: 20, dge: 28, dss: 24, dse: 32, l: 4 }, // d... = doppio
     padel: { dur: 90, ext: false, gs: 32, ge: 40, ss: 40, se: 52, l: 4 },
     calcio: { dur: 90, ext: true, gs: 70, ge: 80, ss: 85, se: 100, l: 8 },
     squash: { dur: 60, ext: false, gs: 10, ge: 14, ss: 12, se: 16, l: 0 },
@@ -58,8 +59,11 @@ export const isLate = (cfg, b, now = Date.now()) => instant(b.date, b.start) - n
 // ---------- prezzi e quote ----------
 /** Tariffa in un certo giorno: socio con una tessera valida, altrimenti esterno. cards = [{s, e}], primo e ultimo giorno. */
 export const catOn = (cards, date) => cards.some(m => m.s <= date && date <= m.e) ? 'socio' : 'esterno';
-export function price(cfg, sport, cat, start, dur) {
-  const r = cfg.sp[sport], e = r[(start >= cfg.sera ? 's' : 'g') + (cat === 'socio' ? 's' : 'e')];
+/** Doppio, per gli sport che lo distinguono dal singolo. Conta il numero di giocatori: 2 o 4. */
+export const isDouble = (sport, np) => !!SPORTS[sport].dbl && np > 2;
+export const formatName = np => np > 2 ? 'Doppio' : 'Singolo';
+export function price(cfg, sport, cat, start, dur, np) {
+  const r = cfg.sp[sport], e = r[(isDouble(sport, np) ? 'd' : '') + (start >= cfg.sera ? 's' : 'g') + (cat === 'socio' ? 's' : 'e')];
   return Math.round(e * 100 * dur / r.dur / 50) * 50 + (start + dur > cfg.luci ? Math.round(r.l * 100) : 0);
 }
 export const split = (tot, n) => { const q = Math.floor(tot / n); return Array.from({ length: n }, (_, i) => q + (i < tot - q * n ? 1 : 0)); };
@@ -110,7 +114,7 @@ export function setConfig(cfg, key, value) {
     const k = key.split('.')[2];
     if (k === 'ext') { if (typeof value !== 'boolean') return { error: 'Valore non valido.' }; }
     else if (k === 'dur') { if (!num(value) || value < SLOT || value % SLOT || value > 480) return { error: 'La durata deve essere un multiplo di 30 minuti.' }; }
-    else if (['gs', 'ge', 'ss', 'se', 'l'].includes(k)) { if (!num(value) || value > 10000) return { error: 'Inserisci un importo valido.' }; value = Math.round(value * 100) / 100; }
+    else if (['gs', 'ge', 'ss', 'se', 'l'].includes(k) || (SPORTS[b].dbl && ['dgs', 'dge', 'dss', 'dse'].includes(k))) { if (!num(value) || value > 10000) return { error: 'Inserisci un importo valido.' }; value = Math.round(value * 100) / 100; }
     else return { error: 'Impostazione sconosciuta.' };
     next.sp[b][k] = value;
   } else return { error: 'Impostazione sconosciuta.' };

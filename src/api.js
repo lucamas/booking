@@ -80,7 +80,8 @@ async function tariffs(db, person, name, dates, old) {
   return dates.map(d => R.catOn(cards, d));
 }
 const cardsOf = async (db, person) => person ? (await db.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok'`, [person])).rows : [];
-const readNp = q => int(q.np, 1, 20, 'Numero di giocatori');
+/** Giocatori ammessi per lo sport. Una prenotazione già fatta può tenere il numero che aveva. */
+const readNp = (q, sport, old) => old?.sport === sport && old.pl.length && q.np === old.pl.length ? q.np : pick(q.np, R.SPORTS[sport].pl, 'Numero di giocatori');
 
 // ---------- utenti ----------
 const USER = `id, login, name, phone, role, must_change, active, person_id AS person,
@@ -129,7 +130,8 @@ function readPerson(q) {
   if (p.prov && !/^[A-Z]{2}$/.test(p.prov)) throw bad('Per la provincia servono due lettere, per esempio BG.');
   p.email = text(q.email, 120, '');
   if (p.email && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/.test(p.email)) throw bad('Indirizzo email non valido.');
-  p.phone = phone(q.phone);
+  // Obbligatorio per chi si inserisce o si modifica; le schede più vecchie possono non averlo.
+  text(q.phone, 25, 'Scrivi il telefono.'); p.phone = phone(q.phone);
   // Vuoto = da calcolare. Scritto a mano = quello della tessera, che in caso di omocodia è diverso.
   p.cf = CF.clean(q.cf) || CF.compute({ ...p, code: p.birth_code });
   if (p.cf && !CF.valid(p.cf)) throw bad('Il codice fiscale non è valido: ricontrolla lettere e numeri.');
@@ -203,15 +205,15 @@ export const routes = {
   'POST /api/bookings': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     const cfg = await config(c), f = readForm(cfg, q), g = f.type === 'gioco';
     if (!Array.isArray(q.dates) || !q.dates.length || q.dates.length > 24) throw bad('Scegli il giorno.');
-    const dates = [...new Set(q.dates.map(date))].sort();
+    const dates = [...new Set(q.dates.map(date))].sort(), np = g ? readNp(q, f.sport) : 0;
     const who = await booker(c, q), name = who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
-    const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), pl: g ? players(name, readNp(q)) : [], series: dates.length > 1 ? randomUUID() : null };
+    const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), pl: players(name, np), series: dates.length > 1 ? randomUUID() : null };
     const op = randomUUID(), out = [], cats = await tariffs(c, base.person, name, dates);
     for (const [i, d] of dates.entries()) {
       if (cfg.closed.includes(d)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
       const x = await findClash(c, { ...f, date: d });
       if (x) throw new Fail(409, clashText(cfg, x));
-      out.push(await insert(c, op, me, { ...base, date: d, cat: cats[i], price: g ? R.price(cfg, f.sport, cats[i], f.start, f.dur) : 0 }));
+      out.push(await insert(c, op, me, { ...base, date: d, cat: cats[i], price: g ? R.price(cfg, f.sport, cats[i], f.start, f.dur, np) : 0 }));
     }
     return { b: out };
   })],
@@ -228,10 +230,11 @@ export const routes = {
     const x = await findClash(c, f, b.id);
     if (x) throw new Fail(409, clashText(cfg, x));
     [f.cat] = await tariffs(c, f.person, f.name, [f.date], b);
+    const np = g ? readNp(q, f.sport, b) : 0;
     // Il prezzo già concordato resta, se non cambia nulla che lo determina.
-    const same = ['type', 'sport', 'cat', 'dur', 'start'].every(k => b[k] === f[k]);
-    f.price = !g ? 0 : same ? b.price : R.price(cfg, f.sport, f.cat, f.start, f.dur);
-    const np = g ? readNp(q) : 0, gone = b.pl.slice(np).find(p => p.paid);
+    const same = ['type', 'sport', 'cat', 'dur', 'start'].every(k => b[k] === f[k]) && R.isDouble(b.sport, b.pl.length) === R.isDouble(f.sport, np);
+    f.price = !g ? 0 : same ? b.price : R.price(cfg, f.sport, f.cat, f.start, f.dur, np);
+    const gone = b.pl.slice(np).find(p => p.paid);
     if (gone) throw new Fail(409, `${gone.n} ha già pagato: prima segna la quota come non pagata.`);
     f.pl = g ? players(f.name, np).map((p, i) => b.pl[i] ? { n: i ? b.pl[i].n : f.name, paid: b.pl[i].paid } : p) : [];
     const op = randomUUID();
@@ -254,8 +257,8 @@ export const routes = {
     const patch = i ? { pl } : { pl, name: pl[0].n };
     // Un altro nome al posto della persona scelta: la tessera non vale più.
     if (!i && pl[0].n !== b.name && b.person) {
-      patch.person = null;
-      if (b.cat === 'socio') Object.assign(patch, { cat: 'esterno', price: R.price(cfg, b.sport, 'esterno', b.start, b.dur) });
+      patch.person = null; patch.phone = '';
+      if (b.cat === 'socio') Object.assign(patch, { cat: 'esterno', price: R.price(cfg, b.sport, 'esterno', b.start, b.dur, b.pl.length) });
     }
     return { b: await change(c, randomUUID(), me, 'modificata', b, patch) };
   })],
@@ -438,12 +441,12 @@ export const routes = {
     if (f.date > R.add(t, cfg.adv)) throw bad(`Puoi prenotare fino a ${cfg.adv} giorni prima.`);
     if (R.instant(f.date, f.start) <= Date.now()) throw bad('Quest’ora è già passata.');
     if (cfg.closed.includes(f.date)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
-    const np = pick(q.np, R.SPORTS[f.sport].pl, 'Numero di giocatori');
+    const np = readNp(q, f.sport);
     if (await findClash(c, f)) throw new Fail(409, 'Qualcuno ha appena prenotato questo campo. Scegline un altro.');
     // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.
     const who = await booker(c, { type: 'gioco', person: me.person_id }), name = who ? fullName(who) : me.name;
     f.cat = R.catOn(await cardsOf(c, me.person_id), f.date);
-    return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: me.phone, by: me.id, price: R.price(cfg, f.sport, f.cat, f.start, f.dur), pl: players(name, np) }), mine: true } };
+    return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: me.phone, by: me.id, price: R.price(cfg, f.sport, f.cat, f.start, f.dur, np), pl: players(name, np) }), mine: true } };
   })],
   'POST /api/play/:id/cancel': [['giocatore'], async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id);
