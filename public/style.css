@@ -113,6 +113,7 @@ dialog::backdrop{background:rgb(10 16 30/.6)}
 .pick button[aria-pressed=true]{border-color:var(--act);box-shadow:inset 0 0 0 2px var(--act)}
 .tot{background:var(--pan);border-radius:10px;padding:12px 14px;margin:0 0 14px}.tot b{font-size:22px}
 .pl{display:grid;grid-template-columns:minmax(0,1fr) 70px 118px;gap:8px;align-items:center;margin-bottom:6px}
+.pl small{display:inline-block;font-size:14px;color:var(--mut);white-space:nowrap}
 .lesson{margin-top:16px;justify-content:space-between}
 .light{display:flex;gap:12px;align-items:center;margin-top:16px;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--pan)}
 .light>div{flex:1}.light>svg{flex:none;width:36px;height:36px;color:var(--mut)}.light p{color:var(--mut)}.light button{flex:none}.light .rays{display:none}
