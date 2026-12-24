@@ -112,7 +112,8 @@ header .ic[aria-current]{background:var(--ball);border-color:var(--ball);color:#
 .note .row{margin-top:10px}
 .users{overflow-x:auto}.users td,.users th{text-align:left;white-space:nowrap}.users tr.off td{color:var(--mut)}
 /* persone */
-.combo{position:relative}.combo input{margin-top:4px}
+.combo{position:relative}.addp{display:flex;gap:8px;margin-top:4px}.combo .addp input{margin:0;flex:1;min-width:0}.addp button{flex:none;width:48px;padding:0;font-size:24px;line-height:1}
+.combo input{margin-top:4px}
 #p-list{position:absolute;left:0;right:0;top:100%;z-index:3;margin-top:4px;max-height:236px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgb(0 0 0/.25)}
 #p-list div{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:44px;padding:8px 12px;cursor:pointer}
 #p-list div:hover,#p-list [aria-selected=true]{background:var(--pan)}#p-list [aria-selected=true]{box-shadow:inset 3px 0 0 var(--act)}

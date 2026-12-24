@@ -316,7 +316,7 @@ function vDlg() {
   <label>Giorno<input type="date" id="f-date" value="${f.date}"></label><label>Inizio<select id="f-start">${opts(starts, f.start)}</select></label>
   <label>Durata<select id="f-dur">${opts(durs, f.dur)}</select></label>
   ${g && SPORTS[f.sport].dbl ? `<label>Singolo o doppio<select id="f-np">${opts(formats(f.sport), f.np)}</select></label>` : ''}
-  <div class="w combo"><label for="f-name">${g ? 'Chi prenota' : 'Descrizione'}</label><input id="f-name" maxlength="${f.person ? 130 : 60}" autocomplete="off" spellcheck="false" value="${esc(f.name)}" ${g ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="f-who" placeholder="Cerca in anagrafica o scrivi un nome"' : ''}>${g ? `<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="f-who" class="mut small">${whoText(f)}</p>` : ''}</div>
+  <div class="w combo"><label for="f-name">${g ? 'Chi prenota' : 'Descrizione'}</label><div class="addp"><input id="f-name" maxlength="${f.person ? 130 : 60}" autocomplete="off" spellcheck="false" value="${esc(f.name)}" ${g ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="f-who" placeholder="Cerca in anagrafica o scrivi un nome"' : ''}>${g ? '<button type="button" id="f-add" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button>' : ''}</div>${g ? `<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="f-who" class="mut small">${whoText(f)}</p>` : ''}</div>
   ${f.id ? '' : `<label class="w">Ripeti ogni settimana<select id="f-weeks">${opts([[1, 'No, solo questa volta'], ...[4, 8, 12, 16, 24].map(n => [n, 'Per ' + n + ' settimane'])], f.weeks)}</select></label>`}</div>
   ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa<br>${tariffText(f)}${C.checked ? '' : '<br><span class="small">Tariffa di esempio: il gestore deve ancora controllarla.</span>'}</p>` : ''}
   <p id="ferr" class="${k.err ? 'err' : 'mut'}" role="alert" style="margin-bottom:14px">${esc(k.msg)}</p>
@@ -370,6 +370,12 @@ function vDlg() {
   ${t('phone', 'Telefono', 'type="tel" maxlength="25"')}${t('email', 'Email', 'type="email" maxlength="120" autocapitalize="none" spellcheck="false"')}</div>
   ${D.sure ? '<p class="mut" style="margin-bottom:10px">Le sue prenotazioni restano nel calendario, con il nome.' + (p.card_last ? ` <b>Ha una tessera fino al ${itD(p.card_last)}</b>: l’incasso resta, ma non si saprà più di chi era.` : '') + '</p>' : ''}<p id="perr" class="err" role="alert"></p>
   <div class="row"><button class="main" data-a="person-save">Salva</button>${close}${p.id ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
+  }
+  if (D.k === 'quick') {
+    const x = D.dup, t = (k, l, a) => `<label class="w">${l}<input id="q-${k}" autocomplete="off" value="${esc(D.p[k])}" ${a}></label>`;
+    return `<h2 id="dt">Nuova persona</h2><div class="f">${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}${t('phone', 'Telefono (facoltativo)', 'type="tel" maxlength="25"')}</div>
+  <p id="qerr" class="err" role="alert">${x ? `In anagrafica c’è già ${esc(x.surname + ' ' + x.name)}${x.phone ? ', telefono ' + esc(x.phone) : ', senza telefono'}.` : ''}</p>
+  <div class="row" style="margin-top:14px">${x ? '<button class="main" data-a="quick-use">Usa questa persona</button><button data-a="quick-save">Inserisci comunque</button>' : '<button class="main" data-a="quick-save">Salva e scegli</button>'}<button data-a="quick-back">Indietro</button></div>`;
   }
   if (D.k === 'sell') {
     const f = D.f;
@@ -505,6 +511,33 @@ const ACT = {
     await post(`/api/people/${D.p.id}/delete`, { rev: D.p.rev }); hide(); await refresh(); toast('Persona eliminata.');
   },
 
+  /** Dalla prenotazione: inserisce chi non è in anagrafica e torna con la persona già scelta. */
+  quick() {
+    clearTimeout(placeT); placeN++; D.list = []; D.sel = -1;
+    const f = D.f, [surname = '', ...rest] = f.person ? [] : f.name.trim().split(/\s+/); // l'elenco mostra prima il cognome
+    D = { k: 'quick', back: D, dup: null, p: { surname, name: rest.join(' '), phone: f.person ? '' : f.phone } };
+    show(); $(surname && !rest.length ? '#q-name' : '#q-surname').focus();
+  },
+  'quick-back'() { D = D.back; show(); $('#f-name').focus(); act(check); },
+  'quick-use'() { const p = D.dup; D = D.back; chooseBooker(p); show(); $('#f-name').focus(); },
+  async 'quick-save'() {
+    const d = D, p = d.p, fail = (m, k) => { $('#qerr').textContent = m; if (k) $('#q-' + k).focus(); };
+    if (!p.surname.trim()) return fail('Scrivi il cognome.', 'surname');
+    if (!p.name.trim()) return fail('Scrivi il nome.', 'name');
+    let r;
+    try {
+      if (!d.dup) {
+        const key = x => [...CF.words(x.surname), ...CF.words(x.name)].join(' '), { people } = await post('/api/people/search', { q: p.surname + ' ' + p.name });
+        if (D !== d) return;
+        d.dup = people.find(x => key(x) === key(p)) ?? null;
+        if (d.dup) { show(); return; }
+      }
+      r = await post('/api/people', p);
+    } catch (e) { if (D === d) return fail(e.message); throw e; }
+    if (D !== d) return;
+    D = d.back; chooseBooker(r.person); show(); $('#f-name').focus(); toast('Persona inserita in anagrafica.');
+  },
+
   sell: () => openSell(),
   async 'person-sell'() {
     if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
@@ -618,9 +651,12 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'user', 'temp', 'person', 'sell', 'ctype'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'quick', 'user', 'temp', 'person', 'sell', 'ctype'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
+// Esc nell'inserimento veloce torna alla prenotazione, senza perderla.
+dlg.addEventListener('cancel', e => { if (D?.k === 'quick') { e.preventDefault(); act(ACT['quick-back']); } });
+dlg.addEventListener('keydown', e => { if (e.key === 'Enter' && D?.k === 'quick' && e.target.tagName === 'INPUT') { e.preventDefault(); if (!D.dup) act(ACT['quick-save'], true); } });
 dlg.addEventListener('toggle', async e => {
   const el = e.target, id = el.dataset?.log; if (!id || !el.open) return;
   const { log } = await get(`/api/bookings/${id}/log`).catch(() => ({ log: [] }));
@@ -636,6 +672,7 @@ document.addEventListener('input', e => {
     D.f.person = null; t.maxLength = 60; $('#f-who').innerHTML = whoText(D.f); searchBooker(); }
   if (t.id === 'u-person') { D.f.name = t.value; D.u.person = D.u.card = null; $('#u-who').textContent = userWho(D.u); searchBooker(); }
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
+  if (D?.k === 'quick' && t.id.startsWith('q-')) { D.p[t.id.slice(2)] = t.value; if (D.dup) { D.dup = null; show(); } else $('#qerr').textContent = ''; }
   if (t.id === 'pfind') { U.who = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 'mfind') { U.card = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 's-name') { D.f.name = t.value; D.f.person = null; $('#s-who').textContent = sellWho(null); searchBooker(); }
