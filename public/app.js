@@ -18,7 +18,7 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], mycards: [], companies: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], mycards: [], companies: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
@@ -128,7 +128,7 @@ function vSum() {
   const ds = Array.from({ length: U.range }, (_, i) => add(U.date, i)), bs = S.b.filter(b => ds.includes(b.date)), C = S.cfg;
   const openDays = ds.filter(d => !C.closed.includes(d)), g = bs.filter(b => b.type === 'gioco');
   const sum = f => g.reduce((s, b) => s + f(b), 0), tot = sum(b => b.st === 'annullata' ? 0 : b.price), left = sum(due), back = sum(refund);
-  const cash = ds.reduce((s, d) => s + (S.cash[d] || 0), 0);
+  const cashOf = k => ds.reduce((s, d) => s + (S.cash[d]?.[k] || 0), 0), firms = Object.keys(CO.COMPANIES), cash = firms.reduce((s, k) => s + cashOf(k), 0);
   const bands = [[0, 780], [780, 1080], [1080, 1440], [0, 1440]];
   /** Minuti tra x e y dentro la fascia e dentro l'orario di apertura di quel giorno. */
   const inside = (d, [a, z], x = 0, y = 1440) => { const h = R.hours(C, d); return Math.max(0, Math.min(z, h.close, y) - Math.max(a, h.open, x)); };
@@ -138,7 +138,9 @@ function vSum() {
   const cell = (c, b) => { const v = occ(c, b); return v === null ? '<td>-</td>' : `<td class="h" style="--p:${v}">${v}%</td>`; };
   return dateBar(`<div class="chips" style="margin:0"><button data-a="range" data-v="1" ${on(U.range === 1)}>Un giorno</button><button data-a="range" data-v="7" ${on(U.range === 7)}>7 giorni</button></div>`) +
     `<div class="figs"><div><b>${all === null ? '-' : all + '%'}</b>campi occupati</div><div><b>${eur(tot)}</b>valore delle prenotazioni</div><div><b>${eur(left)}</b>da incassare</div>${back ? `<div><b>${eur(back)}</b>da restituire</div>` : ''}<div><b>${eur(cash)}</b>${U.range === 1 ? 'incassati in questo giorno' : 'incassati in questi giorni'}</div></div>
- <p class="mut small" style="margin:-12px 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, e le tessere vendute quel giorno. Così si confrontano con la cassa.</p>
+ <section class="firms" aria-labelledby="firms"><h3 id="firms">Incassi per azienda</h3><div class="figs">${firms.map(k => `<div><b>${eur(cashOf(k))}</b>${esc(S.firms[k] || CO.COMPANIES[k].n)}<br><span class="mut small">${k === 'soci' ? 'quote dei soci e tessere' : 'quote dei frequentatori'}</span></div>`).join('')}</div>
+ <p class="mut small">Ogni quota va all’azienda di chi la paga: conta se è socio il giorno della partita. I posti senza nome seguono chi ha prenotato.</p></section>
+ <p class="mut small" style="margin:0 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, e le tessere vendute quel giorno. Così si confrontano con la cassa.</p>
  <div class="two"><section><h3>Occupazione per campo e fascia oraria</h3><table><thead><tr><th>Campo</th><th>Fino alle 13</th><th>13-18</th><th>Dalle 18</th><th>Totale</th></tr></thead><tbody>${COURTS.map(c => `<tr><td>${cn(c.id)}</td>${bands.map(b => cell(c.id, b)).join('')}</tr>`).join('')}</tbody></table></section>
  <section>${rl.length ? `<h3>Da restituire</h3>${rl.map(row).join('')}<br>` : ''}<h3>Da incassare</h3>${dl.slice(0, U.all ? 999 : 10).map(row).join('') || '<p class="mut">Nulla da incassare.</p>'}${dl.length > 10 ? `<button data-a="all" style="margin-top:12px">${U.all ? 'Mostra meno' : `Mostra tutte (${dl.length})`}</button>` : ''}</section></div>`;
 }

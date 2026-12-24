@@ -85,6 +85,38 @@ async function tariffs(db, person, name, dates, old) {
   return dates.map(d => R.catOn(cards, d));
 }
 const cardsOf = async (db, person) => person ? (await db.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok'`, [person])).rows : [];
+
+// ---------- incassi: ognuno è di una delle due aziende ----------
+/** Chi paga il posto i: la persona assegnata, oppure chi ha prenotato se il posto è libero. */
+const payer = (b, i) => i && b.pl[i].n ? { person: b.pl[i].p ?? null, cat: 'esterno' } : { person: b.person, cat: b.cat };
+/** Azienda dei soci se chi paga è socio il giorno della partita, altrimenti quella fiscale. */
+async function companyOf(c, b, i) {
+  const { person, cat } = payer(b, i);
+  return (person ? R.catOn(await cardsOf(c, person), b.date) : cat) === 'socio' ? 'soci' : 'fiscale';
+}
+const cashIn = (c, me, b, i, amount, company) => c.query('INSERT INTO payments (booking_id, player, amount, user_id, company) VALUES ($1,$2,$3,$4,$5)', [b.id, i, amount, me.id, company]);
+/** Quanto ha incassato ogni azienda per il posto i, dall'ultimo incasso. */
+const held = async (c, b, i) => (await c.query('SELECT company, sum(amount) AS sum FROM payments WHERE booking_id = $1 AND player = $2 GROUP BY company HAVING sum(amount) > 0 ORDER BY max(id) DESC', [b.id, i])).rows;
+/** Restituisce dalla stessa azienda che aveva incassato, anche se nel frattempo chi paga ha cambiato categoria. */
+async function giveBack(c, me, b, i, amount) {
+  for (const h of await held(c, b, i)) {
+    const n = Math.min(h.sum, amount);
+    if (n) await cashIn(c, me, b, i, -n, h.company);
+    amount -= n;
+  }
+}
+/** Se cambia chi paga un posto già pagato, l'importo passa all'azienda giusta: il totale della cassa resta uguale. */
+async function moveCash(c, me, old, b) {
+  const who = (x, i) => JSON.stringify([payer(x, i), x.date]);
+  for (const [i, p] of b.pl.entries()) {
+    if (!p.paid || !old.pl[i] || who(old, i) === who(b, i)) continue;
+    const to = await companyOf(c, b, i);
+    for (const h of await held(c, b, i)) if (h.company !== to) {
+      await cashIn(c, me, b, i, -h.sum, h.company);
+      await cashIn(c, me, b, i, h.sum, to);
+    }
+  }
+}
 /** Giocatori ammessi per lo sport. Una prenotazione già fatta può tenere il numero che aveva. */
 const readNp = (q, sport, old) => old?.sport === sport && old.pl.length && q.np === old.pl.length ? q.np : pick(q.np, R.SPORTS[sport].pl, 'Numero di giocatori');
 
@@ -169,7 +201,8 @@ const itD = k => k.split('-').reverse().join('/');
 const readType = q => ({ name: text(q.name, 40, 'Scrivi il nome della tessera.'), price: int(q.price, 0, 1e6, 'Costo'), expires: date(q.expires), active: q.active !== false });
 const notPast = t => { if (t.expires < R.today()) throw bad('La scadenza è già passata.'); };
 const logCard = (c, me, action, m) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { membership: m.id, person: m.person }]);
-const payCard = (c, me, m, amount) => amount && c.query('INSERT INTO payments (membership_id, amount, user_id) VALUES ($1,$2,$3)', [m.id, amount, me.id]);
+/** Le tessere sono sempre dell'azienda dei soci. */
+const payCard = (c, me, m, amount) => amount && c.query("INSERT INTO payments (membership_id, amount, user_id, company) VALUES ($1,$2,$3,'soci')", [m.id, amount, me.id]);
 
 /**
  * Impronta delle ultime modifiche: se non cambia, le pagine aperte non rileggono tutto il calendario ogni volta.
@@ -193,12 +226,15 @@ export const routes = {
     if (to < from || R.add(from, 62) < to) throw bad('Periodo non valido.');
     const v = await version(pool); // prima dei dati: una modifica arrivata nel mezzo si vede al giro dopo
     if (q.v === v) return { same: true };
-    const [cfg, b, cash] = await Promise.all([config(pool),
+    const [cfg, b, cash, names] = await Promise.all([config(pool),
       pool.query(`SELECT ${COLS} FROM bookings WHERE date BETWEEN $1 AND $2 ORDER BY date, start_min, id`, [from, to]),
-      pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, sum(amount) AS sum FROM payments
-        WHERE (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to])]);
+      pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, company, sum(amount) AS sum FROM payments
+        WHERE (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1, 2`, [from, to]),
+      pool.query(`SELECT id, coalesce(data->>'name', '') AS name FROM companies`)]);
+    const sums = {}; // per giorno e per azienda
+    for (const r of cash.rows) (sums[r.date] ??= {})[r.company] = r.sum;
     // Le annullate servono solo se c'è ancora denaro da restituire.
-    return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x)), cash: Object.fromEntries(cash.rows.map(r => [r.date, r.sum])) };
+    return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x)), cash: sums, firms: Object.fromEntries(names.rows.map(r => [r.id, r.name])) };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
     const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), weeks = int(q.weeks ?? 1, 1, 24, 'Numero di settimane');
@@ -248,8 +284,9 @@ export const routes = {
     if (gone) throw new Fail(409, `${gone.n || 'Uno dei giocatori da togliere'} ha già pagato: prima segna la quota come non pagata.`);
     f.pl = g ? players(f.name, np).map((p, i) => !b.pl[i] ? p : i ? b.pl[i] : { ...b.pl[i], n: f.name }) : [];
     if (b.paid && f.type !== 'lezione') throw new Fail(409, 'Questa lezione è segnata come pagata: prima segnala come non pagata.');
-    const op = randomUUID();
-    return { b: await change(c, op, me, moved ? 'spostata' : 'modificata', b, f), moved, op };
+    const op = randomUUID(), now = await change(c, op, me, moved ? 'spostata' : 'modificata', b, f);
+    await moveCash(c, me, b, now);
+    return { b: now, moved, op };
   })],
   'POST /api/bookings/:id/pay': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev), qs = R.shares(b), pl = structuredClone(b.pl);
@@ -258,7 +295,7 @@ export const routes = {
       const now = q.all || q.paid ? qs[i] : 0, diff = now - pl[i].paid;
       if (!diff) continue;
       pl[i].paid = now;
-      await c.query('INSERT INTO payments (booking_id, player, amount, user_id) VALUES ($1,$2,$3,$4)', [b.id, i, diff, me.id]);
+      if (diff > 0) await cashIn(c, me, b, i, diff, await companyOf(c, b, i)); else await giveBack(c, me, b, i, -diff);
     }
     return { b: await change(c, randomUUID(), me, 'pagamento', b, { pl }) };
   })],
@@ -284,7 +321,9 @@ export const routes = {
         if (cat !== b.cat) Object.assign(patch, { cat, price: R.price(cfg, b.sport, cat, b.start, b.dur, b.pl.length) });
       }
     }
-    return { b: await change(c, randomUUID(), me, 'modificata', b, patch) };
+    const now = await change(c, randomUUID(), me, 'modificata', b, patch);
+    await moveCash(c, me, b, now);
+    return { b: now };
   })],
   'POST /api/bookings/:id/noshow': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev);
@@ -312,7 +351,8 @@ export const routes = {
       if (x) throw new Fail(409, 'Non si può ripristinare. ' + clashText(cfg, x));
       const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid = false } = o;
       const person = o.person ? (await c.query('SELECT id FROM people WHERE id = $1 FOR SHARE', [o.person])).rows[0]?.id ?? null : null; // nel frattempo può essere stata eliminata
-      await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid, person });
+      const now = await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid, person });
+      await moveCash(c, me, b, now);
     }
     return { n: rows.length };
   })],

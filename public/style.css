@@ -83,6 +83,7 @@ aside{background:var(--pan);border-radius:12px;padding:18px;align-self:start}
 .mine{border-top:1px solid var(--line);padding:12px 0}.mine button{margin-top:8px}
 /* riepilogo */
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin:0 0 24px}
+.firms{margin-bottom:12px}.firms .figs{grid-template-columns:repeat(auto-fit,minmax(200px,max-content));gap:16px 48px;margin:8px 0}
 .figs b{display:block;font-size:36px;line-height:1.1}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:32px}
 table{width:100%;border-collapse:collapse;margin-top:10px}th{font-size:14px;text-align:right;color:var(--mut);padding:6px 4px}td{padding:9px 6px;text-align:right;border:2px solid var(--bg)}
