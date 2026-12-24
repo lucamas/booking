@@ -171,6 +171,14 @@ CREATE INDEX IF NOT EXISTS payments_booking ON payments (booking_id) WHERE booki
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS light int NOT NULL DEFAULT 0 CHECK (light >= 0), ADD COLUMN IF NOT EXISTS light_set boolean;
 UPDATE bookings b SET light = least(b.price, round((c.data#>>ARRAY['sp', b.sport, 'l'])::numeric * 100)::int)
   FROM config c WHERE b.type = 'gioco' AND b.light = 0 AND b.light_set IS NULL AND b.start_min + b.dur > (c.data->>'luci')::int;
+`, `
+-- Articoli in vendita. Quelli venduti stanno nel posto del giocatore (bookings.pl, voce art) con nome e prezzo di quel momento.
+CREATE TABLE IF NOT EXISTS articles (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  price int NOT NULL CHECK (price > 0)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS articles_name ON articles (lower(name));
 `];
 
 export function connect(url) {

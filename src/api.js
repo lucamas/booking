@@ -195,6 +195,10 @@ function likes(q) {
 /** Nel registro resta chi ha fatto cosa, non i dati personali: così eliminare una persona li elimina davvero. */
 const logPerson = (c, me, action, id) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { person: id }]);
 
+// ---------- articoli in vendita ----------
+const readArticle = q => ({ name: text(typeof q.name === 'string' ? q.name.replace(/\s+/g, ' ') : '', 40, 'Scrivi il nome dell’articolo.'), price: int(q.price, 1, 1e6, 'Prezzo') });
+const logArticle = (c, me, action, before, after) => c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, action, before && { article: before }, after && { article: after }]);
+
 // ---------- tessere ----------
 const CARD = `m.id, m.person_id AS person, m.name, m.price, m.start_date AS start, m.end_date AS end, m.st`;
 const itD = k => k.split('-').reverse().join('/');
@@ -233,8 +237,8 @@ export const routes = {
       pool.query(`SELECT id, coalesce(data->>'name', '') AS name FROM companies`)]);
     const sums = {}; // per giorno e per azienda
     for (const r of cash.rows) (sums[r.date] ??= {})[r.company] = r.sum;
-    // Le annullate servono solo se c'è ancora denaro da restituire.
-    return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x)), cash: sums, firms: Object.fromEntries(names.rows.map(r => [r.id, r.name])) };
+    // Le annullate servono solo se c'è ancora denaro da restituire, o articoli da incassare.
+    return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x) || R.due(x)), cash: sums, firms: Object.fromEntries(names.rows.map(r => [r.id, r.name])) };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
     const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), weeks = int(q.weeks ?? 1, 1, 24, 'Numero di settimane');
@@ -285,6 +289,8 @@ export const routes = {
     f.price = !g ? 0 : same ? b.price : R.fee(cfg, f.sport, f.cat, f.start, f.dur, np) + f.light;
     const gone = b.pl.slice(np).find(p => p.paid);
     if (gone) throw new Fail(409, `${gone.n || 'Uno dei giocatori da togliere'} ha già pagato: prima segna la quota come non pagata.`);
+    const buyer = b.pl.slice(np).find(p => p.art);
+    if (buyer) throw new Fail(409, `${buyer.n || 'Uno dei giocatori da togliere'} ha articoli sul conto: prima toglili.`);
     f.pl = g ? players(f.name, np).map((p, i) => !b.pl[i] ? p : i ? b.pl[i] : { ...b.pl[i], n: f.name }) : [];
     if (b.paid && f.type !== 'lezione') throw new Fail(409, 'Questa lezione è segnata come pagata: prima segnala come non pagata.');
     const op = randomUUID(), now = await change(c, op, me, moved ? 'spostata' : 'modificata', b, f);
@@ -316,6 +322,30 @@ export const routes = {
     if (yes && !light) throw bad('Per questo sport la luce non ha un costo.');
     return { b: await change(c, randomUUID(), me, yes ? 'luce aggiunta' : 'luce tolta', b, { light, light_set: yes, price: b.price - b.light + light }) };
   })],
+  // Articoli sul conto di un giocatore. Con quello che ha già pagato, resta da incassare la differenza.
+  'POST /api/bookings/:id/sell': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const b = await lockBooking(c, +id, q.rev);
+    if (!R.live(b) || b.type !== 'gioco') throw new Fail(409, 'Questa prenotazione è stata disdetta.');
+    const pl = structuredClone(b.pl), seat = pl[int(q.i, 0, pl.length - 1, 'Giocatore')], art = seat.art ??= [], sold = [];
+    if (!Array.isArray(q.items) || !q.items.length || q.items.length > 100) throw bad('Scegli almeno un articolo.');
+    for (const it of q.items) {
+      const n = int(it?.q, 1, 99, 'Numero di articoli'), x = (await c.query('SELECT * FROM articles WHERE id = $1 FOR SHARE', [int(it.id, 1, 2 ** 31 - 1, 'Articolo')])).rows[0];
+      // Chi ha visto un altro prezzo deve ricontrollare prima di addebitare.
+      if (!x || x.price !== it.price) throw new Fail(409, 'L’elenco degli articoli è appena cambiato: ricontrolla e riprova.');
+      const same = art.find(y => y.a === x.id && y.n === x.name && y.c === x.price);
+      if (same) same.q += n; else art.push({ a: x.id, n: x.name, c: x.price, q: n });
+      sold.push(`${n} ${x.name}`);
+    }
+    return { b: await change(c, randomUUID(), me, 'venduto ' + sold.join(', '), b, { pl }) };
+  })],
+  // Toglie un pezzo della voce k. Se era già pagato, risulta da rendere.
+  'POST /api/bookings/:id/unsell': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), seat = pl[int(q.i, 0, pl.length - 1, 'Giocatore')], art = seat.art ?? [];
+    const x = art[int(q.k, 0, art.length - 1, 'Articolo')];
+    if (!--x.q) art.splice(q.k, 1);
+    if (!art.length) delete seat.art;
+    return { b: await change(c, randomUUID(), me, 'tolto 1 ' + x.n, b, { pl }) };
+  })],
   'POST /api/bookings/:id/player': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
     const who = await booker(c, { type: 'gioco', person: q.person }), n = who ? fullName(who) : text(q.n, 60, i ? '' : 'Scrivi il nome di chi prenota.');
@@ -323,7 +353,8 @@ export const routes = {
     if (i) {
       // Chi ha prenotato, o nessuno: il posto torna da assegnare.
       const free = who ? who.id === b.person : !n || n === b.name;
-      pl[i] = { n: free ? '' : n, paid: pl[i].paid, ...(who && !free ? { p: who.id } : {}) };
+      const { p, ...seat } = pl[i]; // pagamenti e articoli restano sul posto
+      pl[i] = { ...seat, n: free ? '' : n, ...(who && !free ? { p: who.id } : {}) };
     } else {
       pl[0].n = patch.name = n;
       // La tariffa segue chi prenota. Un altro nome al posto della persona scelta: tessera e telefono non valgono più.
@@ -479,6 +510,27 @@ export const routes = {
     const p = await lockPerson(c, id, q.rev);
     await c.query('DELETE FROM people WHERE id = $1', [p.id]);
     await logPerson(c, me, 'persona eliminata', p.id);
+    return {};
+  })],
+
+  // --- articoli: l'elenco lo decide il gestore, li vende anche la segreteria ---
+  'GET /api/articles': [STAFF, async ({ pool }) => ({ articles: (await pool.query('SELECT * FROM articles ORDER BY lower(name)')).rows })],
+  'POST /api/articles': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const a = readArticle(q), article = (await c.query('INSERT INTO articles (name, price) VALUES ($1,$2) RETURNING *', [a.name, a.price])).rows[0];
+    await logArticle(c, me, 'articolo inserito', null, article);
+    return { article };
+  })],
+  'POST /api/articles/:id': [['gestore'], async ({ pool, me, q, id }) => tx(pool, async c => {
+    const a = readArticle(q), old = (await c.query('SELECT * FROM articles WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!old) throw new Fail(404, 'Articolo non trovato.');
+    const article = (await c.query('UPDATE articles SET name = $2, price = $3 WHERE id = $1 RETURNING *', [old.id, a.name, a.price])).rows[0];
+    await logArticle(c, me, 'articolo modificato', old, article);
+    return { article };
+  })],
+  'POST /api/articles/:id/delete': [['gestore'], async ({ pool, me, id }) => tx(pool, async c => {
+    const old = (await c.query('DELETE FROM articles WHERE id = $1 RETURNING *', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!old) throw new Fail(404, 'Articolo non trovato.');
+    await logArticle(c, me, 'articolo eliminato', old, null);
     return {};
   })],
 
