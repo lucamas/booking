@@ -102,14 +102,14 @@ function vCal() {
   const shut = C.closed.includes(U.date);
   if (shut && !bs.length) return h + `<div class="closed"><h3>Circolo chiuso</h3><p class="mut">${boss() ? 'I giorni di chiusura si cambiano in Configurazione.' : 'I giorni di chiusura li cambia il gestore.'}</p></div>`;
   if (shut) h += `<p class="err" style="margin-bottom:10px">Circolo chiuso, ma ${bs.length === 1 ? 'resta 1 prenotazione' : `restano ${bs.length} prenotazioni`} da spostare o annullare.</p>`;
-  const A = Math.floor(Math.min(C.open, ...bs.map(b => b.start)) / 60) * 60, Z = Math.max(C.close, ...bs.map(b => b.start + b.dur)), H = px(Z - A);
+  const { open, close: shutAt } = R.hours(C, U.date), A = Math.floor(Math.min(open, ...bs.map(b => b.start)) / 60) * 60, Z = Math.max(shutAt, ...bs.map(b => b.start + b.dur)), H = px(Z - A);
   h += `<div class="cal" id="cal" data-from="${A}" tabindex="0" aria-label="Calendario dei campi"><div class="grid" style="grid-template-columns:52px repeat(${cs.length},minmax(116px,1fr));min-width:${52 + 116 * cs.length}px"><div class="ch corner"></div>`;
   h += cs.map(c => `<div class="ch">${pic(c.sp)}<div>${cn(c.id)}${c.sp[1] ? '<small>Tennis, calcio</small>' : ''}</div></div>`).join('');
   h += `<div class="axis" style="height:${H}px">`; for (let t = A; t < Z; t += 60) h += `<span style="top:${px(t - A)}px">${hm(t)}</span>`; h += '</div>';
   const now = R.clock(), q = U.find.trim().toLowerCase();
   for (const c of cs) {
     h += `<div class="col" data-col="${c.id}" style="height:${H}px">`;
-    if (!shut) for (let t = C.open; t < C.close; t += R.SLOT) if (!bs.some(b => b.court === c.id && b.start <= t && b.start + b.dur > t))
+    if (!shut) for (let t = open; t < shutAt; t += R.SLOT) if (!bs.some(b => b.court === c.id && b.start <= t && b.start + b.dur > t))
       h += `<button class="slot" style="top:${px(t - A)}px;height:${px(R.SLOT)}px" data-a="slot" data-c="${c.id}" data-t="${t}" aria-label="Prenota ${cn(c.id)} alle ${hm(t)}">+ ${hm(t)}</button>`;
     for (const b of bs.filter(b => b.court === c.id)) {
       const d = due(b), r = refund(b), sub = b.type === 'gioco' ? (b.st === 'assente' ? 'Non presentati' : d ? 'Da pagare ' + eur(d) : r ? 'Da rendere ' + eur(r) : 'Pagato') : TYPES[b.type];
@@ -123,11 +123,13 @@ function vCal() {
 }
 function vSum() {
   const ds = Array.from({ length: U.range }, (_, i) => add(U.date, i)), bs = S.b.filter(b => ds.includes(b.date)), C = S.cfg;
-  const open = ds.filter(d => !C.closed.includes(d)).length, g = bs.filter(b => b.type === 'gioco');
+  const openDays = ds.filter(d => !C.closed.includes(d)), g = bs.filter(b => b.type === 'gioco');
   const sum = f => g.reduce((s, b) => s + f(b), 0), tot = sum(b => b.st === 'annullata' ? 0 : b.price), left = sum(due), back = sum(refund);
   const cash = ds.reduce((s, d) => s + (S.cash[d] || 0), 0);
-  const bands = [[C.open, Math.min(780, C.close)], [Math.max(780, C.open), Math.min(1080, C.close)], [Math.max(1080, C.open), C.close], [C.open, C.close]];
-  const occ = (c, [a, z]) => { const av = (z - a) * open * (c ? 1 : COURTS.length); if (z <= a || av <= 0) return null; return Math.round(100 * bs.filter(b => live(b) && b.type !== 'manutenzione' && (!c || b.court === c) && !C.closed.includes(b.date)).reduce((s, b) => s + Math.max(0, Math.min(z, b.start + b.dur) - Math.max(a, b.start)), 0) / av); };
+  const bands = [[0, 780], [780, 1080], [1080, 1440], [0, 1440]];
+  /** Minuti tra x e y dentro la fascia e dentro l'orario di apertura di quel giorno. */
+  const inside = (d, [a, z], x = 0, y = 1440) => { const h = R.hours(C, d); return Math.max(0, Math.min(z, h.close, y) - Math.max(a, h.open, x)); };
+  const occ = (c, k) => { const av = openDays.reduce((s, d) => s + inside(d, k), 0) * (c ? 1 : COURTS.length); if (!av) return null; return Math.round(100 * bs.filter(b => live(b) && b.type !== 'manutenzione' && (!c || b.court === c) && !C.closed.includes(b.date)).reduce((s, b) => s + inside(b.date, k, b.start, b.start + b.dur), 0) / av); };
   const all = occ(null, bands[3]), row = b => `<button class="due" data-a="open" data-id="${b.id}"><span>${esc(b.name)}<br><span class="mut small">${fmt(b.date, { weekday: 'short', day: 'numeric', month: 'short' })}, ${hm(b.start)}, ${cn(b.court)}${({ tardiva: ', disdetta tardiva', assente: ', non presentati', annullata: ', annullata' })[b.st] || ''}</span></span><b>${eur(due(b) || refund(b))}</b></button>`;
   const dl = g.filter(due).sort((a, b) => (b.st !== 'ok') - (a.st !== 'ok') || a.date.localeCompare(b.date) || a.start - b.start), rl = g.filter(refund);
   const cell = (c, b) => { const v = occ(c, b); return v === null ? '<td>-</td>' : `<td class="h" style="--p:${v}">${v}%</td>`; };
@@ -144,7 +146,8 @@ function vSet() {
   const n = (k, l, v, s = .5) => `<label>${l}<input type="number" min="0" step="${s}" inputmode="decimal" id="${id(k)}" data-cfg="${k}" value="${v}"></label>`;
   const rates = (p, r, d = '') => [['gs', 'Giorno, socio €'], ['ge', 'Giorno, esterno €'], ['ss', 'Sera, socio €'], ['se', 'Sera, esterno €']].map(([k, l]) => n(p + k, l, r[d + k])).join('');
   return `${C.checked ? '' : '<div class="note"><b>Orari, tariffe e disdetta sono valori di esempio.</b> Controllali prima di usare i prezzi con i clienti.<div class="row"><button data-a="checked">Ho controllato, sono giusti</button></div></div>'}<p class="mut">Ogni valore si salva appena esci dalla casella e vale per tutti. Il prezzo vale per la durata indicata; per durate più lunghe cresce in proporzione. I prezzi già prenotati restano uguali.</p>
- <div class="set">${t('open', 'Apertura')}${t('close', 'Chiusura')}${t('sera', 'Tariffa serale dalle')}${t('luci', 'Luci dalle')}${n('adv', 'Giorni di anticipo', C.adv, 1)}${n('free', 'Disdetta gratuita (ore)', C.free, 1)}</div>
+ <h3 style="margin-top:22px">Orari di apertura</h3><div class="two hrs">${[['', 'Dal lunedì al venerdì'], ['w', 'Sabato e domenica']].map(([p, l]) => `<div role="group" aria-label="${l}"><h4>${l}</h4><div class="set">${t(p + 'open', 'Apertura')}${t(p + 'close', 'Chiusura')}</div></div>`).join('')}</div>
+ <h3>Regole e fasce</h3><div class="set">${t('sera', 'Tariffa serale dalle')}${t('luci', 'Luci dalle')}${n('adv', 'Giorni di anticipo', C.adv, 1)}${n('free', 'Disdetta gratuita (ore)', C.free, 1)}</div>
  ${Object.entries(SPORTS).map(([k, s]) => { const p = 'sp.' + k + '.', r = C.sp[k]; return `<div class="sh" style="--c:var(--${k})"><i></i><h3>${s.n}</h3></div><div class="set">${n(p + 'dur', 'Durata minima (minuti)', r.dur, 30)}<label>Il giocatore può allungare<select id="${id(p + 'ext')}" data-cfg="${p}ext">${opts([['true', 'Sì'], ['false', 'No']], r.ext)}</select></label>${s.dbl ? `${n(p + 'l', 'Luci €', r.l)}</div><h4>Singolo</h4><div class="set">${rates(p, r)}</div><h4>Doppio</h4><div class="set">${rates(p + 'd', r, 'd')}` : rates(p, r) + n(p + 'l', 'Luci €', r.l)}</div>`; }).join('')}
  <h3>Giorni di chiusura</h3><div class="row" style="margin:10px 0 26px">${C.closed.map(k => `<button data-a="cfg" data-k="close-del" data-v="${k}" aria-label="Togli la chiusura di ${longD(k)}">${fmt(k, { day: 'numeric', month: 'long', year: 'numeric' })} ×</button>`).join('')}<input type="date" id="newclose" style="width:auto" aria-label="Nuovo giorno di chiusura"><button data-a="close-add">Aggiungi</button></div>`;
 }
@@ -274,9 +277,9 @@ async function settlePlace() {
 
 // ---------- giocatore ----------
 function freeAt(sport, date, dur = S.cfg.sp[sport].dur) {
-  const C = S.cfg, o = [];
+  const C = S.cfg, { open, close: shutAt } = R.hours(C, date), o = [];
   if (C.closed.includes(date)) return o;
-  for (let t = C.open; t + dur <= C.close; t += R.SLOT) {
+  for (let t = open; t + dur <= shutAt; t += R.SLOT) {
     if (R.instant(date, t) <= Date.now()) continue;
     const cs = COURTS.filter(c => c.sp.includes(sport) && !clash(S.b, c.id, date, t, t + dur));
     if (cs.length) o.push({ t, cs });
@@ -303,7 +306,7 @@ const whoText = f => f.phone ? 'Telefono ' + esc(f.phone) : f.person ? 'Dall’a
 function vDlg() {
   const C = S.cfg;
   if (D.k === 'form') {
-    const f = D.f, c = court(f.court), g = f.type === 'gioco', starts = []; for (let t = C.open; t < C.close; t += 30) starts.push([t, hm(t)]); if (!starts.some(s => s[0] === f.start)) starts.push([f.start, hm(f.start)]);
+    const f = D.f, c = court(f.court), g = f.type === 'gioco', { open, close: shutAt } = R.hours(C, f.date), starts = []; for (let t = open; t < shutAt; t += 30) starts.push([t, hm(t)]); if (!starts.some(s => s[0] === f.start)) starts.push([f.start, hm(f.start)]);
     const lo = g ? C.sp[f.sport].dur : 30; if (f.dur < lo) f.dur = lo;
     const durs = [...new Set([...Array(16).keys()].map(i => 30 * (i + 1)).filter(d => d >= lo).concat(f.dur))].sort((a, b) => a - b).map(d => [d, d + ' minuti']);
     const k = D.chk, o = f.old, same = o && ['type', 'sport', 'cat', 'dur', 'start'].every(x => o[x] === f[x]) && R.isDouble(o.sport, o.pl.length) === R.isDouble(f.sport, f.np), pr = same ? o.price : R.price(C, f.sport, f.cat, f.start, f.dur, f.np);
@@ -436,7 +439,7 @@ function draw() {
   if (ME.must_change) { app.innerHTML = `<div class="login"><div><h2>Scegli la tua password</h2><p class="mut" style="margin-top:6px">Quella che hai usato è provvisoria.</p></div></div>`; app.firstChild.insertAdjacentHTML('beforeend', pwForm()); return; }
   const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
   app.innerHTML = staff() ? vSeg() : vPlay();
-  const c2 = $('#cal'); if (c2) { if (pos) c2.scrollTo(...pos); else c2.scrollTop = Math.max(0, px(Math.min(R.clock().min, 1020) - S.cfg.open - 60)); }
+  const c2 = $('#cal'); if (c2) { if (pos) c2.scrollTo(...pos); else c2.scrollTop = Math.max(0, px(Math.min(R.clock().min, 1020) - R.hours(S.cfg, U.date).open - 60)); }
   if (days && $('.days')) $('.days').scrollLeft = days;
   if (!dlg.open) refocus(document, f, sel);
 }
@@ -636,11 +639,11 @@ function dragStart(){const{el,b}=G;G.on=true;el.classList.add('src');document.bo
  G.gh=document.createElement('div');G.gh.className='ghost';G.gh.style.setProperty('--c',el.style.getPropertyValue('--c'));G.gh.style.height=el.style.height;
  navigator.vibrate?.(15);dragMove();G.raf=requestAnimationFrame(dragScroll)}
 function dragMove(){
- const cols=[...document.querySelectorAll('.col')], b=G.b, C=S.cfg, away=x=>{const q=x.getBoundingClientRect();return Math.max(q.left-G.x,G.x-q.right,0)};
+ const cols=[...document.querySelectorAll('.col')], b=G.b, C=S.cfg, H=R.hours(C,b.date), away=x=>{const q=x.getBoundingClientRect();return Math.max(q.left-G.x,G.x-q.right,0)};
  const col=cols.reduce((m,x)=>away(x)<away(m)?x:m), c=court(col.dataset.col), from=+$('#cal').dataset.from;
- let t=Math.round((from+(G.y-col.getBoundingClientRect().top)*60/56-G.grab)/30)*30;t=Math.max(C.open,Math.min(C.close-b.dur,t));
+ let t=Math.round((from+(G.y-col.getBoundingClientRect().top)*60/56-G.grab)/30)*30;t=Math.max(H.open,Math.min(H.close-b.dur,t));
  const free=b.type==='manutenzione'||b.type==='torneo', x=clash(S.b,c.id,b.date,t,t+b.dur,b.id);
- const why=!free&&!c.sp.includes(b.sport)?'Campo non adatto: '+SPORTS[b.sport].n:C.closed.includes(b.date)?'Circolo chiuso':t<C.open?'Fuori orario':x?'Occupato: '+x.name:'';
+ const why=!free&&!c.sp.includes(b.sport)?'Campo non adatto: '+SPORTS[b.sport].n:C.closed.includes(b.date)?'Circolo chiuso':t<H.open?'Fuori orario':x?'Occupato: '+x.name:'';
  G.to={court:c.id,start:t,why};G.gh.classList.toggle('no',!!why);G.gh.style.top=(t-from)*56/60+1+'px';
  G.gh.textContent=hm(t)+'-'+hm(t+b.dur)+' '+(why||b.name);if(G.gh.parentNode!==col)col.append(G.gh)}
 function dragScroll(){if(!G?.on)return;const k=$('#cal'), q=k.getBoundingClientRect(), v=(p,a,z)=>p<a+36?-9:p>z-36?9:0;

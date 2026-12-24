@@ -58,7 +58,8 @@ async function findClash(c, b, skip = 0) {
 }
 const clashText = (cfg, x) => `${cfg.courts[x.court]} è già occupato dalle ${R.hm(x.start)} alle ${R.hm(x.start + x.dur)}: ${x.name}, ${R.SPORTS[x.sport].n.toLowerCase()}.`;
 
-function readForm(cfg, q) {
+/** dates = i giorni richiesti: l'orario deve andare bene in ognuno, perché nel weekend può essere diverso. */
+function readForm(cfg, q, dates) {
   const type = pick(q.type, Object.keys(R.TYPES), 'Tipo'), ct = R.court(q.court);
   if (!ct) throw bad('Campo non valido.');
   let sport = q.sport;
@@ -67,8 +68,10 @@ function readForm(cfg, q) {
     sport = ct.sp[0];
   }
   const f = { type, court: ct.id, sport, start: int(q.start, 0, 1410, 'Inizio'), dur: int(q.dur, 30, 1440, 'Durata') };
-  const why = R.timeProblem(cfg, f);
-  if (why) throw bad(why);
+  for (const d of dates) {
+    const why = R.timeProblem(cfg, { ...f, date: d });
+    if (why) throw bad(why);
+  }
   return f;
 }
 /**
@@ -191,7 +194,7 @@ export const routes = {
     return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x)), cash: Object.fromEntries(cash.rows.map(r => [r.date, r.sum])) };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
-    const cfg = await config(pool), f = readForm(cfg, q), d0 = date(q.date), weeks = int(q.weeks ?? 1, 1, 24, 'Numero di settimane');
+    const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), weeks = int(q.weeks ?? 1, 1, 24, 'Numero di settimane');
     const free = [], busy = [];
     for (let i = 0; i < weeks; i++) {
       const d = R.add(d0, i * 7);
@@ -204,9 +207,8 @@ export const routes = {
     return { free, busy, cats: await tariffs(pool, person, text(q.name, 130, ''), free, old) };
   }],
   'POST /api/bookings': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
-    const cfg = await config(c), f = readForm(cfg, q), g = f.type === 'gioco';
     if (!Array.isArray(q.dates) || !q.dates.length || q.dates.length > 24) throw bad('Scegli il giorno.');
-    const dates = [...new Set(q.dates.map(date))].sort(), np = g ? readNp(q, f.sport) : 0;
+    const cfg = await config(c), dates = [...new Set(q.dates.map(date))].sort(), f = readForm(cfg, q, dates), g = f.type === 'gioco', np = g ? readNp(q, f.sport) : 0;
     const who = await booker(c, q), name = who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
     const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), pl: players(name, np), series: dates.length > 1 ? randomUUID() : null };
     const op = randomUUID(), out = [], cats = await tariffs(c, base.person, name, dates);
@@ -219,7 +221,7 @@ export const routes = {
     return { b: out };
   })],
   'POST /api/bookings/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
-    const cfg = await config(c), b = await lockBooking(c, +id, q.rev), f = readForm(cfg, q), g = f.type === 'gioco';
+    const cfg = await config(c), b = await lockBooking(c, +id, q.rev), f = readForm(cfg, q, [date(q.date)]), g = f.type === 'gioco';
     if (!R.live(b)) throw new Fail(409, 'Questa prenotazione è stata disdetta.');
     f.date = date(q.date);
     const who = await booker(c, q);
@@ -447,7 +449,7 @@ export const routes = {
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
   'POST /api/play': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
-    const cfg = await config(c), f = readForm(cfg, { ...q, type: 'gioco' }), t = R.today();
+    const cfg = await config(c), f = readForm(cfg, { ...q, type: 'gioco' }, [date(q.date)]), t = R.today();
     f.date = date(q.date);
     if (!R.playerDurations(cfg, f.sport).includes(f.dur)) throw bad('Durata non disponibile.');
     if (f.date > R.add(t, cfg.adv)) throw bad(`Puoi prenotare fino a ${cfg.adv} giorni prima.`);
