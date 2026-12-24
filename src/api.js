@@ -25,7 +25,8 @@ const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone
 const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', pl: 'pl', st: 'st', person: 'person_id' };
 const val = (k, v) => k === 'pl' ? JSON.stringify(v) : v;
 const config = async (db, lock = '') => (await db.query(`SELECT data FROM config WHERE id = 1 ${lock}`)).rows[0].data;
-const players = (name, n) => Array.from({ length: n }, (_, i) => ({ n: i ? 'Giocatore ' + (i + 1) : name, paid: 0 }));
+/** Posti di una prenotazione: il primo è di chi prenota, gli altri restano vuoti finché non si assegnano. p = persona in anagrafica. */
+const players = (name, n) => Array.from({ length: n }, (_, i) => ({ n: i ? '' : name, paid: 0 }));
 
 const log = (c, op, user, action, before, after) => c.query(
   'INSERT INTO audit (op, user_id, action, booking_id, before, after) VALUES ($1,$2,$3,$4,$5,$6)',
@@ -114,7 +115,7 @@ const fullName = p => p.surname + ' ' + p.name;
 /** Chi prenota, se scelto dall'anagrafica: il nome è quello della scheda. */
 async function booker(c, q) {
   if (q.type !== 'gioco' || q.person == null) return null;
-  const p = (await c.query('SELECT id, surname, name FROM people WHERE id = $1 FOR SHARE', [int(q.person, 1, 2 ** 31 - 1, 'Persona')])).rows[0];
+  const p = (await c.query('SELECT id, surname, name, phone FROM people WHERE id = $1 FOR SHARE', [int(q.person, 1, 2 ** 31 - 1, 'Persona')])).rows[0];
   if (!p) throw new Fail(409, 'La persona scelta non è più in anagrafica: riscrivi il nome.');
   return p;
 }
@@ -237,8 +238,8 @@ export const routes = {
     const same = ['type', 'sport', 'cat', 'dur', 'start'].every(k => b[k] === f[k]) && R.isDouble(b.sport, b.pl.length) === R.isDouble(f.sport, np);
     f.price = !g ? 0 : same ? b.price : R.price(cfg, f.sport, f.cat, f.start, f.dur, np);
     const gone = b.pl.slice(np).find(p => p.paid);
-    if (gone) throw new Fail(409, `${gone.n} ha già pagato: prima segna la quota come non pagata.`);
-    f.pl = g ? players(f.name, np).map((p, i) => b.pl[i] ? { n: i ? b.pl[i].n : f.name, paid: b.pl[i].paid } : p) : [];
+    if (gone) throw new Fail(409, `${gone.n || 'Uno dei giocatori da togliere'} ha già pagato: prima segna la quota come non pagata.`);
+    f.pl = g ? players(f.name, np).map((p, i) => !b.pl[i] ? p : i ? b.pl[i] : { ...b.pl[i], n: f.name }) : [];
     const op = randomUUID();
     return { b: await change(c, op, me, moved ? 'spostata' : 'modificata', b, f), moved, op };
   })],
@@ -255,12 +256,20 @@ export const routes = {
   })],
   'POST /api/bookings/:id/player': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
-    pl[i].n = text(q.n, 60, '') || 'Giocatore ' + (i + 1);
-    const patch = i ? { pl } : { pl, name: pl[0].n };
-    // Un altro nome al posto della persona scelta: la tessera non vale più.
-    if (!i && pl[0].n !== b.name && b.person) {
-      patch.person = null; patch.phone = '';
-      if (b.cat === 'socio') Object.assign(patch, { cat: 'esterno', price: R.price(cfg, b.sport, 'esterno', b.start, b.dur, b.pl.length) });
+    const who = await booker(c, { type: 'gioco', person: q.person }), n = who ? fullName(who) : text(q.n, 60, i ? '' : 'Scrivi il nome di chi prenota.');
+    const patch = { pl };
+    if (i) {
+      // Chi ha prenotato, o nessuno: il posto torna da assegnare.
+      const free = who ? who.id === b.person : !n || n === b.name;
+      pl[i] = { n: free ? '' : n, paid: pl[i].paid, ...(who && !free ? { p: who.id } : {}) };
+    } else {
+      pl[0].n = patch.name = n;
+      // La tariffa segue chi prenota. Un altro nome al posto della persona scelta: tessera e telefono non valgono più.
+      if (who || (n !== b.name && b.person)) {
+        const [cat] = await tariffs(c, who?.id ?? null, n, [b.date]);
+        Object.assign(patch, { person: who?.id ?? null, phone: who?.phone ?? '' });
+        if (cat !== b.cat) Object.assign(patch, { cat, price: R.price(cfg, b.sport, cat, b.start, b.dur, b.pl.length) });
+      }
     }
     return { b: await change(c, randomUUID(), me, 'modificata', b, patch) };
   })],
@@ -365,8 +374,11 @@ export const routes = {
     // Nome e telefono corretti valgono anche per le prenotazioni da oggi in poi; quelle passate restano com'erano.
     const was = fullName(old), now = fullName(row);
     if (was !== now || old.phone !== row.phone) {
-      const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE person_id = $1 AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today()])).rows;
-      for (const b of bs) await change(c, op, me, 'scheda aggiornata', b, { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl: b.pl.map((x, i) => i ? x : { ...x, n: now }) });
+      const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE (person_id = $1 OR pl @> $3) AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today(), JSON.stringify([{ p: old.id }])])).rows;
+      for (const b of bs) {
+        const his = b.person === old.id, pl = b.pl.map((x, i) => (i ? x.p === old.id : his) ? { ...x, n: now } : x);
+        await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl } : { pl });
+      }
     }
     await logPerson(c, me, 'persona modificata', row.id);
     return { person: person(row) };
