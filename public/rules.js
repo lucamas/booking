@@ -76,9 +76,17 @@ export function fee(cfg, sport, cat, start, dur, np) {
 }
 export const price = (cfg, sport, cat, start, dur, np, set) => fee(cfg, sport, cat, start, dur, np) + light(cfg, sport, start, dur, set);
 export const split = (tot, n) => { const q = Math.floor(tot / n); return Array.from({ length: n }, (_, i) => q + (i < tot - q * n ? 1 : 0)); };
-/** Quota di ciascun giocatore. Una prenotazione annullata non costa nulla. */
-export const shares = b => b.type !== 'gioco' || !b.pl.length ? [] : split(b.st === 'annullata' ? 0 : b.price, b.pl.length);
-export const due = b => shares(b).reduce((s, q, i) => s + Math.max(0, q - b.pl[i].paid), 0);
+/** Quota del campo di ciascun giocatore. Una prenotazione annullata non costa nulla. */
+export const courtShares = b => b.type !== 'gioco' || !b.pl.length ? [] : split(b.st === 'annullata' ? 0 : b.price, b.pl.length);
+/** Articoli venduti a un giocatore: art = [{a: codice, n: nome, c: prezzo di uno, q: quanti}]. */
+export const artSum = p => (p.art ?? []).reduce((s, x) => s + x.c * x.q, 0);
+/** Quanto deve in tutto ciascun giocatore: la quota del campo e i suoi articoli, che restano dovuti anche se la prenotazione è annullata. */
+export const shares = b => courtShares(b).map((q, i) => q + artSum(b.pl[i]));
+const missing = (b, qs) => qs.reduce((s, q, i) => s + Math.max(0, q - b.pl[i].paid), 0);
+export const due = b => missing(b, shares(b));
+/** Quanto manca per il solo campo: ciò che è stato pagato copre prima la quota, poi gli articoli. */
+export const courtDue = b => missing(b, courtShares(b));
+export const total = b => shares(b).reduce((s, q) => s + q, 0);
 /** Nome nel posto i. Un posto non ancora assegnato (n vuoto) porta il nome di chi ha prenotato. */
 export const playerName = (b, i) => b.pl[i].n || b.name;
 export const refund = b => shares(b).reduce((s, q, i) => s + Math.max(0, b.pl[i].paid - q), 0);

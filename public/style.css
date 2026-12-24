@@ -113,6 +113,10 @@ dialog::backdrop{background:rgb(10 16 30/.6)}
 .pick button[aria-pressed=true]{border-color:var(--act);box-shadow:inset 0 0 0 2px var(--act)}
 .tot{background:var(--pan);border-radius:10px;padding:12px 14px;margin:0 0 14px}.tot b{font-size:22px}
 .pl{display:grid;grid-template-columns:minmax(0,1fr) 160px;gap:8px;align-items:center;margin-bottom:6px}
+.art{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}.art button{background:var(--pan);padding:6px 12px;font-weight:500;font-size:15px}.art button span{color:var(--err);font-weight:700;margin-left:4px}
+.shop{margin:14px 0;max-height:52dvh;overflow:auto;border-block:1px solid var(--line)}
+.shop>div{display:grid;grid-template-columns:minmax(0,1fr) 48px 2.2em 48px;gap:6px;align-items:center;padding:8px 4px;font-weight:600;line-height:1.25}.shop>div+div{border-top:1px solid var(--line)}
+.shop button{padding:0;font-size:24px;line-height:1}.shop button:disabled{opacity:.4;cursor:default}.shop output{text-align:center;font-size:20px}#aerr:not(:empty){margin-bottom:14px}
 .pl.sum{margin:16px 0 8px}
 .lesson{margin-top:16px;justify-content:space-between}
 .light{display:flex;gap:12px;align-items:center;margin-top:16px;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--pan)}
@@ -143,7 +147,7 @@ header .ic[aria-current]{background:var(--ball);border-color:var(--ball);color:#
 .note .row{margin-top:10px}
 .users{overflow-x:auto}.users td,.users th{text-align:left;white-space:nowrap}.users tr.off td{color:var(--mut)}
 /* persone */
-.combo{position:relative}.addp{display:flex;gap:8px;margin-top:4px}.pl .addp{margin:0}.combo .addp input,.pl .addp input{margin:0;flex:1;min-width:0}.addp button{flex:none;width:48px;padding:0;font-size:24px;line-height:1}
+.combo{position:relative}.addp{display:flex;gap:8px;margin-top:4px}.pl .addp{margin:0}.combo .addp input,.pl .addp input{margin:0;flex:1;min-width:0}.addp button{flex:none;width:48px;padding:0;font-size:24px;line-height:1}.addp svg{display:block;margin:auto}
 .combo input{margin-top:4px}
 #p-list{position:absolute;left:0;right:0;top:100%;z-index:3;margin-top:4px;max-height:236px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgb(0 0 0/.25)}
 #p-list div{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:44px;padding:8px 12px;cursor:pointer}

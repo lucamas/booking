@@ -181,6 +181,48 @@ test('lezioni: si segnano pagate, senza importi negli incassi', async () => {
   assert.equal((await desk(`/api/bookings/${g.id}/lesson-paid`, { rev: g.rev, paid: true })).status, 409);
 });
 
+test('articoli: elenco del gestore, venduti sul conto di un solo giocatore', async () => {
+  const d = R.add(D, 46), today = R.today(), f = form({ court: 'p2', date: d, person: null }), cash = async () => total((await state(today, today)).cash), c0 = await cash();
+  assert.equal((await desk('/api/articles', { name: 'Acqua', price: 100 })).status, 403);
+  for (const x of [{ name: ' ' }, { price: 0 }, { price: 1.5 }, { price: null }]) assert.equal((await boss('/api/articles', { name: 'Acqua', price: 100, ...x })).status, 400);
+  const acqua = (await boss('/api/articles', { name: ' Acqua ', price: 100 })).article, palle = (await boss('/api/articles', { name: 'Palline', price: 650 })).article;
+  assert.equal((await boss('/api/articles', { name: 'acqua', price: 200 })).status, 409, 'nome doppio');
+  assert.deepEqual((await desk('/api/articles')).articles.map(a => a.name), ['Acqua', 'Palline']);
+  assert.equal((await anna('/api/articles')).status, 403);
+  let { b: [b] } = await desk('/api/bookings', f);
+  const go = async (path, body, status = 200) => { const r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...body }); assert.equal(r.status, status); if (r.b) b = r.b; }, one = (a, q) => ({ id: a.id, q, price: a.price });
+  await go('/pay', { i: 1, paid: true });
+  await go('/sell', { i: 1, items: [one(acqua, 2), one(palle, 1)] }); await go('/sell', { i: 1, items: [one(acqua, 1)] });
+  assert.deepEqual(R.shares(b), [1000, 1950, 1000, 1000]); assert.equal(b.price, 4000); assert.equal(R.due(b), 3950); assert.equal(R.courtDue(b), 3000);
+  assert.deepEqual(b.pl[1].art.map(x => x.q), [3, 1]);
+  await go('/sell', { i: 1, items: [] }, 400); await go('/sell', { i: 1, items: [one(acqua, 0)] }, 400); await go('/sell', { i: 4, items: [one(acqua, 1)] }, 400);
+  assert.equal((await anna(`/api/bookings/${b.id}/sell`, { rev: b.rev, i: 0, items: [one(acqua, 1)] })).status, 403);
+  // Un nuovo prezzo non tocca il venduto, e chi vede ancora quello vecchio deve ricontrollare.
+  await boss('/api/articles/' + acqua.id, { name: 'Acqua', price: 150 });
+  await go('/sell', { i: 0, items: [one(acqua, 1)] }, 409);
+  assert.equal(R.shares(b)[1], 1950);
+  // Il conto resta sul posto cambiando nome o orario; un giocatore con articoli non sparisce.
+  await go('/player', { i: 1, n: 'Ospite' }); assert.equal(R.shares(b)[1], 1950);
+  await go('', { ...f, start: 690 }); assert.equal(R.shares(b)[1], 1950);
+  await go('/pay', { all: true }); assert.equal(R.isPaid(b), true); assert.equal(await cash() - c0, 4950);
+  // Tolto dopo il pagamento: da rendere.
+  await go('/unsell', { i: 1, k: 1 }); assert.equal(R.refund(b), 650); assert.equal(b.pl[1].art.length, 1);
+  await go('/unsell', { i: 1, k: 5 }, 400); await go('/unsell', { i: 0, k: 0 }, 400);
+  await go('/pay', { i: 1, paid: true }); assert.equal(await cash() - c0, 4300);
+  // Eliminato dall'elenco, il venduto resta.
+  assert.equal((await boss(`/api/articles/${acqua.id}/delete`, {})).status, 200); assert.equal(b.pl[1].art[0].n, 'Acqua');
+  // Annullata: si rende la quota del campo, non gli articoli.
+  assert.equal((await desk(`/api/bookings/${b.id}/cancel`, { rev: b.rev })).status, 200);
+  b = (await state(d, d)).b.find(x => x.id === b.id); assert.deepEqual([R.refund(b), R.due(b)], [4000, 0]);
+  await go('/pay', { i: 1, paid: false }); assert.equal(R.due(b), 300);
+  await go('/sell', { i: 1, items: [one(palle, 1)] }, 409);
+  for (let i = 0; i < 3; i++) await go('/unsell', { i: 1, k: 0 });
+  assert.equal(b.pl[1].art, undefined); assert.equal(R.due(b), 0);
+  // Da doppio a singolo, o da prenotazione a lezione, solo senza articoli.
+  const t = form({ court: 't1', sport: 'tennis', date: d, dur: 60 }); b = (await desk('/api/bookings', t)).b[0];
+  await go('/sell', { i: 3, items: [one(palle, 1)] }); await go('', { ...t, np: 2 }, 409); await go('', { ...t, type: 'lezione' }, 409);
+});
+
 test('chi ha pagato non sparisce riducendo i giocatori', async () => {
   const f = o => form({ court: 't2', sport: 'tennis', start: 480, dur: 60, np: 4, ...o });
   let { b: [b] } = await desk('/api/bookings', f());
