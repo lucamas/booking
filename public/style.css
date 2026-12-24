@@ -47,6 +47,8 @@ main{padding:18px max(16px,2.5vw) 40px}
 .bk{position:absolute;left:3px;right:3px;z-index:2;min-height:0;border:0;border-radius:6px;color:#fff;background:var(--c);padding:3px 7px;text-align:left;overflow:hidden;font-size:14px;line-height:1.2;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}
 .bk b,.bk span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bk span{font-weight:400;font-size:13px}
 .bk.lezione{background:color-mix(in srgb,var(--c) 18%,var(--bg));color:var(--ink);box-shadow:inset 0 0 0 2px var(--c)}
+/* Pagata per intero: chiara con bordo spesso, anche nel tema scuro. */
+.bk.paid{background:color-mix(in srgb,var(--c) 8%,#fff);color:#151a24;border:4px solid var(--c);padding:0 4px;line-height:1.15}
 .bk.dim{opacity:.22}
 .bk.hit{outline:3px solid var(--ball);outline-offset:0}
 .bk{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.bk.src{opacity:.3}

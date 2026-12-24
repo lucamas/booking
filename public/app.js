@@ -113,8 +113,8 @@ function vCal() {
       h += `<button class="slot" style="top:${px(t - A)}px;height:${px(R.SLOT)}px" data-a="slot" data-c="${c.id}" data-t="${t}" aria-label="Prenota ${cn(c.id)} alle ${hm(t)}">+ ${hm(t)}</button>`;
     for (const b of bs.filter(b => b.court === c.id)) {
       const d = due(b), r = refund(b), sub = b.type === 'gioco' ? (b.st === 'assente' ? 'Non presentati' : d ? 'Da pagare ' + eur(d) : r ? 'Da rendere ' + eur(r) : 'Pagato') : TYPES[b.type];
-      const hit = q && b.name.toLowerCase().includes(q), grey = b.type === 'manutenzione' || b.type === 'torneo';
-      h += `<button class="bk ${b.type}${q ? (hit ? ' hit' : ' dim') : ''}" style="--c:var(--${grey ? 'grey' : b.sport});top:${px(b.start - A) + 1}px;height:${px(b.dur) - 2}px" data-a="open" data-id="${b.id}" aria-label="${esc(`${b.name}, ${SPORTS[b.sport].n}, ${S.cfg.courts[c.id]}, dalle ${hm(b.start)} alle ${hm(b.start + b.dur)}, ${sub}`)}"><b>${esc(b.name)}</b><span>${sub}</span>${b.dur >= 60 ? `<span>${hm(b.start)}-${hm(b.start + b.dur)}${c.sp[1] ? ' ' + SPORTS[b.sport].n : ''}</span>` : ''}</button>`;
+      const hit = q && b.name.toLowerCase().includes(q), grey = b.type === 'manutenzione' || b.type === 'torneo', paid = b.type === 'gioco' && !d;
+      h += `<button class="bk ${b.type}${paid ? ' paid' : ''}${q ? (hit ? ' hit' : ' dim') : ''}" style="--c:var(--${grey ? 'grey' : b.sport});top:${px(b.start - A) + 1}px;height:${px(b.dur) - 2}px" data-a="open" data-id="${b.id}" aria-label="${esc(`${b.name}, ${SPORTS[b.sport].n}, ${S.cfg.courts[c.id]}, dalle ${hm(b.start)} alle ${hm(b.start + b.dur)}, ${sub}`)}"><b>${esc(b.name)}</b><span>${sub}</span>${b.dur >= 60 ? `<span>${hm(b.start)}-${hm(b.start + b.dur)}${c.sp[1] ? ' ' + SPORTS[b.sport].n : ''}</span>` : ''}</button>`;
     }
     if (U.date === now.date && now.min >= A && now.min < Z) h += `<div class="now" style="top:${px(now.min - A)}px"></div>`;
     h += '</div>';
