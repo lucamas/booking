@@ -5,7 +5,7 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#fff,#10151f);--pan:light-dark(#f1f2ee,#1a2130);--ink:light-dark(#151a24,#eef0f4);--mut:light-dark(#555d6b,#a9b1c0);
 --line:light-dark(#d9dbd5,#303a4d);--blue:#174a9c;--act:light-dark(#174a9c,#8fb6ff);--ball:#e2ee4e;--err:light-dark(#b3261e,#ff9b92);
---tennis:#b4462a;--padel:#1f62c4;--calcio:#2b7539;--squash:#7a3b69;--lezione:#00777d;--grey:light-dark(#6a707b,#5a6373)}
+--tennis:#b4462a;--padel:#1f62c4;--calcio:#2b7539;--squash:#7a3b69;--lezione:#00777d;--corso:#8a5a00;--grey:light-dark(#6a707b,#5a6373)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,"Segoe UI",sans-serif;overflow-x:clip}
@@ -52,6 +52,7 @@ main{padding:18px max(16px,2.5vw) 40px}
 .bk b,.bk span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bk span{font-weight:400;font-size:13px}
 /* Pagata per intero: chiara con bordo spesso, anche nel tema scuro. */
 .bk.paid{background:color-mix(in srgb,var(--c) 8%,#fff);color:#151a24;border:4px solid var(--c);padding:0 4px;line-height:1.15}
+.bk.chiusura{color:var(--ink);background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--grey) 38%,var(--bg)) 0 7px,color-mix(in srgb,var(--grey) 16%,var(--bg)) 7px 14px);box-shadow:inset 0 0 0 2px var(--grey)}
 .bk.dim{opacity:.22}
 .bk.hit{outline:3px solid var(--ball);outline-offset:0}
 .bk{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.bk.src{opacity:.3}
@@ -167,6 +168,14 @@ header .ic[aria-current]{background:var(--ball);border-color:var(--ball);color:#
 .town{display:grid;grid-template-columns:5.5em minmax(0,1fr) 4.5em;gap:12px}.up{text-transform:uppercase}
 #f-who:not(:empty){margin-top:4px}
 .cf{letter-spacing:.06em;font-weight:600!important;text-transform:uppercase}
+/* prenotazioni continuative */
+dialog h3+.chips{margin:8px 0 14px}.kinds{margin:14px 0 16px}.kinds button{flex:1}.many button:not(.link){padding:6px 12px}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.week button{padding:6px 0}
+#gerr:not(:empty){margin-bottom:14px}
+.dates{list-style:none;margin:0 0 14px;padding:0;max-height:max(200px,calc(100dvh - 380px));overflow:auto;border:1px solid var(--line);border-radius:10px}
+.dates li{display:grid;grid-template-columns:8.5em 6.5em minmax(0,1fr);gap:4px 10px;padding:9px 12px;line-height:1.25}.dates li+li{border-top:1px solid var(--line)}
+.dates li span:last-child{color:light-dark(#2b7539,#8fdc9f);font-weight:600}.dates li.no span:last-child{color:var(--err)}@media(max-width:600px){.dates li{grid-template-columns:6.5em minmax(0,1fr)}.dates b{grid-column:1/-1}.dates b:empty{display:none}}
+.dates small{display:block;font-size:14px;font-weight:400;color:var(--ink)}
 /* conto crediti: una carta con le linee di un campo */
 .wallet{position:relative;isolation:isolate;overflow:hidden;margin-top:14px;padding:16px 18px;border-radius:16px;color:#fff;background:linear-gradient(120deg,#0f3576,#174a9c 55%,#1f62c4);display:grid;gap:10px}
 .wallet .lines{position:absolute;inset:0 0 0 auto;width:56%;height:100%;z-index:-1;fill:none;stroke:#fff;stroke-width:2;opacity:.16}
@@ -188,4 +197,4 @@ details{margin-top:16px}summary{cursor:pointer;font-weight:600;min-height:32px}
 [hidden]{display:none!important}
 @media(max-width:600px){.wallet .bot .row{width:100%}.wallet .bot button{flex:1}header h1{flex:1}header nav{margin:0}header .who{width:100%;justify-content:space-between}
 /* In segreteria le icone hanno una riga loro, altrimenti coprono il nome del circolo. */
-header nav:not(:empty){order:1;width:100%;justify-content:space-between}header nav:not(:empty)+.who{width:auto}}
+header nav:not(:empty){gap:4px;order:1;width:100%;justify-content:space-between}header nav:not(:empty)+.who{width:auto}}

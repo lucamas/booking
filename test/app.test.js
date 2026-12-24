@@ -263,17 +263,56 @@ test('aggiornamento: le tariffe del doppio partono uguali a quelle già in uso',
   await pool.query('UPDATE config SET data = $1', [data]);
 });
 
-test('prenotazione fissa: salta le date occupate, si annulla e si ripristina insieme', async () => {
-  const w = R.add(D, 14), f = form({ court: 't2', sport: 'tennis', dur: 60, np: 2, start: 1080 });
-  await desk('/api/bookings', { ...f, dates: [w] });
-  const k = await desk('/api/check', { ...f, weeks: 4 });
-  assert.equal(k.free.length, 3); assert.equal(k.busy[0].date, w);
-  const s = await desk('/api/bookings', { ...f, dates: k.free });
-  assert.equal(s.b.length, 3);
-  const r = await desk(`/api/bookings/${s.b[1].id}/cancel`, { rev: 1, following: true });
-  assert.equal(r.n, 2);
-  assert.equal((await desk('/api/undo', { op: r.op })).n, 2);
-  assert.equal((await desk('/api/bookings', { ...f, dates: [k.free[1]] })).status, 409);
+// Un lunedì abbastanza lontano da non incontrare le altre prove.
+const monday = n => { let d = R.add(R.today(), n); while (R.day(d).getUTCDay() !== 1) d = R.add(d, 1); return d; };
+
+test('continuative: elenco data per data con il motivo, si creano solo le disponibili, si annullano insieme', async () => {
+  const mon = monday(120), q = { type: 'corso', title: 'Scuola tennis', courts: ['t2', 't1'], days: [1, 4], from: mon, to: R.add(mon, 13), start: 1020, end: 1110 };
+  await desk('/api/bookings', form({ court: 't1', sport: 'tennis', date: mon, start: 1080, dur: 60, np: 2, name: 'Bianchi' }));
+  const shut = R.add(mon, 3); await boss('/api/config', { key: 'close-add', value: shut });
+  const k = await desk('/api/series/check', q);
+  assert.deepEqual(k.rows.map(r => [r.date, r.court, r.why]), [[mon, 't1', 'Già prenotato: Bianchi, 18:00-19:00'], [mon, 't2', ''], [shut, 't1', 'Circolo chiuso.'], [shut, 't2', 'Circolo chiuso.'],
+    [R.add(mon, 7), 't1', ''], [R.add(mon, 7), 't2', ''], [R.add(mon, 10), 't1', ''], [R.add(mon, 10), 't2', '']]);
+  assert.equal((await anna('/api/series/check', q)).status, 403);
+  // Dopo il controllo qualcuno prenota: niente viene creato finché non si conferma il nuovo elenco.
+  await desk('/api/bookings', form({ court: 't2', sport: 'tennis', date: R.add(mon, 10), start: 1080, dur: 60, np: 2 }));
+  assert.equal((await desk('/api/series', { ...q, sig: k.sig })).status, 409);
+  assert.equal((await state(mon, R.add(mon, 13))).b.filter(b => b.type === 'corso').length, 0);
+  const { sig } = await desk('/api/series/check', q), made = await desk('/api/series', { ...q, sig });
+  assert.deepEqual([made.n, made.date], [4, mon]);
+  assert.equal((await desk('/api/series', { ...q, sig })).status, 409, 'ripetere l’invio non prenota due volte');
+  const mine = async () => (await state(mon, R.add(mon, 13))).b.filter(b => b.type === 'corso');
+  const bs = await mine(), at = (d, c) => bs.find(b => b.date === R.add(mon, d) && b.court === c);
+  assert.ok(bs.every(b => b.name === 'Scuola tennis' && b.price === 0 && R.due(b) === 0 && b.start === 1020 && b.dur === 90));
+  // Da una data in poi: su un solo campo, oppure su tutti.
+  const one = await desk(`/api/bookings/${at(7, 't1').id}/cancel`, { rev: 1, following: true, court: true });
+  assert.equal(one.n, 2); assert.equal((await mine()).length, 2);
+  assert.equal((await desk('/api/undo', { op: one.op })).n, 2);
+  assert.equal((await desk(`/api/bookings/${at(7, 't2').id}/cancel`, { rev: 1, following: true })).n, 3);
+  assert.deepEqual((await mine()).map(b => b.date), [mon]);
+  await boss('/api/config', { key: 'close-del', value: shut });
+});
+
+test('continuative: chi prenota viene dall’anagrafica e paga la sua tariffa, le chiusure prendono qualsiasi campo', async () => {
+  const mon = monday(150), end = R.add(mon, 7), p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Fissi', name: 'Ada' })).person;
+  const { type } = await boss('/api/card-types', { name: 'Continuativa', price: 0, expires: end });
+  await desk('/api/memberships', { person: p.id, type: type.id, start: R.today(), price: 0, end });
+  const q = { type: 'gioco', person: p.id, courts: ['m1', 'p2'], sport: 'tennis', np: 4, days: [1], from: mon, to: R.add(mon, 14), start: 600, end: 690 };
+  const k = await desk('/api/series/check', q);
+  assert.deepEqual(k.rows.map(r => [r.court, r.cat, r.price]), [['m1', 'socio', 3000], ['p2', 'socio', 3200], ['m1', 'socio', 3000], ['p2', 'socio', 3200], ['m1', 'esterno', 4200], ['p2', 'esterno', 4000]]);
+  assert.equal((await desk('/api/series', { ...q, sig: k.sig })).n, 6);
+  const b = (await state(mon, mon)).b.find(x => x.court === 'm1');
+  assert.deepEqual([b.name, b.phone, b.person, b.pl.length, b.sport], ['Fissi Ada', '333 000 0000', p.id, 4, 'tennis']);
+  const no = async o => { const r = await desk('/api/series/check', { ...q, ...o }); assert.equal(r.status, 400); return r.error; };
+  assert.match(await no({ person: null }), /anagrafica/); assert.match(await no({ end: 660 }), /durata minima per padel/);
+  assert.match(await no({ courts: [] }), /campo/); assert.match(await no({ days: [] }), /giorno/); assert.match(await no({ days: [3], to: mon }), /nessuno/);
+  assert.match(await no({ to: R.add(mon, -1) }), /fine/); assert.match(await no({ from: R.add(R.today(), -1) }), /passata/); assert.match(await no({ end: 600 }), /fine/);
+  assert.match(await no({ type: 'chiusura', title: ' ' }), /tabellone/); assert.match(await no({ days: [0, 1, 2, 3, 4, 5, 6], courts: R.COURTS.map(c => c.id), to: R.add(mon, 90) }), /al massimo 500/);
+  // Weekend con un altro orario: la data risulta fuori orario, le altre restano disponibili.
+  await boss('/api/config', { key: 'wopen', value: 660 });
+  const c = { type: 'chiusura', title: 'Rifacimento fondo', courts: ['s1', 'm2'], days: [1, 6], from: mon, to: R.add(mon, 6), start: 600, end: 630 }, z = await desk('/api/series/check', c);
+  await boss('/api/config', { key: 'wopen', value: 480 });
+  assert.deepEqual(z.rows.map(r => !r.why), [true, true, false, false]); assert.match(z.rows[2].why, /sabato e la domenica/);
 });
 
 test('giocatore: vede solo orari occupati, paga la sua tariffa, rispetta i limiti', async () => {
@@ -514,7 +553,7 @@ test('tariffa: segue la tessera di chi prenota, data per data', async () => {
   const { card } = await desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 0, end });
   assert.equal(card.end, end);
   const f = form({ date: w, start: 600, person: p.id, cat: 'esterno' }), dates = [w, end, R.add(end, 7)];
-  assert.deepEqual((await desk('/api/check', { ...f, weeks: 3 })).cats, ['socio', 'socio', 'esterno']);
+  assert.deepEqual(await Promise.all(dates.map(async date => (await desk('/api/check', { ...f, date })).cat)), ['socio', 'socio', 'esterno']);
   const { b } = await desk('/api/bookings', { ...f, dates });
   assert.deepEqual(b.map(x => [x.cat, x.price]), [['socio', 3200], ['socio', 3200], ['esterno', 4000]]);
   // Spostata oltre la scadenza passa a esterno; un nome fuori anagrafica non può chiedere la tariffa socio.

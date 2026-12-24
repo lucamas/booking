@@ -65,7 +65,7 @@ function readForm(cfg, q, dates) {
   if (!ct) throw bad('Campo non valido.');
   let sport = q.sport;
   if (!ct.sp.includes(sport)) {
-    if (type === 'gioco' || type === 'lezione') throw bad('Questo campo non è adatto allo sport scelto.');
+    if (R.isPlay(type)) throw bad('Questo campo non è adatto allo sport scelto.');
     sport = ct.sp[0];
   }
   const f = { type, court: ct.id, sport, start: int(q.start, 0, 1410, 'Inizio'), dur: int(q.dur, 30, 1440, 'Durata') };
@@ -83,6 +83,46 @@ async function tariffs(db, person, name, dates, old) {
   if (!person) return dates.map(() => old?.type === 'gioco' && !old.person && old.name === name ? old.cat : 'esterno');
   const cards = await cardsOf(db, person);
   return dates.map(d => R.catOn(cards, d));
+}
+/**
+ * Prenotazioni continuative: ogni data del periodo che cade nei giorni della settimana scelti, per ogni campo, con il motivo se non è disponibile.
+ * sig = impronta di ciò che verrà prenotato: chi conferma ottiene esattamente l'elenco che ha visto.
+ */
+async function planSeries(c, q) {
+  const cfg = await config(c), type = pick(q.type, Object.keys(R.SERIES), 'Categoria'), g = type === 'gioco';
+  const some = (v, ok, empty) => { if (!Array.isArray(v) || !v.length) throw bad(empty); if (!v.every(ok)) throw bad('Scelta non valida.'); return new Set(v); };
+  const ids = some(q.courts, R.court, 'Scegli almeno un campo.'), days = some(q.days, d => Number.isInteger(d) && d >= 0 && d <= 6, 'Scegli almeno un giorno della settimana.');
+  if (!R.isDate(q.from) || !R.isDate(q.to)) throw bad('Scegli la data di inizio e quella di fine.');
+  const { from, to } = q, start = int(q.start, 0, 1410, 'Ora di inizio'), end = int(q.end, 30, 1440, 'Ora di fine'), dur = end - start;
+  if (from < R.today()) throw bad('La data di inizio è già passata.');
+  if (to < from) throw bad('La data di fine deve essere dopo quella di inizio.');
+  if (to > R.add(from, 366)) throw bad('Il periodo può durare al massimo un anno.');
+  if (dur <= 0) throw bad('L’ora di fine deve essere dopo quella di inizio.');
+  if (start % R.SLOT || dur % R.SLOT) throw bad('Gli orari vanno di 30 in 30 minuti.');
+  const courts = R.COURTS.filter(x => ids.has(x.id)).map(({ id, sp }) => {
+    const sport = R.isPlay(type) && sp.length > 1 ? pick(q.sport, sp, 'Sport') : sp[0], s = R.SPORTS[sport], min = cfg.sp[sport].dur;
+    if (g && dur < min) throw bad(`La durata minima per ${s.n.toLowerCase()} è ${min} minuti.`);
+    return { court: id, sport, np: !g ? 0 : s.dbl ? pick(q.np, s.pl, 'Numero di giocatori') : s.pl[0] };
+  });
+  const who = g ? await booker(c, q) : null;
+  if (g && !who) throw bad('Scegli dall’anagrafica chi prenota.');
+  const name = g ? fullName(who) : text(q.title, 60, 'Scrivi il nome da mostrare sul tabellone.');
+  const dates = []; for (let d = from; d <= to; d = R.add(d, 1)) if (days.has(R.day(d).getUTCDay())) dates.push(d);
+  if (!dates.length) throw bad('In questo periodo non cade nessuno dei giorni scelti.');
+  const n = dates.length * courts.length;
+  if (n > R.SERIES_MAX) throw bad(`Sono ${n} prenotazioni: se ne possono fare al massimo ${R.SERIES_MAX} alla volta. Accorcia il periodo o scegli meno campi.`);
+  const taken = (await c.query(`SELECT ${COLS} FROM bookings WHERE court = ANY ($1) AND date = ANY ($2::date[]) AND start_min < $3 AND start_min + dur > $4
+    AND st IN ('ok','assente') ORDER BY start_min`, [[...ids], dates, end, start])).rows;
+  const cards = await cardsOf(c, who?.id);
+  const rows = dates.flatMap(date => {
+    const shut = cfg.closed.includes(date) ? 'Circolo chiuso.' : R.hoursProblem(cfg, { date, start, dur }), cat = R.catOn(cards, date);
+    return courts.map(x => {
+      const why = shut || taken.filter(b => b.court === x.court && b.date === date).map(b => `${b.type === 'gioco' ? 'Già prenotato' : R.TYPES[b.type]}: ${b.name}, ${R.hm(b.start)}-${R.hm(b.start + b.dur)}`).join('; ');
+      return { date, ...x, cat, price: g ? R.price(cfg, x.sport, cat, start, dur, x.np) : 0, light: g ? R.light(cfg, x.sport, start, dur) : 0, why };
+    });
+  });
+  const free = rows.filter(r => !r.why), base = { type, start, dur, name, person: who?.id ?? null, phone: who?.phone ?? '' };
+  return { rows, free, base, sig: createHash('sha256').update(JSON.stringify([base, free])).digest('hex') };
 }
 const cardsOf = async (db, person) => person ? (await db.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok'`, [person])).rows : [];
 
@@ -290,18 +330,26 @@ export const routes = {
       purse: Object.fromEntries(purse.rows.map(r => [r.id, r.sum])), used: Object.fromEntries(used.rows.map(r => [r.date, r.sum])), firms: Object.fromEntries(names.rows.map(r => [r.id, r.name])) };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
-    const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), weeks = int(q.weeks ?? 1, 1, 24, 'Numero di settimane');
-    const free = [], busy = [];
-    for (let i = 0; i < weeks; i++) {
-      const d = R.add(d0, i * 7);
-      if (cfg.closed.includes(d)) { busy.push({ date: d, why: 'Quel giorno il circolo è chiuso.' }); continue; }
-      const x = await findClash(pool, { ...f, date: d }, q.id || 0);
-      if (x) busy.push({ date: d, why: clashText(cfg, x) }); else free.push(d);
-    }
+    const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), x = await findClash(pool, { ...f, date: d0 }, q.id || 0);
+    const why = cfg.closed.includes(d0) ? 'Quel giorno il circolo è chiuso.' : x ? clashText(cfg, x) : '';
     const old = q.id ? (await pool.query(`SELECT ${COLS} FROM bookings WHERE id = $1`, [int(q.id, 1, 2 ** 31 - 1, 'Codice')])).rows[0] : null;
     const person = q.person == null ? null : int(q.person, 1, 2 ** 31 - 1, 'Persona');
-    return { free, busy, cats: await tariffs(pool, person, text(q.name, 130, ''), free, old) };
+    return { why, cat: (await tariffs(pool, person, text(q.name, 130, ''), [d0], old))[0] };
   }],
+  // --- prenotazioni continuative: prima l'elenco, poi la conferma dello stesso elenco ---
+  'POST /api/series/check': [STAFF, async ({ pool, q }) => {
+    const { rows, sig } = await planSeries(pool, q);
+    return { rows, sig };
+  }],
+  'POST /api/series': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
+    const { free, base, sig } = await planSeries(c, q);
+    // Nel frattempo qualcuno può aver prenotato, o una tariffa può essere cambiata.
+    if (sig !== q.sig) throw new Fail(409, 'Nel frattempo l’elenco è cambiato: ricontrollalo e conferma di nuovo.');
+    if (!free.length) throw new Fail(409, 'Non c’è nessuna data disponibile.');
+    const op = randomUUID(), series = randomUUID();
+    for (const { np, why, ...r } of free) await insert(c, op, me, { ...base, ...r, pl: players(base.name, np), series });
+    return { n: free.length, date: free[0].date };
+  })],
   'POST /api/bookings': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     if (!Array.isArray(q.dates) || !q.dates.length || q.dates.length > 24) throw bad('Scegli il giorno.');
     const cfg = await config(c), dates = [...new Set(q.dates.map(date))].sort(), f = readForm(cfg, q, dates), g = f.type === 'gioco', np = g ? readNp(q, f.sport) : 0;
@@ -432,7 +480,7 @@ export const routes = {
     const b = await lockBooking(c, +id, q.rev), op = randomUUID();
     if (b.st === 'annullata') throw new Fail(409, 'Questa prenotazione è già annullata.');
     const all = q.following && b.series
-      ? (await c.query(`SELECT ${COLS} FROM bookings WHERE series = $1 AND date >= $2 AND st IN ('ok','assente') ORDER BY id FOR UPDATE`, [b.series, b.date])).rows : [b];
+      ? (await c.query(`SELECT ${COLS} FROM bookings WHERE series = $1 AND date >= $2 AND ($3::text IS NULL OR court = $3) AND st IN ('ok','assente') ORDER BY id FOR UPDATE`, [b.series, b.date, q.court === true ? b.court : null])).rows : [b];
     for (const x of all) await change(c, op, me, 'annullata', x, { st: 'annullata' });
     return { n: all.length, op };
   })],
