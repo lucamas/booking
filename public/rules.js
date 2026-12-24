@@ -100,6 +100,18 @@ export const creditPct = (cfg, cat) => cat === 'socio' || cfg.credit.who === 'tu
 /** Sconto su una ricarica: credito in più rispetto a quanto pagato. La percentuale ha al massimo due decimali. */
 export const creditBonus = (cfg, cat, paid) => Math.round(paid * Math.round(creditPct(cfg, cat) * 100) / 10000);
 
+/** Chi paga il posto i: la persona assegnata, oppure chi ha prenotato se il posto è libero. */
+export const payer = (b, i) => i && b.pl[i].n ? { person: b.pl[i].p ?? null, cat: 'esterno' } : { person: b.person, cat: b.cat };
+/** Quanto si può pagare con il credito per i posti indicati, ognuno dal conto di chi lo paga. purse = saldo di ogni persona. */
+export function creditUse(b, seats, purse) {
+  const left = { ...purse }, qs = shares(b), out = [];
+  for (const i of seats) {
+    const { person } = payer(b, i), n = Math.min(left[person] ?? 0, qs[i] - b.pl[i].paid);
+    if (n > 0) { left[person] -= n; out.push({ i, person, n }); }
+  }
+  return out;
+}
+
 /** Pagata per intero. Le lezioni non hanno quote: vale il segno messo dalla segreteria. */
 export const isPaid = b => b.type === 'lezione' ? b.paid : b.type === 'gioco' && !due(b);
 
