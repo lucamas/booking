@@ -293,13 +293,6 @@ function vPlay() {
 
 // ---------- finestre ----------
 const close = '<button data-a="x">Chiudi</button>';
-/** Perché vale quella tariffa. In una serie la tessera può scadere, o iniziare, a metà. */
-function tariffText(f) {
-  const cs = D.cats ?? [], n = cs.filter(c => c !== f.cat).length, other = f.cat === 'socio' ? 'esterno' : 'socio';
-  if (n) return `Tariffa ${f.cat} per la prima data; in ${n === 1 ? '1 data' : n + ' date'} vale la tariffa ${other}, ${eur(R.price(S.cfg, f.sport, other, f.start, f.dur, f.np))}, perché la tessera ${other === 'socio' ? 'è valida' : 'è scaduta'}.`;
-  if (f.person) return f.cat === 'socio' ? 'Tariffa socio: ha la tessera valida.' : 'Tariffa esterno: non ha una tessera valida quel giorno.';
-  return f.cat === 'socio' ? 'Tariffa socio, come già concordato.' : 'Tariffa esterno. Per la tariffa socio scegli dall’anagrafica chi ha la tessera.';
-}
 /** Sotto il nome: il telefono della scheda, o quello già scritto in una prenotazione vecchia. */
 const whoText = f => f.phone ? 'Telefono ' + esc(f.phone) : f.person ? 'Dall’anagrafica, senza telefono.' : '';
 function vDlg() {
@@ -317,7 +310,7 @@ function vDlg() {
   <label>Durata<select id="f-dur">${opts(durs, f.dur)}</select></label>
   ${g && SPORTS[f.sport].dbl ? `<label>Singolo o doppio<select id="f-np">${opts(formats(f.sport), f.np)}</select></label>` : ''}
   <div class="w combo"><label for="f-name">${g ? 'Chi prenota' : 'Descrizione'}</label><div class="addp"><input id="f-name" maxlength="${f.person ? 130 : 60}" autocomplete="off" spellcheck="false" value="${esc(f.name)}" ${g ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="f-who" placeholder="Cerca in anagrafica o scrivi un nome"' : ''}>${g ? '<button type="button" id="f-add" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button>' : ''}</div>${g ? `<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="f-who" class="mut small">${whoText(f)}</p>` : ''}</div></div>
-  ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa<br>${tariffText(f)}${C.checked ? '' : '<br><span class="small">Tariffa di esempio: il gestore deve ancora controllarla.</span>'}</p>` : ''}
+  ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa</p>` : ''}
   <p id="ferr" class="${k.err ? 'err' : 'mut'}" role="alert" style="margin-bottom:14px">${esc(k.msg)}</p>
   <div class="row"><button class="main" data-a="save" ${k.dates.length ? '' : 'disabled'}>${f.id ? 'Salva' : k.dates.length > 1 ? `Prenota ${k.dates.length} date` : 'Prenota'}</button>${close}</div>`;
   }
@@ -415,7 +408,7 @@ async function check() {
   set({ msg: 'Controllo se il campo è libero…' });
   let r; try { r = await post('/api/check', f); } catch (e) { return d.n === me && set({ err: 1, msg: e.message }); }
   if (d.n !== me) return;
-  if (r.cats.length) { f.cat = r.cats[0]; d.cats = r.cats; }
+  if (r.cats.length) f.cat = r.cats[0];
   if (f.weeks === 1) return set(r.busy[0] ? { err: 1, msg: r.busy[0].why } : { dates: r.free, msg: 'Il campo è libero.' });
   if (!r.free.length) return set({ err: 1, msg: 'Il campo è occupato in tutte le date.' });
   set({ dates: r.free, msg: r.busy.length ? `Libero in ${r.free.length} date su ${f.weeks}. Restano fuori: ${r.busy.map(b => sh(b.date)).join(', ')}.` : `Libero in tutte le ${f.weeks} date, fino al ${sh(r.free.at(-1))}.` });
