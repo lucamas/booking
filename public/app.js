@@ -94,7 +94,7 @@ function vConf() {
   const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['cards', 'Tessere']] : []), ['users', 'Accessi']];
   return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, cards: vTypes, users: vUsers })[k]();
 }
-const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno">${x}</div>`;
+const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno"><div class="end">${x}</div></div>`;
 /** Sport mostrato toccando il nome di un campo: per i campi doppi il secondo, perché il primo si sceglie già dagli altri campi. */
 const filterOf = c => c.sp.at(-1);
 function vCal() {
