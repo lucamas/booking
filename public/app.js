@@ -246,6 +246,13 @@ function vArticles() {
   return `<div class="bar"><h3>Articoli in vendita</h3><button class="main" data-a="article-new">Nuovo articolo</button></div><p class="mut">Si vendono dalla finestra della prenotazione, con il carrello accanto al nome del giocatore. Se cambi un prezzo o elimini un articolo, quelli già venduti restano com’erano.</p>
  ${S.articles.length ? `<div class="users"><table><thead><tr><th>Articolo</th><th>Prezzo</th><th></th></tr></thead><tbody>${S.articles.map(a => `<tr><td>${esc(a.name)}</td><td>${eur(a.price)}</td><td><button data-a="article" data-id="${a.id}" aria-label="Modifica ${esc(a.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun articolo</h3><p class="mut">Inserisci il primo con “Nuovo articolo”, per poterlo vendere ai giocatori.</p></div>'}`;
 }
+/** Articoli che corrispondono a ciò che è scritto nella casella; tutti, se è vuota. */
+function listArticles() {
+  const key = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), ws = key($('#a-find').value).split(/\s+/);
+  D.list = D.arts.filter(a => ws.every(w => key(a.name).includes(w))); D.sel = -1; showList();
+  $('#aerr').textContent = D.list.length ? '' : 'Nessun articolo trovato.';
+}
+function addArticle(a) { D.n[a.id] = Math.min(99, (D.n[a.id] || 0) + 1); D.list = []; D.sel = -1; show(); $('#s-more-' + a.id).scrollIntoView({ block: 'nearest' }); }
 /** Totale degli articoli scelti e non ancora addebitati. */
 const shopSum = () => D.arts.reduce((s, a) => s + a.price * (D.n[a.id] || 0), 0);
 const shopText = () => shopSum() ? `Addebita ${eur(shopSum())}` : 'Addebita';
@@ -291,16 +298,16 @@ function showCf() {
 // ---------- ricerca del luogo di nascita ----------
 let placeN = 0, placeT;
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ det: '#pl-' + D.at, form: '#f-name', sell: '#s-name', user: '#u-person', person: '#p-place' }[D.k]);
+const box = () => $({ det: '#pl-' + D.at, form: '#f-name', sell: '#s-name', user: '#u-person', person: '#p-place', shop: '#a-find' }[D.k]);
 /** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l) return;
   const y = k => k.slice(0, 4), note = t => { if (!D.p.birth ? !t.at(-1)[1] : CF.existed(t, D.p.birth)) return ''; const [a, z] = t.at(-1); return z ? 'fino al ' + y(z) : 'dal ' + y(a); };
-  l.innerHTML = D.list.map((p, n) => `<div role="option" id="p-o${n}" data-n="${n}" aria-selected="${n === D.sel}">${esc(form ? p.surname + ' ' + p.name : p.label)}<small>${form ? esc(p.phone || (p.birth ? itD(p.birth) : '')) : note(p.t)}</small></div>`).join('');
+  l.innerHTML = D.list.map((p, n) => `<div role="option" id="p-o${n}" data-n="${n}" aria-selected="${n === D.sel}">${esc(D.k === 'shop' ? p.name : form ? p.surname + ' ' + p.name : p.label)}<small>${D.k === 'shop' ? eur(p.price) : form ? esc(p.phone || (p.birth ? itD(p.birth) : '')) : note(p.t)}</small></div>`).join('');
   l.hidden = !D.list.length; i.setAttribute('aria-expanded', !l.hidden);
   if (D.sel >= 0) { i.setAttribute('aria-activedescendant', 'p-o' + D.sel); $('#p-o' + D.sel).scrollIntoView({ block: 'nearest' }); } else i.removeAttribute('aria-activedescendant');
 }
-const pick = n => D.k !== 'person' ? chooseBooker(D.list[n]) : choosePlace(D.list[n]);
+const pick = n => D.k === 'shop' ? addArticle(D.list[n]) : D.k !== 'person' ? chooseBooker(D.list[n]) : choosePlace(D.list[n]);
 /** Chi prenota, cercato in anagrafica mentre si scrive. Un nome che non c'è si può scrivere lo stesso. */
 function searchBooker() {
   const d = D, n = ++placeN; clearTimeout(placeT);
@@ -462,7 +469,9 @@ function vDlg() {
     const b = cur(); if (!b || !live(b) || !b.pl[D.i]) return null;
     const who = `<h2 id="dt">Vendi articoli</h2><p>Sul conto di <b>${esc(R.playerName(b, D.i))}</b></p>`;
     if (!D.arts.length) return `${who}<p style="margin:12px 0 16px">Non c’è ancora nessun articolo in vendita. ${boss() ? 'Inseriscili in Configurazione, con nome e prezzo.' : 'Li inserisce il gestore in Configurazione.'}</p><div class="row">${boss() ? '<button class="main" data-a="to-articles">Vai agli articoli</button>' : ''}<button data-a="shop-back">Indietro</button></div>`;
-    return `${who}<div class="shop">${D.arts.map(a => { const n = D.n[a.id] || 0; return `<div><span>${esc(a.name)}<br><span class="mut small">${eur(a.price)}</span></span><button data-a="qty" data-id="${a.id}" data-v="-1" id="s-less-${a.id}" aria-label="Uno in meno: ${esc(a.name)}" ${n ? '' : 'disabled'}>−</button><output id="s-n-${a.id}">${n}</output><button data-a="qty" data-id="${a.id}" data-v="1" id="s-more-${a.id}" aria-label="Uno in più: ${esc(a.name)}">+</button></div>`; }).join('')}</div>
+    const some = D.arts.filter(a => D.n[a.id]);
+    return `${who}<div class="combo find-art"><label for="a-find">Aggiungi un articolo</label><input id="a-find" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" placeholder="Scegli dall’elenco o scrivi per cercare"><div id="p-list" role="listbox" aria-label="Articoli" hidden></div></div>
+  <div class="shop">${some.map(a => `<div><span>${esc(a.name)}<br><span class="mut small">${eur(a.price)}</span></span><button data-a="qty" data-id="${a.id}" data-v="-1" id="s-less-${a.id}" aria-label="Uno in meno: ${esc(a.name)}">−</button><output>${D.n[a.id]}</output><button data-a="qty" data-id="${a.id}" data-v="1" id="s-more-${a.id}" aria-label="Uno in più: ${esc(a.name)}">+</button></div>`).join('') || '<p class="mut">Nessun articolo scelto.</p>'}</div>
   <p id="aerr" class="err" role="alert"></p><div class="row"><button class="main" id="s-ok" data-a="shop-ok" ${shopSum() ? '' : 'disabled'}>${shopText()}</button><button data-a="shop-back">Indietro</button></div>`;
   }
   if (D.k === 'article') {
@@ -579,12 +588,12 @@ const ACT = {
     put(b); await refresh();
     toast(`Luce ${b.light ? 'aggiunta' : 'tolta'}: il totale passa da ${eur(old.price)} a ${eur(b.price)}.`);
   },
-  async shop(e) { const back = D, { articles } = await get('/api/articles'); if (D !== back) return; D = { k: 'shop', back, id: back.id, i: +e.i, arts: articles, n: {} }; show(); },
+  async shop(e) { const back = D, { articles } = await get('/api/articles'); if (D !== back) return; D = { k: 'shop', back, id: back.id, i: +e.i, arts: articles, n: {}, list: [], sel: -1 }; show(); if (matchMedia('(pointer:fine)').matches) $('#a-find')?.focus(); },
   'shop-back'() { const { back, i } = D; D = back; show(); $('#shop-' + i)?.focus(); },
   qty(e) {
-    const n = D.n[e.id] = Math.max(0, Math.min(99, (D.n[e.id] || 0) + +e.v)), ok = $('#s-ok');
-    // Senza ridisegnare, così un elenco lungo non torna in cima.
-    $('#s-n-' + e.id).textContent = n; $('#s-less-' + e.id).disabled = !n; ok.disabled = !shopSum(); ok.textContent = shopText(); $('#aerr').textContent = '';
+    const top = $('.shop').scrollTop;
+    D.n[e.id] = Math.max(0, Math.min(99, D.n[e.id] + +e.v)); show();
+    $('.shop').scrollTop = top; if (!D.n[e.id]) $('#a-find').focus();
   },
   async 'shop-ok'() {
     const d = D, old = cur(), items = d.arts.filter(a => d.n[a.id]).map(a => ({ id: a.id, q: d.n[a.id], price: a.price })), sum = eur(shopSum());
@@ -839,6 +848,7 @@ document.addEventListener('input', e => {
   if (t.id === 'mfind') { U.card = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 's-name') { D.f.name = t.value; D.f.person = null; $('#s-who').textContent = sellWho(null); searchBooker(); }
   if (['t-name', 't-price', 't-expires'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
+  if (t.id === 'a-find') listArticles();
   if (['a-name', 'a-price'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (D?.k === 'person' && t.id.startsWith('p-')) {
     const k = t.id.slice(2);
@@ -852,9 +862,12 @@ document.addEventListener('input', e => {
 });
 let findT, catT;
 // Il posto porta già un nome: entrando si seleziona, così basta scrivere per cercarne un altro.
+// L'elenco degli articoli si apre anche senza scrivere, come una casella a discesa.
+dlg.addEventListener('click', e => { if (e.target.id !== 'a-find') return; if (D.list.length) { D.list = []; showList(); } else listArticles(); });
+dlg.addEventListener('keydown', e => { if (e.target.id === 'a-find' && e.key === 'ArrowDown' && !D.list.length) listArticles(); });
 dlg.addEventListener('focusin', e => { if (e.target.dataset?.pl) e.target.select(); });
 dlg.addEventListener('keydown', e => {
-  if (!(['p-place', 'f-name', 's-name', 'u-person'].includes(e.target.id) || e.target.dataset.pl) || !D.list?.length) return;
+  if (!(['p-place', 'f-name', 's-name', 'u-person', 'a-find'].includes(e.target.id) || e.target.dataset.pl) || !D.list?.length) return;
   if (['form', 'det'].includes(D.k) && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito
   const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showList(); }
@@ -865,7 +878,7 @@ dlg.addEventListener('keydown', e => {
 dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list, .pl [data-a=quick]')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || e.target.id === 's-name' && D?.k === 'sell' || e.target.id === 'a-find' && D?.k === 'shop' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
