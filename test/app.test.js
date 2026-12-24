@@ -30,6 +30,8 @@ const D = R.add(R.today(), 5);
 const form = o => ({ type: 'gioco', court: 'p1', sport: 'padel', date: D, dates: [o?.date ?? D], start: 600, dur: 90, name: 'Rossi', np: 4, ...o });
 const state = async (from = D, to = D) => (await desk(`/api/state?from=${from}&to=${to}`));
 
+const total = cash => Object.values(cash).flatMap(Object.values).reduce((s, n) => s + n, 0);
+
 before(async () => {
   pool = connect(url);
   await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
@@ -102,7 +104,7 @@ test('campo multisport: il calcio occupa il tennis, e i minimi di durata valgono
 });
 
 test('quote, incassi e restituzioni tornano al centesimo', async () => {
-  const cash = async () => Object.values((await state(R.today(), R.today())).cash)[0] || 0, c0 = await cash();
+  const cash = async () => total((await state(R.today(), R.today())).cash), c0 = await cash();
   let { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 600 }));
   assert.equal(b.price, 4000);
   b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true })).b;
@@ -391,7 +393,7 @@ test('giocatori: altri posti con il nome di chi prenota, scelti dall’anagrafic
 });
 
 test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna frequentatore', async () => {
-  const t0 = R.today(), end = R.add(t0, 200), end2 = R.add(end, 365), cash = async () => Object.values((await state(t0, t0)).cash)[0] || 0, c0 = await cash();
+  const t0 = R.today(), end = R.add(t0, 200), end2 = R.add(end, 365), cash = async () => total((await state(t0, t0)).cash), c0 = await cash();
   const add = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Tesserato', name })).person, get = async id => (await desk('/api/people/' + id)).person;
   assert.equal((await desk('/api/card-types', { name: 'Adulto', price: 12000, expires: end })).status, 403);
   for (const bad of [{ name: '' }, { price: -1 }, { price: 1.5 }, { expires: '' }, { expires: R.add(t0, -1) }]) assert.equal((await boss('/api/card-types', { name: 'Adulto', price: 12000, expires: end, ...bad })).status, 400);
@@ -504,6 +506,39 @@ test('aziende: due, solo per il gestore, una casella alla volta, con il logo', a
   assert.equal((await boss('/api/companies', { id: 'soci', key: 'name', value: 'y'.repeat(40000) })).status, 413, 'il limite più alto vale solo per il logo');
   assert.equal((await boss('/api/companies/logo', { id: 'soci' })).company.logo, null);
   assert.equal((await get()).status, 404);
+});
+
+test('incassi: ogni quota va all’azienda di chi la paga', async () => {
+  const t = R.today(), firms = async () => { const c = (await state(t, t)).cash[t] ?? {}; return [c.fiscale ?? 0, c.soci ?? 0]; };
+  let z = await firms(); const delta = async () => { const n = await firms(), d = [n[0] - z[0], n[1] - z[1]]; z = n; return d; };
+  const mk = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Cassa', name })).person, socio = await mk('Socio'), altro = await mk('Altro');
+  const w = R.add(t, 9), { type } = await boss('/api/card-types', { name: 'Cassa', price: 5000, expires: w });
+  const { card } = await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 5000, end: w });
+  assert.deepEqual(await delta(), [0, 5000], 'la tessera è dell’azienda dei soci');
+  let b = (await desk('/api/bookings', form({ date: w, start: 1200, name: '', person: socio.id }))).b[0];
+  const go = async (path, body) => { const r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...body }); assert.equal(r.status, 200); b = r.b; }, q = R.shares(b)[0];
+  await go('/player', { i: 1, person: altro.id }); await go('/player', { i: 2, n: 'Ospite' });
+  await go('/pay', { all: true });
+  assert.deepEqual(await delta(), [2 * q, 2 * q], 'socio e posto libero ai soci, frequentatore e ospite alla fiscale');
+  // Un nome corretto dopo il pagamento sposta la quota, senza cambiare il totale.
+  await go('/player', { i: 1, person: null, n: '' }); assert.deepEqual(await delta(), [-q, q]);
+  await go('/player', { i: 1, person: altro.id }); assert.deepEqual(await delta(), [q, -q]);
+  await go('/pay', { i: 1, paid: false }); assert.deepEqual(await delta(), [-q, 0]);
+  await go('/pay', { i: 1, paid: true }); assert.deepEqual(await delta(), [q, 0]);
+  // Spostata dopo la scadenza della tessera: chi ha prenotato quel giorno non è socio. Il ripristino la riporta indietro.
+  const r = await desk('/api/bookings/' + b.id, { ...b, date: R.add(w, 1), np: 4 }); assert.equal(r.status, 200);
+  assert.deepEqual(await delta(), [2 * q, -2 * q]);
+  assert.equal((await desk('/api/undo', { op: r.op })).status, 200); assert.deepEqual(await delta(), [-2 * q, 2 * q]);
+  b = (await state(w, w)).b.find(x => x.id === b.id);
+  // Tessera annullata: la restituzione esce dall'azienda che aveva incassato.
+  assert.equal((await desk(`/api/memberships/${card.id}/cancel`, {})).status, 200); assert.deepEqual(await delta(), [0, -5000]);
+  await go('/pay', { i: 0, paid: false }); assert.deepEqual(await delta(), [0, -q]);
+  // L'aggiornamento assegna gli incassi già fatti con la stessa regola.
+  await go('/pay', { i: 0, paid: true }); await delta();
+  const rows = async () => (await pool.query('SELECT id, company FROM payments WHERE booking_id = $1 AND player IN (1, 2) ORDER BY id DESC LIMIT 2', [b.id])).rows, was = await rows();
+  await pool.query('ALTER TABLE payments DROP COLUMN company; DELETE FROM schema_version WHERE v >= 11'); await migrate(pool);
+  assert.deepEqual(await rows(), was);
+  assert.equal((await pool.query('SELECT count(*) AS n FROM payments WHERE membership_id IS NOT NULL AND company <> $1', ['soci'])).rows[0].n, 0);
 });
 
 test('l’aggiornamento conserva i dati già inseriti', async () => {

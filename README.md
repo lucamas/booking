@@ -60,7 +60,7 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 - `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Persone, Tessere e Configurazione, che contiene riepilogo, orari, tariffe, nomi, aziende, tipi di tessera e accessi. Da Accessi la segreteria cambia anche la propria password; il giocatore, che non ha l'ingranaggio, la cambia dalla banda blu.
 - Nel calendario il nome di un campo mostra solo i campi di quello sport, la × nell'angolo li mostra di nuovo tutti. I campi tennis e calcio a 5 filtrano il calcio a 5.
 - `public/cf.js`: calcolo e controllo del codice fiscale, omocodia compresa.
-- `public/company.js`: caselle e controlli delle due aziende del circolo, quella fiscale (attività dei frequentatori) e quella non fiscale (attività dei soci). I dati e il logo, sempre PNG, stanno nella tabella `companies`; per ora non sono collegati agli incassi.
+- `public/company.js`: caselle e controlli delle due aziende del circolo, quella fiscale (attività dei frequentatori) e quella non fiscale (attività dei soci). I dati e il logo, sempre PNG, stanno nella tabella `companies`; ogni incasso (`payments.company`) è di una delle due: soci se chi paga è socio il giorno della partita, altrimenti fiscale; le tessere sono sempre dei soci. Le restituzioni escono dall'azienda che aveva incassato.
 - `src/luoghi.json`: comuni, anche soppressi, e Stati esteri con il loro codice. Si aggiorna con `tools/luoghi.mjs`, di solito una volta l'anno.
   Dati da [python-codicefiscale](https://github.com/fabiocaccamo/python-codicefiscale), licenza MIT, copyright Fabio Caccamo.
 - `src/api.js`: le operazioni, con i permessi di ogni ruolo.

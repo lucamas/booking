@@ -155,6 +155,17 @@ CREATE TABLE IF NOT EXISTS companies (
   logo_v text -- cambia con il logo, così il browser può tenerne una copia
 );
 INSERT INTO companies (id) VALUES ('fiscale'), ('soci') ON CONFLICT DO NOTHING;
+`, `
+-- Ogni incasso è di una delle due aziende. Quelli già fatti si assegnano con la stessa regola dei nuovi (companyOf in api.js).
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS company text REFERENCES companies;
+UPDATE payments SET company = 'soci' WHERE company IS NULL AND membership_id IS NOT NULL;
+UPDATE payments y SET company = CASE WHEN CASE WHEN s.person IS NULL THEN s.cat = 'socio'
+    ELSE EXISTS (SELECT 1 FROM memberships m WHERE m.person_id = s.person AND m.st = 'ok' AND s.date BETWEEN m.start_date AND m.end_date) END THEN 'soci' ELSE 'fiscale' END
+  FROM (SELECT p.id, b.date, CASE WHEN o.other THEN (b.pl->p.player->>'p')::int ELSE b.person_id END AS person, CASE WHEN o.other THEN 'esterno' ELSE b.cat END AS cat
+    FROM payments p JOIN bookings b ON b.id = p.booking_id, LATERAL (SELECT p.player > 0 AND coalesce(b.pl->p.player->>'n', '') <> '' AS other) o) s
+  WHERE s.id = y.id AND y.company IS NULL;
+ALTER TABLE payments ALTER COLUMN company SET NOT NULL;
+CREATE INDEX IF NOT EXISTS payments_booking ON payments (booking_id) WHERE booking_id IS NOT NULL;
 `];
 
 export function connect(url) {
