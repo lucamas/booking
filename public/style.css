@@ -112,15 +112,20 @@ dialog::backdrop{background:rgb(10 16 30/.6)}
 .pick button{display:flex;flex-direction:column;align-items:center;gap:6px;line-height:1.15;padding:10px 6px}.pick svg{height:72px}.pick small{font-weight:400;font-size:13px}
 .pick button[aria-pressed=true]{border-color:var(--act);box-shadow:inset 0 0 0 2px var(--act)}
 .tot{background:var(--pan);border-radius:10px;padding:12px 14px;margin:0 0 14px}.tot b{font-size:22px}
-.pl{display:grid;grid-template-columns:minmax(0,1fr) 70px 118px;gap:8px;align-items:center;margin-bottom:6px}
+.pl{display:grid;grid-template-columns:minmax(0,1fr) 160px;gap:8px;align-items:center;margin-bottom:6px}
+.pl.sum{margin:16px 0 8px}
 .lesson{margin-top:16px;justify-content:space-between}
+.light{display:flex;gap:12px;align-items:center;margin-top:16px;padding:12px 14px;border:2px solid var(--line);border-radius:12px;background:var(--pan)}
+.light>div{flex:1}.light>svg{flex:none;width:36px;height:36px;color:var(--mut)}.light p{color:var(--mut)}.light button{flex:none}.light .rays{display:none}
+.lit{background:#ffd84a;border-color:#e0a800;color:#151a24}.lit>svg{color:#151a24}.lit .glass{fill:#fff}.lit .rays{display:inline}.lit p{color:#3d3410}.lit button{background:#fff;color:#151a24;border-color:#b98a00}
+.tag{display:inline-block;padding:1px 9px;border-radius:12px;background:#b3261e;color:#fff;font-size:13px;vertical-align:2px;white-space:nowrap}.tag.ok{background:var(--calcio)}
 .pl button[aria-pressed=true],.lesson button[aria-pressed=true]{background:var(--calcio);color:#fff;border-color:var(--calcio)}
 
 #toast{position:fixed;inset:auto auto 20px 50%;margin:0;border:0;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;display:flex;gap:14px;align-items:center;width:max-content;max-width:calc(100vw - 24px);z-index:9}
 #toast[hidden]{display:none}#toast button{background:none;border-color:currentColor}
 footer{padding:0 max(16px,2.5vw) 32px;font-size:14px;color:var(--mut)}footer .row{justify-content:space-between}
 @media(max-width:860px){.play{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.sports{grid-template-columns:repeat(2,minmax(0,1fr))}.sports button{flex-direction:row;padding:10px 12px;font-size:16px;text-align:left}.sports svg{height:60px}.bar h2{width:100%}.bar .end{flex-basis:100%}.bar .find{flex:1}header .sw{width:100%}.sw button{flex:1}.pl{grid-template-columns:1fr 118px;margin-bottom:14px}.pl .addp{grid-column:1/-1}th,td{font-size:14px;padding-inline:4px}}
+@media(max-width:600px){.sports{grid-template-columns:repeat(2,minmax(0,1fr))}.sports button{flex-direction:row;padding:10px 12px;font-size:16px;text-align:left}.sports svg{height:60px}.bar h2{width:100%}.bar .end{flex-basis:100%}.bar .find{flex:1}header .sw{width:100%}.sw button{flex:1}.pl{grid-template-columns:1fr;margin-bottom:14px}th,td{font-size:14px;padding-inline:4px}}
 
 /* accesso e intestazione */
 header .who{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}

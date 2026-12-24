@@ -65,10 +65,16 @@ export const catOn = (cards, date) => cards.some(m => m.s <= date && date <= m.e
 /** Doppio, per gli sport che lo distinguono dal singolo. Conta il numero di giocatori: 2 o 4. */
 export const isDouble = (sport, np) => !!SPORTS[sport].dbl && np > 2;
 export const formatName = np => np > 2 ? 'Doppio' : 'Singolo';
-export function price(cfg, sport, cat, start, dur, np) {
+/** Costo della luce per lo sport. */
+export const lightCost = (cfg, sport) => Math.round(cfg.sp[sport].l * 100);
+/** Luce compresa nel prezzo: secondo l'orario, oppure come ha scelto la segreteria (set = true o false). */
+export const light = (cfg, sport, start, dur, set) => set ?? start + dur > cfg.luci ? lightCost(cfg, sport) : 0;
+/** Prezzo del campo, senza la luce. */
+export function fee(cfg, sport, cat, start, dur, np) {
   const r = cfg.sp[sport], e = r[(isDouble(sport, np) ? 'd' : '') + (start >= cfg.sera ? 's' : 'g') + (cat === 'socio' ? 's' : 'e')];
-  return Math.round(e * 100 * dur / r.dur / 50) * 50 + (start + dur > cfg.luci ? Math.round(r.l * 100) : 0);
+  return Math.round(e * 100 * dur / r.dur / 50) * 50;
 }
+export const price = (cfg, sport, cat, start, dur, np, set) => fee(cfg, sport, cat, start, dur, np) + light(cfg, sport, start, dur, set);
 export const split = (tot, n) => { const q = Math.floor(tot / n); return Array.from({ length: n }, (_, i) => q + (i < tot - q * n ? 1 : 0)); };
 /** Quota di ciascun giocatore. Una prenotazione annullata non costa nulla. */
 export const shares = b => b.type !== 'gioco' || !b.pl.length ? [] : split(b.st === 'annullata' ? 0 : b.price, b.pl.length);
