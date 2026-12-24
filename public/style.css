@@ -170,6 +170,7 @@ header .ic[aria-current]{background:var(--ball);border-color:var(--ball);color:#
 .cf{letter-spacing:.06em;font-weight:600!important;text-transform:uppercase}
 /* prenotazioni continuative */
 dialog h3+.chips{margin:8px 0 14px}.kinds{margin:14px 0 16px}.kinds button{flex:1}.many button:not(.link){padding:6px 12px}
+.many button:disabled{opacity:.45;cursor:not-allowed}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.week button{padding:6px 0}
 #gerr:not(:empty){margin-bottom:14px}
 .dates{list-style:none;margin:0 0 14px;padding:0;max-height:max(200px,calc(100dvh - 380px));overflow:auto;border:1px solid var(--line);border-radius:10px}
