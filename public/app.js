@@ -1,6 +1,6 @@
 import * as R from './rules.js';
 import * as CF from './cf.js';
-const { COURTS, SPORTS, TYPES, ROLES, court, hm, day, add, today, split, shares, due, refund, live, clash } = R;
+const { COURTS, SPORTS, TYPES, ROLES, court, hm, day, add, today, split, shares, due, refund, isPaid, live, clash } = R;
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -95,16 +95,17 @@ function vConf() {
   return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, cards: vTypes, users: vUsers })[k]();
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno">${x}</div>`;
+/** Sport mostrato toccando il nome di un campo: per i campi doppi il secondo, perché il primo si sceglie già dagli altri campi. */
+const filterOf = c => c.sp.at(-1);
 function vCal() {
   const C = S.cfg, bs = S.b.filter(b => b.date === U.date && live(b)), cs = COURTS.filter(c => U.filter === 'tutti' || c.sp.includes(U.filter));
   let h = dateBar(`<input class="find" id="find" type="search" placeholder="Cerca un nome" aria-label="Cerca un nome" value="${esc(U.find)}"><button class="main" data-a="new">Nuova prenotazione</button>`);
-  h += `<div class="chips" role="group" aria-label="Filtra per sport">${[['tutti', 'Tutti i campi'], ...Object.entries(SPORTS).map(([k, s]) => [k, s.n])].map(([k, l]) => `<button data-a="filter" data-v="${k}" ${on(U.filter === k)}>${l}</button>`).join('')}</div>`;
   const shut = C.closed.includes(U.date);
   if (shut && !bs.length) return h + `<div class="closed"><h3>Circolo chiuso</h3><p class="mut">${boss() ? 'I giorni di chiusura si cambiano in Configurazione.' : 'I giorni di chiusura li cambia il gestore.'}</p></div>`;
   if (shut) h += `<p class="err" style="margin-bottom:10px">Circolo chiuso, ma ${bs.length === 1 ? 'resta 1 prenotazione' : `restano ${bs.length} prenotazioni`} da spostare o annullare.</p>`;
   const { open, close: shutAt } = R.hours(C, U.date), A = Math.floor(Math.min(open, ...bs.map(b => b.start)) / 60) * 60, Z = Math.max(shutAt, ...bs.map(b => b.start + b.dur)), H = px(Z - A);
-  h += `<div class="cal" id="cal" data-from="${A}" tabindex="0" aria-label="Calendario dei campi"><div class="grid" style="grid-template-columns:52px repeat(${cs.length},minmax(116px,1fr));min-width:${52 + 116 * cs.length}px"><div class="ch corner"></div>`;
-  h += cs.map(c => `<div class="ch">${pic(c.sp)}<div>${cn(c.id)}${c.sp[1] ? '<small>Tennis, calcio</small>' : ''}</div></div>`).join('');
+  h += `<div class="cal" id="cal" data-from="${A}" tabindex="0" aria-label="Calendario dei campi"><div class="grid" style="grid-template-columns:52px repeat(${cs.length},minmax(116px,1fr));min-width:${52 + 116 * cs.length}px"><div class="ch corner">${U.filter === 'tutti' ? '' : '<button id="all-courts" data-a="filter" data-v="tutti" aria-label="Mostra tutti i campi" title="Mostra tutti i campi">×</button>'}</div>`;
+  h += cs.map(c => { const k = filterOf(c), t = `Mostra solo i campi di ${SPORTS[k].n.toLowerCase()}`; return `<div class="ch"><button id="ch-${c.id}" data-a="filter" data-v="${k}" ${on(U.filter === k)} aria-label="${cn(c.id)}: ${t.toLowerCase()}" title="${t}">${pic(c.sp)}<span>${cn(c.id)}${c.sp[1] ? '<small>Tennis, calcio</small>' : ''}</span></button></div>`; }).join('');
   h += `<div class="axis" style="height:${H}px">`; for (let t = A; t < Z; t += 60) h += `<span style="top:${px(t - A)}px">${hm(t)}</span>`; h += '</div>';
   const now = R.clock(), q = U.find.trim().toLowerCase();
   for (const c of cs) {
@@ -112,9 +113,9 @@ function vCal() {
     if (!shut) for (let t = open; t < shutAt; t += R.SLOT) if (!bs.some(b => b.court === c.id && b.start <= t && b.start + b.dur > t))
       h += `<button class="slot" style="top:${px(t - A)}px;height:${px(R.SLOT)}px" data-a="slot" data-c="${c.id}" data-t="${t}" aria-label="Prenota ${cn(c.id)} alle ${hm(t)}">+ ${hm(t)}</button>`;
     for (const b of bs.filter(b => b.court === c.id)) {
-      const d = due(b), r = refund(b), sub = b.type === 'gioco' ? (b.st === 'assente' ? 'Non presentati' : d ? 'Da pagare ' + eur(d) : r ? 'Da rendere ' + eur(r) : 'Pagato') : TYPES[b.type];
-      const hit = q && b.name.toLowerCase().includes(q), grey = b.type === 'manutenzione' || b.type === 'torneo';
-      h += `<button class="bk ${b.type}${q ? (hit ? ' hit' : ' dim') : ''}" style="--c:var(--${grey ? 'grey' : b.sport});top:${px(b.start - A) + 1}px;height:${px(b.dur) - 2}px" data-a="open" data-id="${b.id}" aria-label="${esc(`${b.name}, ${SPORTS[b.sport].n}, ${S.cfg.courts[c.id]}, dalle ${hm(b.start)} alle ${hm(b.start + b.dur)}, ${sub}`)}"><b>${esc(b.name)}</b><span>${sub}</span>${b.dur >= 60 ? `<span>${hm(b.start)}-${hm(b.start + b.dur)}${c.sp[1] ? ' ' + SPORTS[b.sport].n : ''}</span>` : ''}</button>`;
+      const d = due(b), r = refund(b), sub = b.type === 'gioco' ? (b.st === 'assente' ? 'Non presentati' : d ? 'Da pagare ' + eur(d) : r ? 'Da rendere ' + eur(r) : 'Pagato') : b.type === 'lezione' ? (b.paid ? 'Lezione pagata' : 'Lezione da pagare') : TYPES[b.type];
+      const hit = q && b.name.toLowerCase().includes(q), color = b.type === 'gioco' ? b.sport : b.type === 'lezione' ? 'lezione' : 'grey';
+      h += `<button class="bk ${b.type}${isPaid(b) ? ' paid' : ''}${q ? (hit ? ' hit' : ' dim') : ''}" style="--c:var(--${color});top:${px(b.start - A) + 1}px;height:${px(b.dur) - 2}px" data-a="open" data-id="${b.id}" aria-label="${esc(`${b.name}, ${SPORTS[b.sport].n}, ${S.cfg.courts[c.id]}, dalle ${hm(b.start)} alle ${hm(b.start + b.dur)}, ${sub}`)}"><b>${esc(b.name)}</b><span>${sub}</span>${b.dur >= 60 ? `<span>${hm(b.start)}-${hm(b.start + b.dur)}${c.sp[1] ? ' ' + SPORTS[b.sport].n : ''}</span>` : ''}</button>`;
     }
     if (U.date === now.date && now.min >= A && now.min < Z) h += `<div class="now" style="top:${px(now.min - A)}px"></div>`;
     h += '</div>';
@@ -327,6 +328,7 @@ function vDlg() {
     const q = shares(b);
     return `<h2 id="dt">${esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono <a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione fissa settimanale' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: restano quote da restituire.</span>' })[b.st] || ''}</p>
   ${q.length ? `<div class="row" style="margin:16px 0 8px;justify-content:space-between"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(b.price)}</h3>${due(b) ? '<button data-a="payall">Segna tutti pagati</button>' : ''}</div>${b.pl.map((p, i) => { const who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i]; return `<div class="pl"><div class="combo addp"><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato'}, cerca in anagrafica o scrivi un nome" value="${who}"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button></div><span>${eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid)}</span><button data-a="pay" data-i="${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? 'segna come restituito' : ok ? 'pagato, segna come non pagato' : 'segna come pagato'}">${over ? 'Da rendere' : ok ? (b.st === 'annullata' ? 'A posto' : 'Pagato') : 'Da pagare'}</button></div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
+  ${b.type === 'lezione' ? `<div class="row lesson"><h3>Pagamento della lezione</h3><button data-a="lesson" ${on(b.paid)} aria-label="${b.paid ? 'Pagata, segna come non pagata' : 'Da pagare, segna come pagata'}">${b.paid ? 'Pagata' : 'Da pagare'}</button></div>` : ''}
   <div class="row" style="margin-top:18px">${live(b) ? `<button class="main" data-a="edit">Modifica o sposta</button>${b.person ? `<button data-a="card" data-id="${b.person}">Scheda persona</button>` : ''}${b.type === 'gioco' ? `<button data-a="noshow">${b.st === 'assente' ? 'Si sono presentati' : 'Non presentati'}</button>` : ''}<button class="danger" data-a="del">Annulla${b.series ? ' solo questa' : ' prenotazione'}</button>${b.series ? '<button class="danger" data-a="delall">Annulla questa e le successive</button>' : ''}` : b.st === 'tardiva' ? '<button class="danger" data-a="del">Non far pagare la quota</button>' : ''}${close}</div>
   ${live(b) ? '<p class="mut small" style="margin-top:12px">Per spostarla puoi anche trascinarla nel calendario. Dal telefono tienila premuta, poi trascina.</p>' : ''}
   <details data-log="${b.id}"><summary>Chi l’ha modificata</summary><ul class="log"><li>Caricamento…</li></ul></details>`;
@@ -462,7 +464,7 @@ const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
   async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['people', 'cards'].includes(U.tab) || ['users', 'cards'].includes(conf())) await load(); draw(); },
-  async conf(e) { U.conf = e.v; if (['users', 'cards'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
+  async conf(e) { U.conf = e.v; if (['users', 'cards'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
   slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id, list: [], sel: -1, at: 0, f: { name: '' } }; show(); }, x() { hide(); },
@@ -478,6 +480,7 @@ const ACT = {
   edit() { const b = cur(); return openForm({ id: b.id, rev: b.rev, old: b, type: b.type, court: b.court, sport: b.sport, date: b.date, start: b.start, dur: b.dur, cat: b.cat, name: b.name, phone: b.phone, person: b.person, np: b.pl.length || SPORTS[b.sport].pl[0] }); },
   async pay(e) { const b = cur(), i = +e.i; put((await post(at(b) + '/pay', { rev: b.rev, i, paid: b.pl[i].paid !== shares(b)[i] })).b); await refresh(); },
   async payall() { const b = cur(); put((await post(at(b) + '/pay', { rev: b.rev, all: true })).b); await refresh(); },
+  async lesson() { const b = cur(); put((await post(at(b) + '/lesson-paid', { rev: b.rev, paid: !b.paid })).b); await refresh(); },
   async noshow() { const b = cur(); put((await post(at(b) + '/noshow', { rev: b.rev })).b); },
   async del() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev }); hide(); await refresh(); toast(refund({ ...b, st: 'annullata' }) ? 'Annullata. Ci sono quote da restituire: le trovi nel Riepilogo, dall’ingranaggio.' : 'Prenotazione annullata.', r.op); },
   async delall() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev, following: true }); hide(); await refresh(); toast(r.n > 1 ? `Annullate ${r.n} prenotazioni` : 'Prenotazione annullata.', r.op); },

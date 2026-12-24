@@ -143,6 +143,9 @@ UPDATE bookings SET pl = (SELECT jsonb_agg(CASE WHEN i > 1 AND p->>'n' ~ '^Gioca
 `, `
 -- Orari di sabato e domenica separati. Partono uguali a quelli in uso, così nulla cambia finché il gestore non li scrive.
 UPDATE config SET data = jsonb_build_object('wopen', data->'open', 'wclose', data->'close') || data;
+`, `
+-- Le lezioni non hanno tariffa né quote: si segna solo se sono state pagate.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS paid boolean NOT NULL DEFAULT false CHECK (NOT paid OR type = 'lezione');
 `];
 
 export function connect(url) {
