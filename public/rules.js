@@ -21,6 +21,7 @@ export const defaultConfig = () => ({
   name: 'Circolo di prova', checked: false,
   open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
+  credit: { pct: 0, who: 'soci' }, // sconto sulle ricariche del conto: percentuale, e se spetta ai soli soci o a tutti
   sp: {
     tennis: { dur: 60, ext: true, gs: 14, ge: 20, ss: 18, se: 24, dgs: 20, dge: 28, dss: 24, dse: 32, l: 4 }, // d... = doppio
     padel: { dur: 90, ext: false, gs: 32, ge: 40, ss: 40, se: 52, l: 4 },
@@ -91,6 +92,14 @@ export const total = b => shares(b).reduce((s, q) => s + q, 0);
 export const playerName = (b, i) => b.pl[i].n || b.name;
 export const refund = b => shares(b).reduce((s, q, i) => s + Math.max(0, b.pl[i].paid - q), 0);
 
+// ---------- conto crediti ----------
+/** Tagli proposti per la ricarica. */
+export const TOPUPS = [2000, 5000, 10000, 20000];
+/** Percentuale di sconto che spetta a una categoria. */
+export const creditPct = (cfg, cat) => cat === 'socio' || cfg.credit.who === 'tutti' ? cfg.credit.pct : 0;
+/** Sconto su una ricarica: credito in più rispetto a quanto pagato. La percentuale ha al massimo due decimali. */
+export const creditBonus = (cfg, cat, paid) => Math.round(paid * Math.round(creditPct(cfg, cat) * 100) / 10000);
+
 /** Pagata per intero. Le lezioni non hanno quote: vale il segno messo dalla segreteria. */
 export const isPaid = b => b.type === 'lezione' ? b.paid : b.type === 'gioco' && !due(b);
 
@@ -129,6 +138,12 @@ export function setConfig(cfg, key, value) {
   } else if (key === 'free') {
     if (!num(value) || value > 720 || value % 1) return { error: 'La disdetta gratuita va da 0 a 720 ore.' };
     next.free = value;
+  } else if (key === 'credit.pct') {
+    if (!num(value) || value > 100) return { error: 'Lo sconto va da 0 a 100 per cento.' };
+    next.credit.pct = Math.round(value * 100) / 100;
+  } else if (key === 'credit.who') {
+    if (!['soci', 'tutti'].includes(value)) return { error: 'Valore non valido.' };
+    next.credit.who = value;
   } else if (key === 'close-add' || key === 'close-del') {
     if (!isDate(value)) return { error: 'Scegli un giorno valido.' };
     next.closed = next.closed.filter(k => k !== value);

@@ -196,6 +196,28 @@ CREATE INDEX IF NOT EXISTS sales_at ON sales (at);
 -- Ogni incasso riguarda una prenotazione, una tessera o una vendita del Proshop.
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS sale_id int REFERENCES sales, DROP CONSTRAINT IF EXISTS one_reason;
 ALTER TABLE payments ADD CONSTRAINT one_reason CHECK (num_nonnulls(booking_id, membership_id, sale_id) = 1);
+`, `
+-- Conto crediti: il saldo di una persona è la somma di amount. Una ricarica vale quanto pagato più lo sconto in regalo, tenuti separati.
+CREATE TABLE IF NOT EXISTS credit_moves (
+  id serial PRIMARY KEY,
+  key uuid NOT NULL UNIQUE, -- come in sales: ripetere l'invio non ricarica due volte
+  person_id int REFERENCES people ON DELETE SET NULL,
+  kind text NOT NULL CHECK (kind IN ('ricarica')),
+  amount int NOT NULL,
+  paid int NOT NULL DEFAULT 0,
+  bonus int NOT NULL DEFAULT 0,
+  pct double precision NOT NULL DEFAULT 0, -- percentuale di quel momento
+  company text NOT NULL REFERENCES companies,
+  user_id int NOT NULL REFERENCES users,
+  at timestamptz NOT NULL DEFAULT now(),
+  CHECK (kind <> 'ricarica' OR (paid > 0 AND bonus >= 0 AND amount = paid + bonus))
+);
+CREATE INDEX IF NOT EXISTS credit_moves_person ON credit_moves (person_id, id);
+-- Ogni incasso riguarda una prenotazione, una tessera, una vendita del Proshop o una ricarica del conto.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS credit_id int REFERENCES credit_moves, DROP CONSTRAINT IF EXISTS one_reason;
+ALTER TABLE payments ADD CONSTRAINT one_reason CHECK (num_nonnulls(booking_id, membership_id, sale_id, credit_id) = 1);
+-- Nessuno sconto finché il gestore non lo scrive.
+UPDATE config SET data = '{"credit":{"pct":0,"who":"soci"}}' || data;
 `];
 
 export function connect(url) {
