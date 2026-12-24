@@ -87,6 +87,8 @@ const missing = (b, qs) => qs.reduce((s, q, i) => s + Math.max(0, q - b.pl[i].pa
 export const due = b => missing(b, shares(b));
 /** Quanto manca per il solo campo: ciò che è stato pagato copre prima la quota, poi gli articoli. */
 export const courtDue = b => missing(b, courtShares(b));
+/** Parte destinata agli articoli in ciò che il posto i ha pagato, o in un altro importo. */
+export const artPaid = (b, i, paid = b.pl[i].paid) => Math.min(artSum(b.pl[i]), Math.max(0, paid - courtShares(b)[i]));
 export const total = b => shares(b).reduce((s, q) => s + q, 0);
 /** Nome nel posto i. Un posto non ancora assegnato (n vuoto) porta il nome di chi ha prenotato. */
 export const playerName = (b, i) => b.pl[i].n || b.name;

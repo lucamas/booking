@@ -2,7 +2,7 @@
 import * as CF from './cf.js';
 
 export const COMPANIES = {
-  fiscale: { n: 'Azienda fiscale', d: 'Per le attività dei frequentatori, cioè di chi non è socio.' },
+  fiscale: { n: 'Azienda fiscale', d: 'Per le attività dei frequentatori, cioè di chi non è socio, e per tutti gli articoli venduti.' },
   soci: { n: 'Azienda non fiscale', d: 'Per le attività dei soci.' },
 };
 export const REGIMES = ['Ordinario', 'Legge 398/1991', 'Forfettario', 'Altro'];
