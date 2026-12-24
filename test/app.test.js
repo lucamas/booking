@@ -229,6 +229,42 @@ test('impostazioni: valori sbagliati rifiutati, chiusure rispettate', async () =
   assert.equal((await anna('/api/play', { court: 's1', sport: 'squash', date: x, start: 600, dur: 60, np: 2 })).status, 409);
 });
 
+test('orari: sabato e domenica separati dal lunedì-venerdì', async () => {
+  let sat = R.add(D, 60); while (R.day(sat).getUTCDay() !== 6) sat = R.add(sat, 1);
+  const fri = R.add(sat, -1), sun = R.add(sat, 1), mon = R.add(sat, 2);
+  assert.deepEqual([fri, sat, sun, mon].map(R.isWeekend), [false, true, true, false]);
+  assert.equal((await desk('/api/config', { key: 'wopen', value: 600 })).status, 403);
+  assert.equal((await boss('/api/config', { key: 'wopen', value: 1380 })).status, 400);
+  await boss('/api/config', { key: 'wopen', value: 600 });
+  const { cfg } = await boss('/api/config', { key: 'wclose', value: 1200 });
+  assert.deepEqual([R.hours(cfg, fri), R.hours(cfg, sun)], [{ open: 480, close: 1380 }, { open: 600, close: 1200 }]);
+  const book = (date, start) => desk('/api/bookings', form({ date, start }));
+  for (const d of [sat, sun]) for (const s of [570, 1140]) assert.equal((await book(d, s)).status, 400);
+  for (const d of [fri, mon]) for (const s of [480, 1290]) assert.equal((await book(d, s)).status, 200);
+  const r = await book(sat, 600), [b] = r.b;
+  assert.equal(r.status, 200); assert.equal((await book(sun, 1110)).status, 200);
+  assert.match((await desk('/api/check', form({ date: sat, start: 480 }))).error, /sabato e la domenica.*10:00 alle 20:00/);
+  // Ogni data conta per sé, e uno spostamento segue l'orario del giorno di arrivo.
+  assert.equal((await desk('/api/bookings', form({ dates: [R.add(fri, 7), R.add(sat, 7)], start: 480 }))).status, 400);
+  assert.equal((await desk('/api/bookings/' + b.id, form({ rev: b.rev, date: sun, start: 480 }))).status, 400);
+  assert.equal((await desk('/api/bookings/' + b.id, form({ rev: b.rev, date: R.add(fri, 7), start: 480 }))).status, 200);
+  // Anche per il giocatore.
+  let near = R.add(R.today(), 1); while (!R.isWeekend(near)) near = R.add(near, 1);
+  const play = start => anna('/api/play', { court: 's1', sport: 'squash', date: near, start, dur: 60, np: 2 });
+  assert.equal((await play(1200)).status, 400); assert.equal((await play(1140)).status, 200);
+  await boss('/api/config', { key: 'wopen', value: 480 }); await boss('/api/config', { key: 'wclose', value: 1380 });
+});
+
+test('aggiornamento: gli orari del weekend partono uguali a quelli già in uso', async () => {
+  const { data } = (await pool.query('SELECT data FROM config')).rows[0], { wopen, wclose, ...old } = data;
+  await pool.query('UPDATE config SET data = $1', [{ ...old, open: 540, close: 1320 }]);
+  await pool.query('DELETE FROM schema_version WHERE v >= 8');
+  await migrate(pool);
+  const c = (await pool.query('SELECT data FROM config')).rows[0].data;
+  assert.deepEqual([c.wopen, c.wclose], [540, 1320]);
+  await pool.query('UPDATE config SET data = $1', [data]);
+});
+
 test('nomi di circolo e campi: li cambia solo il gestore e le prenotazioni restano al loro posto', async () => {
   const { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 1260 }));
   assert.equal((await desk('/api/config', { key: 'courts.p2', value: 'Centrale' })).status, 403);

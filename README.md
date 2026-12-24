@@ -68,4 +68,5 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 - Dal pulsante + accanto a "Chi prenota" si inserisce una persona con cognome, nome e telefono; il resto della scheda si completa in Persone.
 - I posti di una prenotazione non ancora assegnati hanno il nome vuoto e mostrano quello di chi ha prenotato.
 - Il tennis ha tariffe separate per singolo (2 giocatori) e doppio (4); gli altri sport ne hanno una sola. Il formato si ricava dal numero di giocatori della prenotazione.
+- Gli orari di apertura sono due: dal lunedì al venerdì (`open`, `close`) e sabato e domenica (`wopen`, `wclose`). Si leggono sempre con `hours(cfg, data)`. I festivi infrasettimanali seguono l'orario del loro giorno.
 - Ogni installazione serve un solo circolo.
