@@ -136,6 +136,9 @@ CREATE UNIQUE INDEX users_person ON users (person_id) WHERE person_id IS NOT NUL
 -- Tennis: tariffe del doppio separate. Partono uguali a quelle in uso, così nessun prezzo cambia finché il gestore non le scrive.
 UPDATE config SET data = jsonb_set(data, '{sp,tennis}', jsonb_build_object(
   'dgs', data#>'{sp,tennis,gs}', 'dge', data#>'{sp,tennis,ge}', 'dss', data#>'{sp,tennis,ss}', 'dse', data#>'{sp,tennis,se}') || (data#>'{sp,tennis}'));
+`, `
+-- Orari di sabato e domenica separati. Partono uguali a quelli in uso, così nulla cambia finché il gestore non li scrive.
+UPDATE config SET data = jsonb_build_object('wopen', data->'open', 'wclose', data->'close') || data;
 `];
 
 export function connect(url) {

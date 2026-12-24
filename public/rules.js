@@ -19,7 +19,7 @@ export const ROLES = { gestore: 'Gestore', segreteria: 'Segreteria', giocatore: 
 // Valori di partenza: durate decise da Luca, tutto il resto è di esempio finché il gestore non lo conferma.
 export const defaultConfig = () => ({
   name: 'Circolo di prova', checked: false,
-  open: 480, close: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
+  open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
   sp: {
     tennis: { dur: 60, ext: true, gs: 14, ge: 20, ss: 18, se: 24, dgs: 20, dge: 28, dss: 24, dse: 32, l: 4 }, // d... = doppio
@@ -37,6 +37,9 @@ export const hm = m => p2(Math.floor(m / 60)) + ':' + p2(m % 60);
 export const day = k => new Date(k + 'T12:00:00Z');
 export const isDate = k => typeof k === 'string' && /^20\d\d-\d\d-\d\d$/.test(k) && !isNaN(day(k)) && day(k).toISOString().slice(0, 10) === k;
 export const add = (k, n) => { const d = day(k); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+/** Sabato e domenica hanno orari propri. I festivi infrasettimanali seguono quelli del loro giorno. */
+export const isWeekend = k => day(k).getUTCDay() % 6 === 0;
+export const hours = (cfg, k) => isWeekend(k) ? { open: cfg.wopen, close: cfg.wclose } : { open: cfg.open, close: cfg.close };
 const wall = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 /** Data e minuti segnati dall'orologio del circolo in un dato istante. */
 export function clock(t = Date.now()) {
@@ -80,9 +83,10 @@ export const clash = (bs, c, date, a, z, skip) => bs.find(b => b.id !== skip && 
 export const playerDurations = (cfg, sport) => (cfg.sp[sport].ext ? [0, 30, 60, 90] : [0]).map(x => cfg.sp[sport].dur + x);
 
 /** Perché quell'orario non è ammesso, oppure ''. Non guarda le altre prenotazioni. */
-export function timeProblem(cfg, { type, sport, start, dur }) {
+export function timeProblem(cfg, { type, sport, date, start, dur }) {
   if (start % SLOT || dur % SLOT || dur < SLOT) return 'Orari e durate vanno di 30 in 30 minuti.';
-  if (start < cfg.open || start + dur > cfg.close) return `Il circolo è aperto dalle ${hm(cfg.open)} alle ${hm(cfg.close)}.`;
+  const { open, close } = hours(cfg, date);
+  if (start < open || start + dur > close) return `${isWeekend(date) ? 'Il sabato e la domenica' : 'Dal lunedì al venerdì'} il circolo è aperto dalle ${hm(open)} alle ${hm(close)}.`;
   if (type === 'gioco' && dur < cfg.sp[sport].dur) return `La durata minima per ${SPORTS[sport].n.toLowerCase()} è ${cfg.sp[sport].dur} minuti.`;
   return '';
 }
@@ -96,10 +100,10 @@ export function setConfig(cfg, key, value) {
     if (!text(value)) return { error: 'Scrivi un nome, al massimo 40 caratteri.' };
     if (key === 'name') next.name = value.trim(); else next.courts[b] = value.trim();
   } else if (key === 'checked') next.checked = value === true;
-  else if (['open', 'close', 'sera', 'luci'].includes(key)) {
+  else if (['open', 'close', 'wopen', 'wclose', 'sera', 'luci'].includes(key)) {
     if (!num(value) || value % SLOT || value > 1440) return { error: 'Gli orari vanno di 30 in 30 minuti.' };
     next[key] = value;
-    if (next.close <= next.open) return { error: 'La chiusura deve essere dopo l’apertura.' };
+    if (next.close <= next.open || next.wclose <= next.wopen) return { error: 'La chiusura deve essere dopo l’apertura.' };
   } else if (key === 'adv') {
     if (!num(value) || value > 60 || value % 1) return { error: 'L’anticipo va da 0 a 60 giorni.' };
     next.adv = value;
