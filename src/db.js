@@ -136,6 +136,10 @@ CREATE UNIQUE INDEX users_person ON users (person_id) WHERE person_id IS NOT NUL
 -- Tennis: tariffe del doppio separate. Partono uguali a quelle in uso, così nessun prezzo cambia finché il gestore non le scrive.
 UPDATE config SET data = jsonb_set(data, '{sp,tennis}', jsonb_build_object(
   'dgs', data#>'{sp,tennis,gs}', 'dge', data#>'{sp,tennis,ge}', 'dss', data#>'{sp,tennis,ss}', 'dse', data#>'{sp,tennis,se}') || (data#>'{sp,tennis}'));
+`, `
+-- I posti non assegnati, prima "Giocatore 2", ora sono vuoti: si mostra il nome di chi ha prenotato.
+UPDATE bookings SET pl = (SELECT jsonb_agg(CASE WHEN i > 1 AND p->>'n' ~ '^Giocatore [0-9]+$' THEN p || '{"n":""}' ELSE p END ORDER BY i)
+  FROM jsonb_array_elements(pl) WITH ORDINALITY AS t(p, i)) WHERE pl::text LIKE '%"Giocatore %';
 `];
 
 export function connect(url) {
