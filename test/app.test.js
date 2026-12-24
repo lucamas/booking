@@ -634,7 +634,7 @@ test('Proshop: articoli venduti senza prenotazione, incassati subito dall’azie
   const key = crypto.randomUUID(), a = (await sell({ key })).sale; assert.equal(a.total, 1600); assert.equal((await sell({ key })).sale.id, a.id);
   assert.deepEqual(await delta(), [1600, 0, 1600], 'senza nome: azienda fiscale');
   await sell({ person: altro.id }); assert.deepEqual(await delta(), [1600, 0, 1600]);
-  const b = (await sell({ person: socio.id })).sale; assert.deepEqual(await delta(), [0, 1600, 1600]);
+  const b = (await sell({ person: socio.id })).sale; assert.deepEqual(await delta(), [1600, 0, 1600], 'anche se compra un socio');
   // Un nuovo prezzo o la tessera annullata non toccano il venduto, e una vendita registrata non si cancella.
   await boss('/api/articles/' + grip.id, { name: 'Grip', price: 900 }); await desk(`/api/memberships/${card.id}/cancel`, {});
   for (const who of [desk, boss]) assert.equal((await who(`/api/sales/${b.id}/cancel`, {})).status, 404);
@@ -733,6 +733,42 @@ test('conto crediti: paga quote e Proshop fin dove basta, senza contare due volt
   assert.equal((await desk(`/api/people/${due.id}/delete`, { rev: due.rev })).status, 200);
   b = (await state(d, d)).b.find(x => x.id === b.id);
   assert.equal((await go('/pay', { i: 0, paid: false })).lost, R.shares(b)[0]); assert.equal(b.pl[0].paid, 0);
+});
+
+test('incassi: gli articoli di una prenotazione sono sempre dell’azienda fiscale', async () => {
+  const t = R.today(), d = R.add(D, 47), firms = async () => { const c = (await state(t, t)).cash[t] ?? {}; return [c.fiscale ?? 0, c.soci ?? 0]; };
+  let z = await firms(); const delta = async () => { const n = await firms(), x = [n[0] - z[0], n[1] - z[1]]; z = n; return x; };
+  await boss('/api/config', { key: 'credit.pct', value: 0 });
+  const mk = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Reparto', name })).person, socio = await mk('Socio'), altro = await mk('Altro');
+  const { type } = await boss('/api/card-types', { name: 'Reparto', price: 0, expires: d });
+  await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 0, end: d });
+  const { article: a } = await boss('/api/articles', { name: 'Asciugamano', price: 500 });
+  let b; const book = async start => { b = (await desk('/api/bookings', form({ court: 'p3', date: d, start, person: socio.id }))).b[0]; return R.shares(b)[0]; };
+  const go = async (path, body) => { const r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...body }); assert.equal(r.status, 200); b = r.b; }, sell = () => go('/sell', { i: 0, items: [{ id: a.id, q: 1, price: 500 }] });
+  const pay = paid => go('/pay', { i: 0, paid });
+  // Tutto insieme, poi un articolo dopo, poi si toglie: ognuno dalla sua azienda.
+  let q = await book(600); await sell(); await pay(true); assert.deepEqual(await delta(), [500, q]);
+  await sell(); await pay(true); assert.deepEqual(await delta(), [500, 0]);
+  await go('/unsell', { i: 0, k: 0 }); await pay(true); assert.deepEqual(await delta(), [-500, 0]);
+  // La luce è del campo, anche aggiunta o tolta quando gli articoli sono già pagati.
+  await go('/light', { on: true }); const l = R.shares(b)[0] - q - 500; assert.ok(l > 0); await pay(true); assert.deepEqual(await delta(), [0, l]);
+  await go('/light', { on: false }); await pay(true); assert.deepEqual(await delta(), [0, -l]);
+  // Cambiando chi paga si sposta solo la quota del campo, e tornando indietro torna come prima.
+  await go('/player', { i: 0, person: altro.id }); assert.deepEqual(await delta(), [q, -q]);
+  await go('/player', { i: 0, person: socio.id }); assert.deepEqual(await delta(), [-q, q]);
+  await pay(false); assert.deepEqual(await delta(), [-500, -q]);
+  // Con il credito nessun incasso si muove; in denaro entra solo quello che manca, qui parte dell'articolo.
+  await desk('/api/credits', { key: crypto.randomUUID(), person: socio.id, paid: q + 200, bonus: 0 }); assert.deepEqual(await delta(), [0, q + 200]);
+  await go('/pay', { i: 0, credit: true }); assert.deepEqual(await delta(), [0, 0]);
+  await pay(true); assert.deepEqual(await delta(), [300, 0]);
+  await pay(false); assert.deepEqual(await delta(), [-300, 0]);
+  // Quota in denaro e articolo con il credito rimasto.
+  q = await book(720); await pay(true); await delta(); await sell(); await go('/pay', { i: 0, credit: true }); assert.deepEqual(await delta(), [0, 0]);
+  await pay(false); assert.deepEqual(await delta(), [0, -q]);
+  // Un frequentatore: tutto alla fiscale.
+  q = await book(840); await go('/player', { i: 1, person: altro.id }); await go('/sell', { i: 1, items: [{ id: a.id, q: 1, price: 500 }] });
+  const all = R.shares(b)[1]; await go('/pay', { i: 1, paid: true }); assert.deepEqual(await delta(), [all, 0]);
+  assert.equal((await pool.query('SELECT count(*) AS n FROM (SELECT 1 FROM payments GROUP BY booking_id, player, company HAVING booking_id IS NOT NULL AND sum(amount) < 0) x')).rows[0].n, 0);
 });
 
 test('l’aggiornamento conserva i dati già inseriti', async () => {

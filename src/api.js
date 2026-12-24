@@ -87,33 +87,31 @@ async function tariffs(db, person, name, dates, old) {
 const cardsOf = async (db, person) => person ? (await db.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok'`, [person])).rows : [];
 
 // ---------- incassi: ognuno è di una delle due aziende ----------
-/** Azienda dei soci se chi paga è socio il giorno della partita, altrimenti quella fiscale. */
+/** Per la quota del campo: azienda dei soci se chi paga è socio il giorno della partita, altrimenti quella fiscale. */
 async function companyOf(c, b, i) {
   const { person, cat } = R.payer(b, i);
   return (person ? R.catOn(await cardsOf(c, person), b.date) : cat) === 'socio' ? 'soci' : 'fiscale';
 }
 const cashIn = (c, me, b, i, amount, company) => c.query('INSERT INTO payments (booking_id, player, amount, user_id, company) VALUES ($1,$2,$3,$4,$5)', [b.id, i, amount, me.id, company]);
-/** Quanto ha incassato ogni azienda per il posto i, dall'ultimo incasso. */
-const held = async (c, b, i) => (await c.query('SELECT company, sum(amount) AS sum FROM payments WHERE booking_id = $1 AND player = $2 GROUP BY company HAVING sum(amount) > 0 ORDER BY max(id) DESC', [b.id, i])).rows;
-/** Restituisce dalla stessa azienda che aveva incassato, anche se nel frattempo chi paga ha cambiato categoria. */
-async function giveBack(c, me, b, i, amount) {
-  for (const h of await held(c, b, i)) {
-    const n = Math.min(h.sum, amount);
-    if (n) await cashIn(c, me, b, i, -n, h.company);
-    amount -= n;
-  }
+/**
+ * Sistema gli incassi del posto i con ciò che risulta pagato ora in denaro. La quota del campo, luce compresa, è di chi paga (companyOf);
+ * gli articoli sono sempre dell'azienda fiscale. Ciò che è già in cassa si sposta solo se è di troppo per la sua azienda.
+ * was = quanto era pagato prima. moved = è cambiato chi paga: la quota segue la sua categoria, altrimenti resta a chi l'aveva incassata.
+ */
+async function settle(c, me, b, i, was, moved = false) {
+  const p = b.pl[i], to = await companyOf(c, b, i), cash = p.paid - (p.cr ?? 0), art = R.artPaid(b, i), court = p.paid - art;
+  const has = { soci: 0, fiscale: 0 };
+  for (const r of (await c.query('SELECT company, sum(amount) AS sum FROM payments WHERE booking_id = $1 AND player = $2 GROUP BY company', [b.id, i])).rows) has[r.company] = r.sum;
+  const soci = moved && to !== 'soci' ? 0 : Math.min(has.soci, court, cash), fiscale = Math.min(has.fiscale, to === 'soci' ? art : cash, cash - soci), left = cash - soci - fiscale;
+  // Il nuovo denaro copre prima la quota che manca, poi gli articoli.
+  const forArt = to === 'soci' ? Math.min(left, art - fiscale, Math.max(0, art - R.artPaid(b, i, was))) : left;
+  const forCourt = Math.min(left - forArt, Math.max(0, court - soci)), now = { soci: soci + forCourt, fiscale: fiscale + left - forCourt };
+  for (const k of ['soci', 'fiscale']) if (now[k] !== has[k]) await cashIn(c, me, b, i, now[k] - has[k], k);
 }
-/** Se cambia chi paga un posto già pagato, l'importo passa all'azienda giusta: il totale della cassa resta uguale. */
+/** Se cambia chi paga un posto già pagato, la quota passa all'azienda giusta: il totale della cassa resta uguale. */
 async function moveCash(c, me, old, b) {
   const who = (x, i) => JSON.stringify([R.payer(x, i), x.date]);
-  for (const [i, p] of b.pl.entries()) {
-    if (!p.paid || !old.pl[i] || who(old, i) === who(b, i)) continue;
-    const to = await companyOf(c, b, i);
-    for (const h of await held(c, b, i)) if (h.company !== to) {
-      await cashIn(c, me, b, i, -h.sum, h.company);
-      await cashIn(c, me, b, i, h.sum, to);
-    }
-  }
+  for (const [i, p] of b.pl.entries()) if (p.paid && old.pl[i] && who(old, i) !== who(b, i)) await settle(c, me, b, i, p.paid, true);
 }
 /** Giocatori ammessi per lo sport. Una prenotazione già fatta può tenere il numero che aveva. */
 const readNp = (q, sport, old) => old?.sport === sport && old.pl.length && q.np === old.pl.length ? q.np : pick(q.np, R.SPORTS[sport].pl, 'Numero di giocatori');
@@ -363,14 +361,13 @@ export const routes = {
     }
     let lost = 0;
     for (const i of which) {
-      const now = q.all || q.paid ? qs[i] : 0, diff = now - pl[i].paid;
+      const was = pl[i].paid, now = q.all || q.paid ? qs[i] : 0, diff = now - was;
       if (!diff) continue;
       pl[i].paid = now;
-      if (diff > 0) { await cashIn(c, me, b, i, diff, await companyOf(c, b, i)); continue; }
       // Ciò che era stato pagato con il credito torna per primo, sul conto e mai in contanti.
       const cr = Math.min(pl[i].cr ?? 0, -diff);
-      if (cr) { lost += await creditBack(c, me, b, i, cr); pl[i].cr -= cr; if (!pl[i].cr) delete pl[i].cr; }
-      if (-diff > cr) await giveBack(c, me, b, i, -diff - cr);
+      if (cr > 0) { lost += await creditBack(c, me, b, i, cr); pl[i].cr -= cr; if (!pl[i].cr) delete pl[i].cr; }
+      if (diff > 0 || -diff > cr) await settle(c, me, { ...b, pl }, i, was);
     }
     return { b: await change(c, randomUUID(), me, 'pagamento', b, { pl }), lost, purse: await purseOf(c, payers(b, pl.map((_, i) => i))) };
   })],
@@ -608,8 +605,7 @@ export const routes = {
     const use = q.credit ? int(q.credit, 0, 1e8, 'Credito') : 0;
     if (use && !who) throw bad('Per pagare con il conto crediti scegli chi compra.');
     if (use && use !== Math.min(total, (await lockPurse(c, [who.id]))[who.id] ?? 0)) throw new Fail(409, 'Il credito di questa persona è appena cambiato: ricontrolla e riprova.');
-    // Come per le quote: azienda dei soci se chi compra è socio oggi, altrimenti (anche senza nome) quella fiscale.
-    const company = R.catOn(await cardsOf(c, who?.id), R.today()) === 'socio' ? 'soci' : 'fiscale';
+    const company = 'fiscale'; // gli articoli sono sempre di quella fiscale, anche se compra un socio
     const sale = (await c.query(`INSERT INTO sales AS s (key, person_id, items, total, company, user_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${SALE}`, [q.key, who?.id ?? null, JSON.stringify(items), total, company, me.id])).rows[0];
     if (use) await moveCredit(c, me, who.id, -use, { sale: sale.id });
     await paySale(c, me, sale, total - use);
@@ -637,7 +633,7 @@ export const routes = {
     const cfg = await config(c), cat = R.catOn(await cardsOf(c, p.id), R.today()), bonus = R.creditBonus(cfg, cat, paid);
     // Chi ha visto un altro sconto deve ricontrollare prima di incassare.
     if (q.bonus !== bonus) throw new Fail(409, 'Lo sconto per questa persona è appena cambiato: ricontrolla e riprova.');
-    // È un incasso della sola cifra pagata, con la stessa regola del Proshop: azienda dei soci se è socio oggi, altrimenti fiscale.
+    // È un incasso della sola cifra pagata, come le quote: azienda dei soci se è socio oggi, altrimenti fiscale.
     const credit = (await c.query(`INSERT INTO credit_moves AS k (key, person_id, kind, amount, paid, bonus, pct, company, user_id) VALUES ($1,$2,'ricarica',$3,$4,$5,$6,$7,$8) RETURNING ${CREDIT}`,
       [q.key, p.id, paid + bonus, paid, bonus, R.creditPct(cfg, cat), cat === 'socio' ? 'soci' : 'fiscale', me.id])).rows[0];
     await c.query('INSERT INTO payments (credit_id, amount, user_id, company) VALUES ($1,$2,$3,$4)', [credit.id, paid, me.id, credit.company]);
