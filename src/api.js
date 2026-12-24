@@ -222,8 +222,11 @@ const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, 
 /** Saldo delle persone indicate, che restano bloccate fino alla fine: due pagamenti insieme non possono spendere lo stesso credito. */
 async function lockPurse(c, ids) {
   await c.query('SELECT id FROM people WHERE id = ANY ($1) ORDER BY id FOR UPDATE', [ids]);
-  return Object.fromEntries((await c.query('SELECT person_id AS id, sum(amount) AS n FROM credit_moves WHERE person_id = ANY ($1) GROUP BY 1', [ids])).rows.map(r => [r.id, r.n]));
+  return purseOf(c, ids);
 }
+const purseOf = async (c, ids) => Object.fromEntries((await c.query('SELECT person_id AS id, sum(amount) AS n FROM credit_moves WHERE person_id = ANY ($1) GROUP BY 1', [ids])).rows.map(r => [r.id, r.n]));
+/** Chi paga i posti indicati, se è in anagrafica. */
+const payers = (b, seats) => seats.map(i => R.payer(b, i).person).filter(Boolean);
 /** Movimento in uscita (amount negativo) o restituzione, per un posto di una prenotazione o una vendita del Proshop. */
 const moveCredit = (c, me, person, amount, { booking = null, player = null, sale = null }) => c.query(
   'INSERT INTO credit_moves (key, person_id, kind, amount, booking_id, player, sale_id, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
@@ -350,13 +353,13 @@ export const routes = {
     const which = q.all ? pl.map((_, i) => i).filter(i => pl[i].paid < qs[i]) : [int(q.i, 0, pl.length - 1, 'Giocatore')];
     // Con il credito si paga fin dove basta: il resto rimane da pagare.
     if (q.credit === true) {
-      const use = R.creditUse(b, which, await lockPurse(c, which.map(i => R.payer(b, i).person).filter(Boolean)));
+      const use = R.creditUse(b, which, await lockPurse(c, payers(b, which)));
       if (!use.length) throw new Fail(409, 'Sul conto non c’è credito da usare per questa quota.');
       for (const { i, person, n } of use) {
         pl[i].paid += n; pl[i].cr = (pl[i].cr ?? 0) + n;
         await moveCredit(c, me, person, -n, { booking: b.id, player: i });
       }
-      return { b: await change(c, randomUUID(), me, 'pagamento con il conto crediti', b, { pl }) };
+      return { b: await change(c, randomUUID(), me, 'pagamento con il conto crediti', b, { pl }), purse: await purseOf(c, payers(b, which)) };
     }
     let lost = 0;
     for (const i of which) {
@@ -369,7 +372,7 @@ export const routes = {
       if (cr) { lost += await creditBack(c, me, b, i, cr); pl[i].cr -= cr; if (!pl[i].cr) delete pl[i].cr; }
       if (-diff > cr) await giveBack(c, me, b, i, -diff - cr);
     }
-    return { b: await change(c, randomUUID(), me, 'pagamento', b, { pl }), lost };
+    return { b: await change(c, randomUUID(), me, 'pagamento', b, { pl }), lost, purse: await purseOf(c, payers(b, pl.map((_, i) => i))) };
   })],
   'POST /api/bookings/:id/lesson-paid': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev);

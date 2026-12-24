@@ -697,11 +697,12 @@ test('conto crediti: paga quote e Proshop fin dove basta, senza contare due volt
   // Quote da 10 €: posti 0 e 3 di Uno, 1 di Due che ha solo 6 €, 2 di un ospite fuori anagrafica.
   await go('/player', { i: 1, person: due.id }); await go('/player', { i: 2, n: 'Ospite' });
   await go('/pay', { i: 2, credit: true }, 409);
-  await go('/pay', { all: true, credit: true });
+  const { purse } = await go('/pay', { all: true, credit: true }); assert.deepEqual(purse, { [uno.id]: 500, [due.id]: 0 });
   assert.deepEqual(b.pl.map(p => [p.paid, p.cr ?? 0]), [[1000, 1000], [600, 600], [0, 0], [1000, 1000]]); assert.equal(R.due(b), 1400);
   assert.deepEqual([await saldo(uno), await saldo(due)], [500, 0]); assert.deepEqual(await delta(), [0, 2600], 'nessun nuovo incasso');
   assert.deepEqual((await state()).purse[uno.id], 500); assert.equal((await state()).purse[due.id], undefined);
   await go('/pay', { i: 1, credit: true }, 409);
+  assert.equal((await go('/pay', { i: 1, paid: false })).purse[due.id], 600, 'il credito già usato si può rimettere sul conto'); await go('/pay', { i: 1, credit: true }); await delta();
   await go('/pay', { i: 1, paid: true }); assert.deepEqual(await delta(), [400, 0], 'in contanti solo il resto');
   // Il posto cambia nome: il credito resta di chi l'ha speso, e torna a lui insieme al denaro.
   await go('/player', { i: 1, person: zero.id }); await go('/pay', { i: 1, paid: false });
@@ -725,7 +726,7 @@ test('conto crediti: paga quote e Proshop fin dove basta, senza contare due volt
   await sell({ credit: 1000 }); assert.deepEqual(await delta(), [0, 1000], 'tutto con il credito');
   // Movimenti con il saldo dopo ognuno, dal più recente.
   const { credits } = await desk('/api/credits/search', { q: 'spesa due' });
-  assert.deepEqual(credits.map(k => [k.kind, k.amount, k.balance]), [['uso', -1000, 4000], ['ricarica', 5000, 5000], ['uso', -600, 0], ['storno', 600, 600], ['uso', -600, 0], ['ricarica', 600, 600]]);
+  assert.deepEqual(credits.map(k => [k.kind, k.amount, k.balance]), [['uso', -1000, 4000], ['ricarica', 5000, 5000], ['uso', -600, 0], ['storno', 600, 600], ['uso', -600, 0], ['storno', 600, 600], ['uso', -600, 0], ['ricarica', 600, 600]]);
   assert.equal(credits[3].court, 'p1'); assert.equal(credits[0].sale > 0, true);
   // Persona eliminata: il credito reso non torna a nessuno, e lo si dice.
   b = await book({ start: 1080, person: due.id }); await go('/pay', { i: 0, credit: true });

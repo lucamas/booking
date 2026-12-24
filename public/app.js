@@ -282,7 +282,7 @@ const shopText = () => {
 /** Credito usato nella vendita del Proshop: quello che c'è, fino al totale. */
 const tillUse = () => D.k === 'till' && D.credit && D.f.person ? Math.min(D.f.person.credit, shopSum()) : 0;
 /** Scelta tra denaro e conto crediti nel Proshop, solo per chi ha del credito. */
-const tillPay = () => D.f.person?.credit > 0 ? `<div class="how" role="group" aria-label="Come paga"><button data-a="till-how" id="t-cash" data-v="" ${on(!D.credit)}>Contanti o carta</button><button data-a="till-how" id="t-credit" data-v="1" ${on(D.credit)}>Conto crediti<small>Saldo ${eur(D.f.person.credit)}</small></button></div>` : '';
+const tillPay = () => D.f.person?.credit > 0 ? `<div class="how" role="group" aria-label="Come paga"><button data-a="till-how" id="t-cash" data-v="" ${on(!D.credit)}>${CASH}<span>Contanti o carta</span></button><button data-a="till-how" id="t-credit" data-v="1" ${on(D.credit)}>${PURSE}<span>Conto crediti<small>Saldo ${eur(D.f.person.credit)}</small></span></button></div>` : '';
 // ---------- conto crediti ----------
 const pctText = n => n.toLocaleString('it-IT', { maximumFractionDigits: 2 }) + '%';
 function vCreditSet() {
@@ -455,13 +455,13 @@ const MOVE = ico('<path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0
 const BIN = ico('<path d="M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 14h10l1-14M10 10.5v6M14 10.5v6"/>');
 const CART = ico('<path d="M2.5 3.5h3l2.4 11.2h10.4l2.2-8H6.4"/><circle cx="9" cy="19" r="1.6"/><circle cx="17" cy="19" r="1.6"/>');
 const CROSS = ico('<path d="M6 6l12 12M18 6 6 18"/>');
-/** Come paga chi ha del credito: contanti o carta, oppure il conto fin dove basta. i = posto, o 'all' per tutte le quote. */
-function vHow(b, i) {
-  if (String(D.how) !== String(i)) return '';
-  const seats = i === 'all' ? b.pl.map((_, k) => k) : [i], use = R.creditUse(b, seats, S.purse).reduce((s, x) => s + x.n, 0), q = shares(b), left = seats.reduce((s, k) => s + Math.max(0, q[k] - b.pl[k].paid), 0);
-  if (!use) return '';
-  const saldo = i === 'all' ? '' : S.purse[R.payer(b, i).person], more = use < left ? `restano da pagare ${eur(left - use)}` : saldo ? `sul conto restano ${eur(saldo - use)}` : 'ognuno dal suo conto';
-  return `<div class="how" role="group" aria-label="Come paga"><button data-a="pay" data-i="${i}" data-v="cash" id="how-cash">Contanti o carta<small>${eur(left)}</small></button><button data-a="pay" data-i="${i}" data-v="credit" id="how-credit">Conto crediti, ${eur(use)}<small>${more}</small></button></div>`;
+const CASH = ico('<rect x="1.5" y="6" width="21" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M5.5 12h.01M18.5 12h.01"/>');
+const PURSE = FUNCS.find(f => f[0] === 'credit')[2];
+/** Pulsanti per pagare un posto, o tutte le quote (i = 'all'): la banconota sempre, il conto crediti solo se c'è credito, con quanto se ne può usare. */
+function vPay(b, i, who) {
+  const all = i === 'all', seats = all ? b.pl.map((_, k) => k) : [i], q = shares(b), left = seats.reduce((s, k) => s + Math.max(0, q[k] - b.pl[k].paid), 0), use = R.creditUse(b, seats, S.purse).reduce((s, x) => s + x.n, 0);
+  const btn = (v, icon, n, t) => `<button data-a="pay" data-i="${i}" data-v="${v}" id="${v}-${i}" aria-label="${who}: paga ${eur(n)} ${t}" title="Paga ${eur(n)} ${t}">${icon}<span>${eur(n)}${all ? '<small>per tutti</small>' : ''}</span></button>`;
+  return btn('cash', CASH, left, 'in contanti o con carta') + (use ? btn('credit', PURSE, use, 'con il conto crediti') : '');
 }
 /** Luce della prenotazione: se è nel prezzo, se è pagata, e il pulsante per aggiungerla o toglierla. */
 function vLight(b) {
@@ -494,7 +494,8 @@ function vDlg() {
     const b = cur(); if (!b) return null;
     const q = shares(b);
     return `<h2 id="dt">${esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono <a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione fissa settimanale' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: resta' + (refund(b) ? 'no quote da restituire' : 'no articoli da pagare') + '.</span>' })[b.st] || ''}</p>
-  ${q.length ? `<div class="pl sum"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) + (due(b) < R.total(b) ? ` <span class="mut">su ${eur(R.total(b))}</span>` : '') : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(R.total(b))}</h3>${due(b) ? `<button data-a="pay" data-i="all" id="pay-all">Paga tutto ${eur(due(b))}</button>` : ''}</div>${vHow(b, 'all')}${b.pl.map((p, i) => { const who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i], sum = eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid); return `<div class="pl"><div class="combo addp"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato'}, cerca in anagrafica o scrivi un nome" value="${who}">${live(b) ? `<button type="button" data-a="shop" data-i="${i}" id="shop-${i}" aria-label="Vendi articoli a ${who}, posto ${i + 1}" title="Vendi articoli">${CART}</button>` : ''}</div><button data-a="pay" data-i="${i}" id="pay-${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? `da rendere ${sum}, segna come restituito` : ok ? `pagato ${sum}, segna come non pagato` : `da pagare ${sum}, segna come pagato`}">${over ? 'Da rendere ' + sum : ok ? (q[i] || b.st !== 'annullata' ? 'Pagato ' + sum : 'A posto') : 'Da pagare ' + sum}${p.cr ? `<small>${!ok && !over ? `già ${eur(p.cr)} dal conto` : (p.cr < p.paid ? eur(p.cr) + ' ' : '') + 'con il conto crediti'}</small>` : ''}</button>${vHow(b, i)}${p.art ? `<div class="art">${p.art.map((x, k) => `<button data-a="unsell" data-i="${i}" data-k="${k}" aria-label="Togli ${x.q > 1 ? 'uno: ' : ''}${esc(x.n)} dal conto di ${who}" title="Togli dal conto">${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}, ${eur(x.c * x.q)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : ''}</div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
+  ${q.length ? `<div class="pl sum"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) + (due(b) < R.total(b) ? ` <span class="mut">su ${eur(R.total(b))}</span>` : '') : refund(b) ? 'Da restituire ' + eur(refund(b)) : 'Pagato, ' + eur(R.total(b))}</h3>${due(b) ? `<div class="cash">${vPay(b, 'all', 'Tutte le quote')}</div>` : ''}</div>${b.pl.map((p, i) => { const who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i], sum = eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid); return `<div class="pl"><div class="combo addp"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato'}, cerca in anagrafica o scrivi un nome" value="${who}">${live(b) ? `<button type="button" data-a="shop" data-i="${i}" id="shop-${i}" aria-label="Vendi articoli a ${who}, posto ${i + 1}" title="Vendi articoli">${CART}</button>` : ''}</div><div class="cash">${!ok && !over ? vPay(b, i, `${who}, posto ${i + 1}`) + (p.cr ? `<button class="back" data-a="pay" data-i="${i}" data-v="off" aria-label="Rimetti ${eur(p.cr)} sul conto crediti, posto ${i + 1}" title="Rimetti sul conto crediti">già ${eur(p.cr)} dal conto <span aria-hidden="true">×</span></button>` : '')
+      : `<button data-a="pay" data-i="${i}" data-v="off" id="pay-${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? `da rendere ${sum}, segna come restituito` : `pagato ${sum}, segna come non pagato`}"><span>${over ? 'Da rendere ' + sum : q[i] || b.st !== 'annullata' ? 'Pagato ' + sum : 'A posto'}${p.cr ? `<small>${p.cr < p.paid ? eur(p.cr) + ' ' : ''}con il conto crediti</small>` : ''}</span></button>`}</div>${p.art ? `<div class="art">${p.art.map((x, k) => `<button data-a="unsell" data-i="${i}" data-k="${k}" aria-label="Togli ${x.q > 1 ? 'uno: ' : ''}${esc(x.n)} dal conto di ${who}" title="Togli dal conto">${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}, ${eur(x.c * x.q)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : ''}</div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
   ${q.length && b.st !== 'annullata' ? vLight(b) : ''}
   ${b.type === 'lezione' ? `<div class="row lesson"><h3>Pagamento della lezione</h3><button data-a="lesson" ${on(b.paid)} aria-label="${b.paid ? 'Pagata, segna come non pagata' : 'Da pagare, segna come pagata'}">${b.paid ? 'Pagata' : 'Da pagare'}</button></div>` : ''}
   <div class="acts">${live(b) ? `<button class="main" data-a="edit">${MOVE}Modifica o sposta</button><button class="danger" data-a="del">${BIN}Annulla ${b.series ? 'solo questa' : 'prenotazione'}</button>` : b.st === 'tardiva' ? `<button class="danger" data-a="del">${BIN}Non far pagare la quota</button>` : ''}<button data-a="x">${CROSS}Chiudi</button></div>
@@ -673,15 +674,11 @@ const ACT = {
     toast(f.id ? (r.moved ? 'Prenotazione spostata.' : 'Prenotazione aggiornata.') + (r.b.price !== old ? ` Il prezzo passa da ${eur(old)} a ${eur(r.b.price)}.` : '') : r.b.length > 1 ? `Prenotate ${r.b.length} date` : 'Prenotazione inserita.', r.op);
   },
   edit() { const b = cur(); return openForm({ id: b.id, rev: b.rev, old: b, type: b.type, court: b.court, sport: b.sport, date: b.date, start: b.start, dur: b.dur, cat: b.cat, name: b.name, phone: b.phone, person: b.person, np: b.pl.length || SPORTS[b.sport].pl[0] }); },
-  /** i = posto, o 'all'. Se chi paga ha del credito si chiede prima come (v = cash o credit); altrimenti si segna subito. */
+  /** i = posto, o 'all'. v = cash, credit, oppure off per togliere il pagamento o rendere ciò che è di troppo. */
   async pay(e) {
-    const old = cur(), all = e.i === 'all', i = all ? e.i : +e.i, cr = b => b.pl.reduce((s, p) => s + (p.cr ?? 0), 0);
-    if (!e.v && R.creditUse(old, all ? old.pl.map((_, k) => k) : [i], S.purse).length) {
-      D.how = D.how === i ? null : i; show();
-      return $(D.how === null ? '#pay-' + i : '#how-cash')?.focus();
-    }
-    const r = await post(at(old) + '/pay', { rev: old.rev, ...(all ? { all } : { i, paid: e.v ? true : old.pl[i].paid !== shares(old)[i] }), credit: e.v === 'credit' }), n = cr(r.b) - cr(old);
-    D.how = null; put(r.b); $('#pay-' + i)?.focus();
+    const old = cur(), all = e.i === 'all', cr = b => b.pl.reduce((s, p) => s + (p.cr ?? 0), 0);
+    const r = await post(at(old) + '/pay', { rev: old.rev, ...(all ? { all } : { i: +e.i, paid: e.v !== 'off' || old.pl[e.i].paid > shares(old)[e.i] }), credit: e.v === 'credit' }), n = cr(r.b) - cr(old);
+    Object.assign(S.purse, r.purse); put(r.b); $(`#pay-${e.i}, #cash-${e.i}`)?.focus();
     if (n > 0) toast(`${eur(n)} pagati con il conto crediti.${due(r.b) ? ` Restano da pagare ${eur(due(r.b))}.` : ''}`);
     if (n < 0) toast(r.lost ? `${eur(r.lost)} di credito non tornano a nessuno: la persona è stata eliminata.` : `${eur(-n)} restituiti sul conto crediti.`);
     await refresh();
