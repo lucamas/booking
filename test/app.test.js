@@ -155,7 +155,7 @@ test('aggiornamento: le tariffe del doppio partono uguali a quelle già in uso',
   for (const k of ['dgs', 'dge', 'dss', 'dse']) delete old.sp.tennis[k];
   old.sp.tennis.ge = 21;
   await pool.query('UPDATE config SET data = $1', [old]);
-  await pool.query('DELETE FROM schema_version WHERE v = 6');
+  await pool.query('DELETE FROM schema_version WHERE v >= 6');
   await migrate(pool);
   const t = (await pool.query('SELECT data FROM config')).rows[0].data.sp.tennis;
   assert.deepEqual([t.dgs, t.dge, t.dss, t.dse], [t.gs, 21, t.ss, t.se]);
@@ -299,6 +299,36 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   const other = (await desk(`/api/bookings/${d.id}/player`, { rev: d.rev + 1, i: 0, n: 'Altra' })).b;
   assert.equal(other.person, null); assert.equal(other.phone, '', 'il telefono era dell’altra persona');
   assert.equal((await anna('/api/people/' + q.id)).status, 403);
+});
+
+test('giocatori: altri posti con il nome di chi prenota, scelti dall’anagrafica, tariffa solo da chi prenota', async () => {
+  const d = R.add(D, 43), end = R.add(d, 5), add = async (name, phone) => (await desk('/api/people', { surname: 'Posto', name, phone })).person;
+  const socio = await add('Socio', '333 111 1111'), amico = await add('Amico', '333 222 2222');
+  const { type } = await boss('/api/card-types', { name: 'Posti', price: 0, expires: end });
+  await desk('/api/memberships', { person: socio.id, type: type.id, start: R.today(), price: 0, end });
+  let { b: [b] } = await desk('/api/bookings', form({ date: d, person: amico.id, phone: amico.phone }));
+  const set = async (i, who) => { const r = await desk(`/api/bookings/${b.id}/player`, { rev: b.rev, i, ...who }); if (r.b) b = r.b; return r.status; }, names = () => b.pl.map((_, i) => R.playerName(b, i));
+  assert.deepEqual(names(), Array(4).fill('Posto Amico')); assert.equal(b.price, 4000);
+  // Un socio tra gli altri giocatori non cambia la tariffa.
+  await set(1, { person: socio.id }); await set(2, { n: 'Ospite' });
+  assert.deepEqual(names(), ['Posto Amico', 'Posto Socio', 'Ospite', 'Posto Amico']); assert.equal(b.price, 4000); assert.equal(b.pl[1].p, socio.id);
+  await desk('/api/people/' + socio.id, { ...socio, surname: 'Corretto' });
+  b = (await state(d, d)).b.find(x => x.id === b.id);
+  assert.equal(R.playerName(b, 1), 'Corretto Socio'); assert.equal(b.name, 'Posto Amico'); assert.equal(b.phone, amico.phone);
+  // Spostando la prenotazione i posti restano assegnati.
+  b = (await desk('/api/bookings/' + b.id, form({ date: d, start: 630, person: amico.id, phone: amico.phone, rev: b.rev }))).b;
+  assert.equal(b.pl[1].p, socio.id); assert.equal(b.pl[2].n, 'Ospite');
+  // Cambia chi prenota: tariffa, telefono e posti liberi lo seguono.
+  await set(0, { person: socio.id });
+  assert.deepEqual([b.name, b.person, b.phone, b.cat, b.price], ['Corretto Socio', socio.id, socio.phone, 'socio', 3200]);
+  assert.equal(R.playerName(b, 3), 'Corretto Socio');
+  await set(2, { n: '' }); assert.equal(b.pl[2].n, '');
+  assert.equal(await set(0, { n: ' ' }), 400); assert.equal(await set(1, { person: 999999 }), 409);
+  // Le prenotazioni fatte prima avevano "Giocatore 2": l'aggiornamento libera quei posti e non tocca gli altri.
+  await pool.query('UPDATE bookings SET pl = $2 WHERE id = $1', [b.id, JSON.stringify([{ n: 'Uno', paid: 0 }, { n: 'Giocatore 2', paid: 800 }, { n: 'Ospite', paid: 0 }, { n: 'Giocatore 4', paid: 0 }])]);
+  await pool.query('DELETE FROM schema_version WHERE v >= 7'); await migrate(pool);
+  b = (await state(d, d)).b.find(x => x.id === b.id);
+  assert.deepEqual(b.pl, [{ n: 'Uno', paid: 0 }, { n: '', paid: 800 }, { n: 'Ospite', paid: 0 }, { n: '', paid: 0 }]);
 });
 
 test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna frequentatore', async () => {
