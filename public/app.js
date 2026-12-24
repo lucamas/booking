@@ -316,8 +316,7 @@ function vDlg() {
   <label>Giorno<input type="date" id="f-date" value="${f.date}"></label><label>Inizio<select id="f-start">${opts(starts, f.start)}</select></label>
   <label>Durata<select id="f-dur">${opts(durs, f.dur)}</select></label>
   ${g && SPORTS[f.sport].dbl ? `<label>Singolo o doppio<select id="f-np">${opts(formats(f.sport), f.np)}</select></label>` : ''}
-  <div class="w combo"><label for="f-name">${g ? 'Chi prenota' : 'Descrizione'}</label><div class="addp"><input id="f-name" maxlength="${f.person ? 130 : 60}" autocomplete="off" spellcheck="false" value="${esc(f.name)}" ${g ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="f-who" placeholder="Cerca in anagrafica o scrivi un nome"' : ''}>${g ? '<button type="button" id="f-add" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button>' : ''}</div>${g ? `<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="f-who" class="mut small">${whoText(f)}</p>` : ''}</div>
-  ${f.id ? '' : `<label class="w">Ripeti ogni settimana<select id="f-weeks">${opts([[1, 'No, solo questa volta'], ...[4, 8, 12, 16, 24].map(n => [n, 'Per ' + n + ' settimane'])], f.weeks)}</select></label>`}</div>
+  <div class="w combo"><label for="f-name">${g ? 'Chi prenota' : 'Descrizione'}</label><div class="addp"><input id="f-name" maxlength="${f.person ? 130 : 60}" autocomplete="off" spellcheck="false" value="${esc(f.name)}" ${g ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="f-who" placeholder="Cerca in anagrafica o scrivi un nome"' : ''}>${g ? '<button type="button" id="f-add" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button>' : ''}</div>${g ? `<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="f-who" class="mut small">${whoText(f)}</p>` : ''}</div></div>
   ${g ? `<p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, f.np)[0])} a testa<br>${tariffText(f)}${C.checked ? '' : '<br><span class="small">Tariffa di esempio: il gestore deve ancora controllarla.</span>'}</p>` : ''}
   <p id="ferr" class="${k.err ? 'err' : 'mut'}" role="alert" style="margin-bottom:14px">${esc(k.msg)}</p>
   <div class="row"><button class="main" data-a="save" ${k.dates.length ? '' : 'disabled'}>${f.id ? 'Salva' : k.dates.length > 1 ? `Prenota ${k.dates.length} date` : 'Prenota'}</button>${close}</div>`;
@@ -406,7 +405,7 @@ const pwForm = () => `<form class="login" style="margin:16px 0 0;max-width:none"
  <p class="err" role="alert"></p><div class="row"><button class="main">Salva la nuova password</button>${D ? '<button type="button" data-a="x">Chiudi</button>' : ''}</div></form>`;
 const cur = () => S.b.find(b => String(b.id) === String(D.id));
 
-/** Chiede al server se le date scelte sono libere, anche fuori dal periodo già caricato. */
+/** Chiede al server se le date scelte sono libere, anche fuori dal periodo già caricato. Le ricorrenti (weeks > 1) avranno una finestra loro. */
 async function check() {
   const d = D, f = d.f, C = S.cfg, me = d.n = (d.n || 0) + 1, sh = k => fmt(k, { day: 'numeric', month: 'short' });
   const set = c => { d.chk = { dates: [], ...c }; if (D === d) show(); };
