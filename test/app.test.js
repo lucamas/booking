@@ -635,13 +635,12 @@ test('Proshop: articoli venduti senza prenotazione, incassati subito dall’azie
   assert.deepEqual(await delta(), [1600, 0, 1600], 'senza nome: azienda fiscale');
   await sell({ person: altro.id }); assert.deepEqual(await delta(), [1600, 0, 1600]);
   const b = (await sell({ person: socio.id })).sale; assert.deepEqual(await delta(), [0, 1600, 1600]);
-  // Un nuovo prezzo non tocca il venduto; la restituzione esce dall'azienda che aveva incassato, una volta sola.
+  // Un nuovo prezzo o la tessera annullata non toccano il venduto, e una vendita registrata non si cancella.
   await boss('/api/articles/' + grip.id, { name: 'Grip', price: 900 }); await desk(`/api/memberships/${card.id}/cancel`, {});
-  assert.equal((await anna(`/api/sales/${b.id}/cancel`, {})).status, 403);
-  assert.equal((await desk(`/api/sales/${b.id}/cancel`, {})).status, 200); assert.equal((await desk(`/api/sales/${b.id}/cancel`, {})).status, 409);
-  assert.deepEqual(await delta(), [0, -1600, -1600]);
+  for (const who of [desk, boss]) assert.equal((await who(`/api/sales/${b.id}/cancel`, {})).status, 404);
+  assert.deepEqual(await delta(), [0, 0, 0]);
   const list = async q => (await desk('/api/sales/search', { q })).sales;
-  assert.deepEqual((await list('')).map(s => [s.who, s.st, s.total]), [['Proshop Socio', 'annullata', 1600], ['Proshop Altro', 'ok', 1600], [null, 'ok', 1600]]);
+  assert.deepEqual((await list('')).map(s => [s.who, s.st, s.total]), [['Proshop Socio', 'ok', 1600], ['Proshop Altro', 'ok', 1600], [null, 'ok', 1600]]);
   assert.equal((await list('altro')).length, 1);
   // Eliminando la persona la vendita resta.
   assert.equal((await desk(`/api/people/${altro.id}/delete`, { rev: altro.rev })).status, 200);

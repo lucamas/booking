@@ -254,7 +254,7 @@ const firm = k => S.firms[k] || CO.COMPANIES[k].n;
 function vShop() {
   const { sales: xs, saleTotal: n } = S, q = U.sale.trim(), when = t => new Date(t).toLocaleString('it-IT', { timeZone: R.TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   return `<div class="bar"><h2>Proshop</h2><input class="find" id="sfind" type="search" placeholder="Cerca una persona" aria-label="Cerca le vendite a una persona" value="${esc(U.sale)}"><button class="main" id="till" data-a="till">Nuova vendita</button></div>
- ${xs.length ? `<div class="users sales"><table><thead><tr><th>Quando</th><th>Articoli</th><th>Chi ha comprato</th><th>Incassato</th><th></th></tr></thead><tbody>${xs.map(s => `<tr class="${s.st === 'ok' ? '' : 'off'}"><td>${when(s.at)}</td><td>${itemsText(s.items)}</td><td>${s.who ? `<button class="link" data-a="card" data-id="${s.person}">${esc(s.who)}</button>` : '<span class="mut">Senza nome</span>'}</td><td>${s.st === 'ok' ? eur(s.total) : 'Annullata'}</td><td>${s.st === 'ok' ? `<button class="danger" data-a="sale-del" data-id="${s.id}" aria-label="Annulla la vendita: ${itemsText(s.items)}, ${eur(s.total)}">Annulla</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
+ ${xs.length ? `<div class="users sales"><table><thead><tr><th>Quando</th><th>Articoli</th><th>Chi ha comprato</th><th>Incassato</th></tr></thead><tbody>${xs.map(s => `<tr class="${s.st === 'ok' ? '' : 'off'}"><td>${when(s.at)}</td><td>${itemsText(s.items)}</td><td>${s.who ? `<button class="link" data-a="card" data-id="${s.person}">${esc(s.who)}</button>` : '<span class="mut">Senza nome</span>'}</td><td>${s.st === 'ok' ? eur(s.total) : 'Annullata'}</td></tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${q ? 'Nessuna vendita trovata' : 'Nessuna vendita'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Qui compaiono gli articoli venduti senza prenotazione.'}</p></div>`}`;
 }
 const buyerText = p => !p ? 'Senza nome l’incasso va all’azienda fiscale.' : p.card ? 'Socio: l’incasso va all’azienda dei soci.' : 'Frequentatore: l’incasso va all’azienda fiscale.';
@@ -511,7 +511,6 @@ function vDlg() {
   <div class="row"><button class="main" data-a="sell-ok">Registra vendita e incasso</button>${close}</div>`;
   }
   if (D.k === 'mdel') { const m = D.m; return `<h2 id="dt">Annullare la tessera?</h2><p style="margin:10px 0 16px">${esc(m.who || 'Persona eliminata')}, ${esc(m.name)}, dal ${itD(m.start)} al ${itD(m.end)}.<br>${m.price ? `Vanno restituiti ${eur(m.price)}, che vengono tolti dagli incassi di oggi.` : 'Non c’è nulla da restituire.'}</p><div class="row"><button class="main" data-a="card-del-ok">Annulla la tessera</button><button data-a="x">Tieni la tessera</button></div>`; }
-  if (D.k === 'sdel') { const s = D.s; return `<h2 id="dt">Annullare la vendita?</h2><p style="margin:10px 0 16px">${itemsText(s.items)}${s.who ? ', a ' + esc(s.who) : ''}.<br>Vanno restituiti ${eur(s.total)}, che vengono tolti dagli incassi di oggi.</p><div class="row"><button class="main" data-a="sale-del-ok">Annulla la vendita</button><button data-a="x">Tieni la vendita</button></div>`; }
   if (D.k === 'ctype') {
     const t = D.t;
     return `<h2 id="dt">${t.id ? esc(D.title) : 'Nuovo tipo di tessera'}</h2><div class="f">
@@ -645,8 +644,6 @@ const ACT = {
     toast(`Venduto: incassati ${eur(r.sale.total)}, ${firm(r.sale.company)}.`);
     await refresh(); $('#till')?.focus();
   },
-  'sale-del'(e) { D = { k: 'sdel', s: S.sales.find(s => s.id === +e.id) }; show(); },
-  async 'sale-del-ok'() { await post(`/api/sales/${D.s.id}/cancel`); hide(); await refresh(); toast('Vendita annullata.'); },
   async unsell(e) {
     const old = cur(), i = +e.i, k = +e.k, { b } = await post(at(old) + '/unsell', { rev: old.rev, i, k });
     put(b); await refresh(); toast(`Tolto dal conto di ${R.playerName(b, i)}: ${old.pl[i].art[k].n}.`);

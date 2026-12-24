@@ -546,7 +546,7 @@ export const routes = {
     return {};
   })],
 
-  // --- Proshop: articoli venduti senza prenotazione e incassati subito ---
+  // --- Proshop: articoli venduti senza prenotazione e incassati subito. Una vendita registrata non si annulla ---
   'POST /api/sales/search': [STAFF, async ({ pool, q }) => {
     const r = (await pool.query(`SELECT ${SALE}, p.surname || ' ' || p.name AS who, count(*) OVER () AS n FROM sales s LEFT JOIN people p ON p.id = s.person_id
       WHERE p.search LIKE ALL ($1::text[]) ORDER BY s.id DESC LIMIT 200`, [likes(q.q)])).rows;
@@ -565,13 +565,6 @@ export const routes = {
     await paySale(c, me, sale, total);
     await logSale(c, me, 'vendita Proshop', sale);
     return { sale };
-  })],
-  'POST /api/sales/:id/cancel': [STAFF, async ({ pool, me, id }) => tx(pool, async c => {
-    const s = (await c.query(`UPDATE sales s SET st = 'annullata' WHERE id = $1 AND st = 'ok' RETURNING ${SALE}`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
-    if (!s) throw new Fail(409, 'Questa vendita è già stata annullata.');
-    await paySale(c, me, s, -s.total);
-    await logSale(c, me, 'vendita Proshop annullata', s);
-    return { sale: s };
   })],
 
   // --- tessere: i tipi li decide il gestore, le vende anche la segreteria ---
