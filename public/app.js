@@ -628,13 +628,21 @@ function openSeries() {
   D = { k: 'series', list: [], sel: -1, err: '', rows: null, f: { type: 'gioco', courts: [], days: [], from: U.date < today() ? today() : U.date, to: '', start: 1080, end: 1170, sport: 'tennis', np: 2, name: '', phone: '', person: null, title: '' } };
   show();
 }
+/** Una prenotazione normale di calcio a 5 non può comprendere i campi solo da tennis: così singolo o doppio si chiede solo per il tennis. */
+const noTennis = f => f.type === 'gioco' && f.sport === 'calcio';
+const fits = (f, c) => !noTennis(f) || c.sp.join() !== 'tennis';
+/** Dopo ogni scelta: senza campi multisport lo sport torna quello di partenza, e i campi non adatti si tolgono. */
+function tidySeries() {
+  const f = D.f; if (!f.courts.some(id => court(id).sp[1])) f.sport = 'tennis';
+  f.courts = f.courts.filter(id => fits(f, court(id)));
+}
 function vSeries() {
   const C = S.cfg, f = D.f, g = f.type === 'gioco', cs = COURTS.filter(c => f.courts.includes(c.id)), dual = R.isPlay(f.type) && cs.some(c => c.sp[1]);
   const dbl = g && cs.some(c => SPORTS[c.sp[1] ? f.sport : c.sp[0]].dbl), lo = Math.min(C.open, C.wopen), hi = Math.max(C.close, C.wclose);
   const times = (a, z, v) => opts([...new Set([...Array((z - a) / R.SLOT + 1).keys()].map(i => a + i * R.SLOT).concat(v))].sort((x, y) => x - y).map(t => [t, hm(t)]), v);
   return `<h2 id="dt">Prenotazioni continuative</h2>
   <div class="chips kinds" role="group" aria-label="Categoria">${Object.entries(R.SERIES).map(([k, l]) => `<button id="g-type-${k}" data-a="g-type" data-v="${k}" ${on(f.type === k)}>${l}</button>`).join('')}</div>
-  <h3 id="g-courts">Campi</h3><div class="chips many" role="group" aria-labelledby="g-courts">${COURTS.map(c => `<button id="g-court-${c.id}" data-a="g-court" data-v="${c.id}" ${on(f.courts.includes(c.id))}>${cn(c.id)}</button>`).join('')}<button class="link" id="g-court-all" data-a="g-court" data-v="all">${cs.length === COURTS.length ? 'Nessuno' : 'Tutti'}</button></div>
+  <h3 id="g-courts">Campi</h3><div class="chips many" role="group" aria-labelledby="g-courts">${COURTS.map(c => `<button id="g-court-${c.id}" data-a="g-court" data-v="${c.id}" ${on(f.courts.includes(c.id))}${fits(f, c) ? '' : ' disabled title="Solo tennis"'}>${cn(c.id)}</button>`).join('')}<button class="link" id="g-court-all" data-a="g-court" data-v="all">${cs.length === COURTS.filter(c => fits(f, c)).length ? 'Nessuno' : 'Tutti'}</button></div>
   <h3 id="g-days">Giorni della settimana</h3><div class="chips week" role="group" aria-labelledby="g-days">${DAYS.map(([v, l]) => `<button id="g-day-${v}" data-a="g-day" data-v="${v}" ${on(f.days.includes(v))} aria-label="${l}">${l.slice(0, 3)}</button>`).join('')}</div>
   <div class="f"><label>Dal<input type="date" id="g-from" min="${today()}" value="${f.from}"></label><label>Al<input type="date" id="g-to" min="${f.from || today()}" value="${f.to}"></label>
   <label>Dalle ore<select id="g-start">${times(lo, hi - R.SLOT, f.start)}</select></label><label>Alle ore<select id="g-end">${times(lo + R.SLOT, hi, f.end)}</select></label>
@@ -707,8 +715,8 @@ const ACT = {
     toast(f.id ? (r.moved ? 'Prenotazione spostata.' : 'Prenotazione aggiornata.') + (r.b.price !== old ? ` Il prezzo passa da ${eur(old)} a ${eur(r.b.price)}.` : '') : r.b.length > 1 ? `Prenotate ${r.b.length} date` : 'Prenotazione inserita.', r.op);
   },
   series() { if (U.tab !== 'cal') { U.tab = 'cal'; draw(); } openSeries(); },
-  'g-type'(e) { D.f.type = e.v; D.err = ''; D.list = []; show(); },
-  'g-court'(e) { const f = D.f, a = f.courts; f.courts = e.v === 'all' ? (a.length === COURTS.length ? [] : COURTS.map(c => c.id)) : a.includes(e.v) ? a.filter(x => x !== e.v) : [...a, e.v]; show(); },
+  'g-type'(e) { D.f.type = e.v; D.err = ''; D.list = []; tidySeries(); show(); },
+  'g-court'(e) { const f = D.f, a = f.courts, all = COURTS.filter(c => fits(f, c)); f.courts = e.v === 'all' ? (a.length === all.length ? [] : all.map(c => c.id)) : a.includes(e.v) ? a.filter(x => x !== e.v) : [...a, e.v]; tidySeries(); show(); },
   'g-day'(e) { const f = D.f, v = +e.v; f.days = f.days.includes(v) ? f.days.filter(x => x !== v) : [...f.days, v]; show(); },
   async 'g-check'() {
     const d = D, f = d.f, fail = (m, id) => { d.err = m; if (D === d) { show(); if (id) $(id).focus(); } };
@@ -1108,7 +1116,7 @@ document.addEventListener('change', e => {
   else if (/^g-(from|to|start|end|sport|np)$/.test(id)) {
     const k = id.slice(2), f = D.f, v = ['start', 'end', 'np'].includes(k) ? +t.value : t.value;
     if (k === 'start') f.end = Math.min(f.end + v - f.start, Math.max(S.cfg.close, S.cfg.wclose)); // la durata resta quella
-    f[k] = v; if (k !== 'from' && k !== 'to') show();
+    f[k] = v; if (k === 'sport') tidySeries(); if (k !== 'from' && k !== 'to') show();
   } else if (id.startsWith('f-') && id !== 'f-name') {
     const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np'].includes(k) ? +t.value : t.value;
     if (k === 'court' || k === 'sport') { const c = court(f.court); if (k === 'court' && !c.sp.includes(f.sport)) f.sport = c.sp[0]; if (f.sport !== was) { f.dur = S.cfg.sp[f.sport].dur; f.np = SPORTS[f.sport].pl[0]; } }
