@@ -13,6 +13,7 @@
     "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
+    "pdfkit": "^0.21.0",
     "pg": "^8.23.1"
   }
 }

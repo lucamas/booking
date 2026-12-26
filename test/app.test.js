@@ -1240,6 +1240,15 @@ test('corsi: iscrizioni dei soci e rate', async () => {
   await Promise.all([1, 2].map(() => pay(1))); assert.deepEqual(await delta(), [1700 + 3000 + 7000, 0]);
   const off = await pay(1, { paid: false }); assert.deepEqual([off.back, off.credit, off.lost, await saldo()], [7000, 3000, 0, 3000]); assert.deepEqual(await delta(), [4700, 0]);
 
+  // Ricevuta: solo per il personale, sempre aggiornata. Un logo che non si legge non la ferma.
+  const pdf = (who = desk) => fetch(`http://127.0.0.1:${server.address().port}/api/course-enrolments/${e.id}/receipt.pdf`, { headers: { cookie: who.cookie() } }); assert.equal((await pdf(marco)).status, 403);
+  for (const png of [null, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(2000, 7)])]) {
+    assert.equal((await boss('/api/companies/logo', { id: 'soci', png: png?.toString('base64') })).status, 200);
+    const r = await pdf(), b = Buffer.from(await r.arrayBuffer()); assert.deepEqual([r.status, r.headers.get('content-type'), r.headers.get('cache-control')], [200, 'application/pdf', 'no-store']);
+    assert.match(r.headers.get('content-disposition'), /ricevuta-corso-corsista-socio\.pdf/); assert.equal(b.subarray(0, 5).toString(), '%PDF-'); assert.match(b.subarray(-8).toString(), /%%EOF/);
+  }
+  await boss('/api/companies/logo', { id: 'soci' });
+
   // Rate scadute. Il corso cambia ma chi è iscritto no.
   await pool.query('UPDATE course_rates SET due = $2 WHERE id = $1', [e.rates[1].id, at(-1)]); assert.equal((await see())[3], 10000);
   const late = async () => (await desk('/api/courses')).late.filter(r => r.enrolment === e.id); assert.deepEqual((await late()).map(r => [r.left, r.title, r.who]), [[10000, 'Scuola', 'Corsista Socio']]);

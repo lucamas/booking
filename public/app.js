@@ -340,6 +340,7 @@ function vPupil() {
   <div id="v-credit">${n > 0 ? `<button class="purse" id="v-purse" data-a="crs-ok" data-v="credit">${PURSE}<span>Iscrivi e paga con il conto, ${eur(n)}<small>Saldo ${eur(f.person.credit)}${n < now ? `, restano da pagare oggi ${eur(now - n)}` : ''}</small></span></button>` : ''}</div><p id="v-err" class="err" role="alert"></p>
   <div class="row"><button class="main enrol-ok" id="v-pay" data-a="crs-ok" data-v="1" ${ok}>Iscrivi e incassa ${eur(now)}</button><button class="enrol-ok" id="v-later" data-a="crs-ok" data-v="" ${ok}>Iscrivi, paga dopo</button>${close}</div>`;
 }
+const receiptUrl = id => `/api/course-enrolments/${id}/receipt.pdf`;
 /** Le rate di un iscritto: si incassano una per volta. */
 function vRates() {
   const e = D.e, purse = S.purse[e.person] ?? 0, who = esc(e.who ?? 'Persona eliminata'), sum = e.rates.reduce((s, r) => s + r.c, 0), got = e.rates.reduce((s, r) => s + r.paid, 0);
@@ -352,7 +353,7 @@ function vRates() {
   return `<h2 id="dt">${who}</h2><p>${esc(e.title)}${e.name === 'Corso intero' ? '' : ', ' + esc(e.name)}, ${times(e.freq)} a settimana<br>Dal ${itD(e.start)} al ${itD(e.end)}${e.phone ? `<br>Telefono <a href="tel:${esc(e.phone.replace(/[^\d+]/g, ''))}">${esc(e.phone)}</a>` : ''}</p>
   ${e.who && !e.card ? '<p class="err" style="margin-top:8px">Oggi non ha una tessera valida.</p>' : ''}
   <p class="tot" style="margin-top:12px"><b>${eur(got)}</b> pagati su ${eur(sum)}</p><ol class="rates-list">${e.rates.map(row).join('')}</ol>
-  <div class="row" style="margin-top:16px"><button class="main" data-a="x">Fatto</button><button class="danger" data-a="crs-quit">Annulla iscrizione</button></div>`;
+  <div class="row" style="margin-top:16px"><button class="main" data-a="x">Fatto</button><a class="btn" id="rt-pdf" href="${receiptUrl(e.id)}" target="_blank" rel="noopener">Ricevuta PDF</a><button class="danger" data-a="crs-quit">Annulla iscrizione</button></div>`;
 }
 function vQuit() {
   const e = D.e, got = e.rates.reduce((s, r) => s + r.paid, 0), cr = e.rates.reduce((s, r) => s + r.credit, 0);
@@ -1050,7 +1051,8 @@ function show() {
   if (D.list?.length) showList();
 }
 function hide() { D = null; if (dlg.open) dlg.close(); }
-let tt; function toast(m, op) { undoOp = op || null; const t = $('#toast'); t.innerHTML = `<span>${esc(m)}</span>${op ? '<button data-a="undo">Ripristina</button>' : ''}`; t.hidden = false; if (t.showPopover) { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; undoOp = null; }, op ? 9000 : 5000); }
+/** op si può annullare, pdf è l'indirizzo di una stampa da aprire. */
+let tt; function toast(m, op, pdf) { undoOp = op || null; const t = $('#toast'); t.innerHTML = `<span>${esc(m)}</span>${op ? '<button data-a="undo">Ripristina</button>' : ''}${pdf ? `<a href="${pdf}" target="_blank" rel="noopener">Ricevuta PDF</a>` : ''}`; t.hidden = false; if (t.showPopover) { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; undoOp = null; }, op || pdf ? 9000 : 5000); }
 
 // ---------- azioni ----------
 /** Mette al suo posto la prenotazione aggiornata dal server e ridisegna. */
@@ -1301,7 +1303,7 @@ const ACT = {
     }
     const got = r.enrolment.rates.reduce((s, x) => s + x.paid, 0);
     if (D === d) hide();
-    toast(`${f.name} è tra gli iscritti.` + (got ? e.v === 'credit' ? ` ${eur(got)} pagati con il conto crediti.` : ` Incassati ${eur(got)}.` : ''));
+    toast(`${f.name} è tra gli iscritti.` + (got ? e.v === 'credit' ? ` ${eur(got)} pagati con il conto crediti.` : ` Incassati ${eur(got)}.` : ''), null, receiptUrl(r.enrolment.id));
     if (U.tab === 'courses') U.course = c.id;
     await refresh(); if (!D) $('#crs-new')?.focus();
   },
