@@ -267,7 +267,7 @@ dialog:has(.lens){width:min(760px,calc(100vw - 24px));padding-bottom:0}.lens{dis
 @media(max-width:600px){.len .f{grid-template-columns:repeat(2,minmax(0,1fr))}.len .f label:first-child{grid-column:1/-1}.dues{grid-template-columns:repeat(2,minmax(0,1fr))}.prices>div{grid-template-columns:minmax(0,1fr);gap:8px}.prices>div+div{border-top:1px solid var(--line);padding-top:12px}}
 .open-to{max-width:220px;margin-top:14px}
 /* iscrizioni ai corsi */
-.when{margin:-6px 0 14px}.tot .rlist,.rates-list{list-style:none;margin:8px 0 0;padding:0}.rlist li>:last-child{white-space:nowrap}.rlist small{display:block;color:var(--mut)}.rlist li{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
+.when{margin:-6px 0 14px}.tot .rlist,.rates-list{list-style:none;margin:8px 0 0;padding:0}.rlist li>:first-child{flex:1;min-width:0}.rlist li>:last-child{flex:none;white-space:nowrap}.rlist small{display:block;color:var(--mut)}.rlist li{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
 #v-who{margin:4px 0 14px}#v-err:not(:empty){margin-bottom:14px}h3+.chips:has([data-k]){margin-top:6px}
 .rates-list li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 14px;padding:8px 0;border-top:1px solid var(--line)}.rates-list li>div:first-child>*{display:block;line-height:1.3}
 .paid-all{color:light-dark(#2b7539,#8fdc9f);font-weight:600}
