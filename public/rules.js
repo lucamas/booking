@@ -255,11 +255,12 @@ export function courseParts(start, end, n) {
 }
 /** Scadenze proposte per pagare in n rate: la prima si paga all'iscrizione e non ha data. */
 export const rateDates = (start, end, n) => cuts(start, end, n).slice(1);
-/** Ciò che si può comprare di un corso: le durate (lengths) con almeno un prezzo. */
+/** I prezzi di una durata (lengths) che si possono scegliere. */
 export const coursePrices = l => Object.values(l.pr).filter(c => c > 0);
 /**
  * Controlla un corso. lengths[0] è il corso intero, le altre sono i periodi in cui è diviso, in ordine.
- * pr = prezzi in centesimi per volte alla settimana, 0 = non si può scegliere. plans = [{n: rate, due: scadenze dopo la prima}].
+ * pr = prezzi in centesimi per volte alla settimana, 0 = non si può scegliere. pay = in quante rate si può pagare ogni frequenza (1 = pagamento unico).
+ * due = scadenze dopo la prima per ogni numero di rate, uguali per tutte le frequenze che lo ammettono.
  * Restituisce { course } ripulito, oppure { error, at } con la casella da correggere.
  */
 export function checkCourse(q) {
@@ -282,26 +283,27 @@ export function checkCourse(q) {
     if (i > 1 && x.start <= prev.end) return no(`${x.name}: deve iniziare dopo la fine del periodo precedente.`, at + '-start');
     if (!isDate(x.end) || x.end > q.end) return no(`${x.name}: la fine deve essere dentro il corso.`, at + '-end');
     if (x.end <= x.start) return no(`${x.name}: la fine deve essere dopo l’inizio.`, at + '-end');
-    const pr = {}, plans = [];
+    const pr = {}, pay = {}, due = {};
     for (const f of freqs) {
       const c = l?.pr?.[f] ?? 0;
       if (!Number.isInteger(c) || c < 0 || c > 1e6) return no(`${x.name}: scrivi un prezzo da 0 a 10.000 euro.`, `${at}-${f}`);
       pr[f] = c;
+      const ns = l?.pay?.[f] ?? []; pay[f] = COURSE_RATES.filter(n => Array.isArray(ns) && ns.includes(n));
+      if (c && !pay[f].length) return no(`${x.name}: scegli almeno un modo di pagare per ${f === 1 ? '1 volta' : f + ' volte'} a settimana.`, `${at}-rate-${f}-1`);
     }
     for (const n of COURSE_RATES) {
-      const p = Array.isArray(l?.plans) && l.plans.find(p => p?.n === n); if (!p) continue;
-      const due = p.due;
-      if (!Array.isArray(due) || due.length !== n - 1) return no(`${x.name}: scadenze delle rate non valide.`, `${at}-rate-${n}`);
-      for (const [j, d] of due.entries()) {
+      if (n === 1 || !freqs.some(f => pay[f].includes(n))) continue;
+      const ds = l?.due?.[n];
+      if (!Array.isArray(ds) || ds.length !== n - 1) return no(`${x.name}: scadenze delle rate non valide.`);
+      for (const [j, d] of ds.entries()) {
         const box = `${at}-due-${n}-${j}`, which = `${x.name}, pagamento in ${n} rate: la scadenza della ${j + 2}ª rata`;
         if (!isDate(d)) return no(`${which} è da scegliere.`, box);
-        if (j && d <= due[j - 1]) return no(`${which} deve essere dopo quella precedente.`, box);
+        if (j && d <= ds[j - 1]) return no(`${which} deve essere dopo quella precedente.`, box);
         if (d > x.end) return no(`${which} è dopo la fine.`, box);
       }
-      plans.push({ n, due });
+      due[n] = ds;
     }
-    if (!plans.length) return no(`${x.name}: scegli almeno un modo di pagare.`, `${at}-rate-1`);
-    lengths.push({ ...x, pr, plans });
+    lengths.push({ ...x, pr, pay, due });
   }
   return { course: { name, sport: q.sport, start: q.start, end: q.end, freqs, lengths } };
 }

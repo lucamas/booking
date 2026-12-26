@@ -235,19 +235,20 @@ const orList = xs => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + 
 const range = cs => { const a = Math.min(...cs), z = Math.max(...cs); return a === z ? eur(a) : `da ${eur(a)} a ${eur(z)}`; };
 function vCourses() {
   const row = c => {
-    const cs = c.lengths.flatMap(R.coursePrices), rates = [...new Set(c.lengths.filter(l => R.coursePrices(l).length).flatMap(l => l.plans.map(p => p.n)))].sort((a, b) => a - b), parts = c.lengths.length - 1;
+    const cs = c.lengths.flatMap(R.coursePrices), rates = [...new Set(c.lengths.flatMap(l => c.freqs.filter(f => l.pr[f]).flatMap(f => l.pay[f])))].sort((a, b) => a - b), parts = c.lengths.length - 1;
     return `<tr class="${c.end < today() ? 'off' : ''}"><td><button class="link" data-a="course" data-id="${c.id}">${esc(c.name)}</button></td><td>${SPORTS[c.sport].n}</td><td>${itD(c.start)} - ${itD(c.end)}</td><td>${parts ? parts + ' periodi' : 'Intero'}</td><td>${c.freqs.length === 1 ? times(c.freqs[0]) : orList(c.freqs) + ' volte'}</td><td>${cs.length ? range(cs).replace(/^da (.*) € a /, '$1 - ') : '<span class="err">Da inserire</span>'}</td><td>${!cs.length ? '' : rates.at(-1) > 1 ? orList(rates.map(n => n === 1 ? 'Unico' : n)) + ' rate' : 'Unico'}</td></tr>`;
   };
   return `<div class="bar"><h2>Corsi</h2><button class="main" data-a="course-new">Nuovo corso</button></div><p class="mut">I corsi sono riservati ai soci. Per ognuno si decidono periodo, volte alla settimana, prezzi e rate. Un corso può essere diviso in più periodi, per esempio due quadrimestri, ognuno con i suoi prezzi.</p>
  ${S.courses.length ? `<div class="users"><table><thead><tr><th>Corso</th><th>Disciplina</th><th>Quando</th><th>Divisione</th><th>Alla settimana</th><th>Prezzi</th><th>Pagamento</th></tr></thead><tbody>${S.courses.map(row).join('')}</tbody></table></div>`
     : '<div class="closed" style="margin-top:14px"><h3>Nessun corso</h3><p class="mut">Inizia con “Nuovo corso”.</p></div>'}`;
 }
-/** Nella finestra i prezzi sono testo in euro, vuoto se non si può scegliere, e plans = {numero di rate: scadenze dopo la prima}. */
-const newLength = l => ({ pr: {}, plans: { 1: [] }, ...l });
-const toCourse = t => ({ name: t.name, sport: t.sport, start: t.start, end: t.end, freqs: t.freqs, lengths: t.lengths.map(l => ({ name: l.name, start: l.start, end: l.end, plans: Object.entries(l.plans).map(([n, due]) => ({ n: +n, due })),
-  pr: Object.fromEntries(t.freqs.map(f => [f, Math.round(+(l.pr[f] || 0) * 100)])) })) });
-const fromCourse = c => ({ ...structuredClone(c), lengths: c.lengths.map(l => ({ ...l, plans: Object.fromEntries(l.plans.map(p => [p.n, [...p.due]])),
-  pr: Object.fromEntries(Object.entries(l.pr).map(([f, c]) => [f, c ? String(c / 100) : ''])) })) });
+/** Nella finestra i prezzi sono testo in euro, vuoto se non si può scegliere. */
+const newLength = l => ({ pr: {}, pay: {}, due: {}, ...l });
+/** In quante rate si può pagare la frequenza f: all'inizio solo il pagamento unico. */
+const payOf = (l, f) => l.pay[f] ?? [1];
+const toCourse = t => ({ name: t.name, sport: t.sport, start: t.start, end: t.end, freqs: t.freqs, lengths: t.lengths.map(l => ({ name: l.name, start: l.start, end: l.end, due: l.due,
+  pay: Object.fromEntries(t.freqs.map(f => [f, payOf(l, f)])), pr: Object.fromEntries(t.freqs.map(f => [f, Math.round(+(l.pr[f] || 0) * 100)])) })) });
+const fromCourse = c => ({ ...structuredClone(c), lengths: c.lengths.map(l => ({ ...structuredClone(l), pr: Object.fromEntries(Object.entries(l.pr).map(([f, c]) => [f, c ? String(c / 100) : ''])) })) });
 const datesOk = l => R.isDate(l.start) && R.isDate(l.end) && l.end > l.start;
 const planDue = (l, n) => datesOk(l) ? R.rateDates(l.start, l.end, n) : Array(n - 1).fill('');
 /** Un nome scritto dal gestore resta; quelli proposti (1° quadrimestre) seguono la nuova durata. */
@@ -256,27 +257,24 @@ const keepName = l => l?.name.trim() && !/^\d° (mese|(bi|tri|quadri|se)mestre|p
 function tidyCourse() {
   const t = D.t, [all, ...ps] = t.lengths; Object.assign(all, { start: t.start, end: t.end });
   if (datesOk(all) && ps.length && !(ps[0].start === t.start && ps.at(-1).end === t.end && ps.every((p, i) => datesOk(p) && (!i || p.start > ps[i - 1].end)))) R.courseParts(t.start, t.end, ps.length).forEach((x, i) => Object.assign(ps[i], x, keepName(ps[i])));
-  for (const l of t.lengths) tidyPlans(l);
+  for (const l of t.lengths) tidyDue(l);
 }
-function tidyPlans(l) { for (const n in l.plans) if (datesOk(l) && l.plans[n].some(d => !d || d < l.start || d > l.end)) l.plans[n] = planDue(l, +n); }
+function tidyDue(l) { for (const n in l.due) if (datesOk(l) && l.due[n].some(d => !d || d < l.start || d > l.end)) l.due[n] = planDue(l, +n); }
 /** Riscrive nomi e date dei periodi e scadenze senza ridisegnare: chi sta scrivendo una data non perde il punto. */
 function syncCourse() {
-  for (const i of dlg.querySelectorAll('.len input:is([data-k],[data-n])')) if (i !== document.activeElement) { const { l, k, n, j } = i.dataset, x = D.t.lengths[l]; i.value = n ? x.plans[n][j] : x[k]; }
+  for (const i of dlg.querySelectorAll('.len input:is([data-k],[data-n])')) if (i !== document.activeElement) { const { l, k, n, j } = i.dataset, x = D.t.lengths[l]; i.value = n ? x.due[n][j] : x[k]; }
 }
-/** Quanto vale una rata, dal prezzo più basso al più alto. La prima può avere un centesimo in più. */
-function rateText(l, n) {
-  const cs = D.t.freqs.map(f => Math.round(+(l.pr[f] || 0) * 100)).filter(c => c > 0);
-  return cs.length ? `${n === 1 ? 'tutto all’iscrizione' : 'ogni rata'}, ${range(cs.map(c => split(c, n)[0]))}` : n === 1 ? 'tutto all’iscrizione' : '';
-}
+/** Quanto vale una rata per ogni frequenza che si può pagare così. La prima può avere un centesimo in più. */
+const rateText = (l, n) => D.t.freqs.filter(f => payOf(l, f).includes(n) && +l.pr[f] > 0).map(f => `${times(f)}: ${eur(split(Math.round(+l.pr[f] * 100), n)[0])} a rata`).join(' · ');
 function vCourse() {
   const t = D.t, parts = t.lengths.length > 1 ? t.lengths.length - 1 : 1;
   const block = (l, i) => {
-    const id = 'h-l' + i, ns = Object.keys(l.plans).map(Number).sort((a, b) => a - b), title = i ? l.name || 'Periodo ' + i : parts > 1 ? 'Corso intero' : 'Prezzi e pagamento';
+    const id = 'h-l' + i, ns = R.COURSE_RATES.filter(n => n > 1 && t.freqs.some(f => payOf(l, f).includes(n))), title = i ? l.name || 'Periodo ' + i : parts > 1 ? 'Corso intero' : 'Prezzi e pagamento';
     return `<section class="len" aria-label="${esc(title)}">${i ? `<div class="f"><label>Nome del periodo<input id="${id}-name" data-l="${i}" data-k="name" maxlength="40" autocomplete="off" value="${esc(l.name)}"></label><label>Dal<input type="date" id="${id}-start" data-l="${i}" data-k="start" value="${l.start}"></label><label>Al<input type="date" id="${id}-end" data-l="${i}" data-k="end" value="${l.end}"></label></div>`
       : `<h3>${title}</h3>${parts > 1 ? '<p class="mut small">Per chi si iscrive a tutti i periodi insieme.</p>' : ''}`}
-  <div class="prices">${t.freqs.map(f => `<label>${times(f)} a settimana €<input type="number" min="0" step="any" inputmode="decimal" id="${id}-${f}" data-l="${i}" data-f="${f}" value="${esc(l.pr[f] ?? '')}"></label>`).join('')}</div>
-  <h4 id="${id}-pay">Pagamenti possibili</h4><div class="chips many" role="group" aria-labelledby="${id}-pay">${R.COURSE_RATES.map(n => `<button id="${id}-rate-${n}" data-a="course-rate" data-id="${i}" data-v="${n}" ${on(l.plans[n])}>${n === 1 ? 'Unico' : n + ' rate'}</button>`).join('')}</div>
-  ${ns.map(n => `<div class="plan"><p><b>${n === 1 ? 'Unico' : n + ' rate'}</b><span class="mut" id="${id}-sum-${n}">${rateText(l, n)}</span></p>${n > 1 ? `<div class="dues"><span>1ª all’iscrizione</span>${l.plans[n].map((d, j) => `<label>${j + 2}ª entro il<input type="date" id="${id}-due-${n}-${j}" data-l="${i}" data-n="${n}" data-j="${j}" value="${d}"></label>`).join('')}</div>` : ''}</div>`).join('')}
+  <div class="prices">${t.freqs.map(f => `<div><label>${times(f)} a settimana €<input type="number" min="0" step="any" inputmode="decimal" id="${id}-${f}" data-l="${i}" data-f="${f}" value="${esc(l.pr[f] ?? '')}"></label>
+  <div><p id="${id}-pay-${f}">Pagamento unico o a rate</p><div class="rates" role="group" aria-label="${times(f)} a settimana, pagamenti possibili">${R.COURSE_RATES.map(n => `<button id="${id}-rate-${f}-${n}" data-a="course-rate" data-id="${i}" data-f="${f}" data-v="${n}" ${on(payOf(l, f).includes(n))}${n > 1 ? ` aria-label="${n} rate"` : ''}>${n === 1 ? 'Unico' : n}</button>`).join('')}<span aria-hidden="true">rate</span></div></div></div>`).join('')}</div>
+  ${ns.map(n => `<div class="plan"><p><b>In ${n} rate</b><span class="mut" id="${id}-sum-${n}">${rateText(l, n)}</span></p><div class="dues"><span>1ª all’iscrizione</span>${l.due[n].map((d, j) => `<label>${j + 2}ª entro il<input type="date" id="${id}-due-${n}-${j}" data-l="${i}" data-n="${n}" data-j="${j}" value="${d}"></label>`).join('')}</div></div>`).join('')}
   ${i === 1 ? '<button class="link" id="h-copy" data-a="course-copy">Usa questi prezzi e queste rate anche per gli altri periodi</button>' : ''}</section>`;
   };
   return `<h2 id="dt">${t.id ? esc(D.title) : 'Nuovo corso'}</h2><div class="f">
@@ -1217,11 +1215,11 @@ const ACT = {
     const t = D.t, n = +e.v, [all, ...ps] = t.lengths; D.err = '';
     if (n > 1 && !datesOk(t)) { D.err = 'Prima scegli i giorni di inizio e di fine del corso.'; show(); return $(R.isDate(t.start) ? '#h-end' : '#h-start').focus(); }
     t.lengths = n === 1 ? [all] : [all, ...R.courseParts(t.start, t.end, n).map((x, i) => newLength({ ...ps[i], ...x, ...keepName(ps[i]) }))];
-    for (const l of t.lengths) tidyPlans(l);
+    for (const l of t.lengths) tidyDue(l);
     show();
   },
-  'course-rate'(e) { const l = D.t.lengths[+e.id], n = +e.v; if (l.plans[n]) delete l.plans[n]; else l.plans[n] = planDue(l, n); show(); },
-  'course-copy'() { const [, a, ...ps] = D.t.lengths; for (const p of ps) { p.pr = structuredClone(a.pr); p.plans = Object.fromEntries(Object.keys(a.plans).map(n => [n, planDue(p, +n)])); } show(); toast('Copiati in tutti i periodi.'); },
+  'course-rate'(e) { const l = D.t.lengths[+e.id], n = +e.v, had = payOf(l, e.f); l.pay[e.f] = had.includes(n) ? had.filter(x => x !== n) : [...had, n]; if (n > 1) l.due[n] ??= planDue(l, n); show(); },
+  'course-copy'() { const [, a, ...ps] = D.t.lengths; for (const p of ps) { p.pr = structuredClone(a.pr); p.pay = structuredClone(a.pay); p.due = Object.fromEntries(Object.keys(a.due).map(n => [n, planDue(p, +n)])); } show(); toast('Copiati in tutti i periodi.'); },
   async 'course-save'() {
     const d = D, t = d.t, fail = (m, at) => { $('#herr').textContent = m; if (at) $('#h-' + at)?.focus(); };
     const wrong = [...dlg.querySelectorAll('input')].find(i => i.validity.badInput); if (wrong) { fail(wrong.type === 'date' ? 'Completa la data.' : 'Scrivi un prezzo valido.'); return wrong.focus(); }
@@ -1494,7 +1492,7 @@ document.addEventListener('input', e => {
   if (D?.k === 'course') {
     const { l, k, f } = t.dataset, x = D.t.lengths[l];
     if (t.id === 'h-name') D.t.name = t.value; else if (k === 'name') x.name = t.value;
-    else if (f) { x.pr[f] = t.value; for (const n in x.plans) $(`#h-l${l}-sum-${n}`).textContent = rateText(x, +n); }
+    else if (f) { x.pr[f] = t.value; for (const p of dlg.querySelectorAll(`[id^="h-l${l}-sum-"]`)) p.textContent = rateText(x, +p.id.split('-').at(-1)); }
   }
   if (D?.k === 'coach' && ['k-surname', 'k-name'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'u-person') { D.f.name = t.value; D.u.person = D.u.card = null; $('#u-who').textContent = userWho(D.u); searchBooker(); }
@@ -1552,7 +1550,7 @@ document.addEventListener('change', e => {
   else if (id === 'y-members' || id === 'y-active') D.t[id.slice(2)] = t.value === 'true';
   else if (id === 'h-sport') D.t.sport = t.value;
   else if (id === 'h-start' || id === 'h-end') { D.t[id.slice(2)] = t.value; tidyCourse(); syncCourse(); }
-  else if (D?.k === 'course' && t.type === 'date') { const { l, k, n, j } = t.dataset, x = D.t.lengths[l]; if (n) x.plans[n][j] = t.value; else { x[k] = t.value; tidyPlans(x); syncCourse(); } }
+  else if (D?.k === 'course' && t.type === 'date') { const { l, k, n, j } = t.dataset, x = D.t.lengths[l]; if (n) x.due[n][j] = t.value; else { x[k] = t.value; tidyDue(x); syncCourse(); } }
   else if (id === 't-active') D.t.active = t.value === 'true';
   else if (t.dataset.pl !== undefined) { if (D?.k === 'det') { const { id } = D; clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); act(() => setPlayer(id, +t.dataset.pl, { n: t.value })); } }
   else if (/^g-(from|to|start|end|sport|np)$/.test(id)) {
