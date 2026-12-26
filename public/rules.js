@@ -29,6 +29,7 @@ export const defaultConfig = () => ({
   name: 'Circolo di prova', checked: false,
   open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
+  doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
   credit: { pct: 0, who: 'soci' }, // sconto sulle ricariche del conto: percentuale, e se spetta ai soli soci o a tutti
   sp: {
     tennis: { dur: 60, ext: true, gs: 14, ge: 20, ss: 18, se: 24, dgs: 20, dge: 28, dss: 24, dse: 32, l: 4 }, // d... = doppio
@@ -158,6 +159,18 @@ export function hoursProblem(cfg, { date, start, dur }) {
   return '';
 }
 
+// ---------- scontrini ----------
+/** Ciò che finisce sullo scontrino. Ogni voce ha un reparto del registratore. */
+export const DEPS = { campo: 'Campi', lezioni: 'Lezioni', articoli: 'Articoli', ricariche: 'Ricariche del conto crediti' };
+/** Solo indirizzi della rete del circolo: 10.x, 172.16-31.x, 192.168.x. */
+export const isLanIp = s => { const p = /^\d{1,3}(\.\d{1,3}){3}$/.test(s) ? s.split('.').map(Number) : null; return !!p && p.every((n, i) => n < 256 && String(n) === s.split('.')[i]) && (p[0] === 10 || p[0] === 172 && p[1] > 15 && p[1] < 32 || p[0] === 192 && p[1] === 168); };
+/** Cosa manca per poter stampare gli scontrini, oppure ''. */
+export const docMissing = d => !d.ip ? 'Scrivi l’indirizzo IP del registratore.' : !d.serial ? 'Scrivi la matricola del registratore.' : Object.values(d.dep).some(n => !n) ? 'Scrivi il reparto di ogni voce.' : '';
+/** Indirizzo a cui la pagina manda gli scontrini. */
+export const printerUrl = d => d.ip ? `${d.tls ? 'https' : 'http'}://${d.ip}` : '';
+/** Numero dello scontrino come si legge sulla carta: chiusura e progressivo. */
+export const docNo = r => [r.z, r.n].map(x => String(x).padStart(4, '0')).join('-');
+
 /** Applica una modifica alle impostazioni. Restituisce {cfg} oppure {error}. */
 export function setConfig(cfg, key, value) {
   const [a, b] = String(key).split('.'), next = structuredClone(cfg), own = (o, k) => Object.hasOwn(o, k);
@@ -183,6 +196,15 @@ export function setConfig(cfg, key, value) {
   } else if (key === 'credit.who') {
     if (!['soci', 'tutti'].includes(value)) return { error: 'Valore non valido.' };
     next.credit.who = value;
+  } else if (a === 'doc') {
+    const d = next.doc, t = typeof value === 'string' ? value.trim() : '';
+    if (key === 'doc.ip') { if (t && !isLanIp(t)) return { error: 'Scrivi l’indirizzo IP del registratore nella rete del circolo, per esempio 192.168.1.50.' }; d.ip = t; }
+    else if (key === 'doc.serial') { const v = t.toUpperCase().replace(/\s/g, ''); if (v && !/^[A-Z0-9]{11}$/.test(v)) return { error: 'La matricola ha 11 caratteri, lettere e cifre: è stampata in fondo a ogni scontrino.' }; d.serial = v; }
+    else if (key === 'doc.tls' || key === 'doc.on') { if (typeof value !== 'boolean') return { error: 'Valore non valido.' }; d[b] = value; }
+    else if (b === 'dep' && own(DEPS, key.split('.')[2])) { if (!num(value) || value % 1 || value < 1 || value > 99) return { error: 'Il reparto è un numero da 1 a 99.' }; d.dep[key.split('.')[2]] = value; }
+    else return { error: 'Impostazione sconosciuta.' };
+    const miss = d.on && docMissing(d);
+    if (miss) return { error: miss };
   } else if (key === 'close-add' || key === 'close-del') {
     if (!isDate(value)) return { error: 'Scegli un giorno valido.' };
     next.closed = next.closed.filter(k => k !== value);

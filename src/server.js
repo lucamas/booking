@@ -4,8 +4,10 @@ import { pathToFileURL } from 'node:url';
 import { connect, migrate } from './db.js';
 import * as A from './auth.js';
 import { routes, Fail } from './api.js';
+import { printerUrl } from '../public/rules.js';
 import { LOGO_MAX } from '../public/company.js';
 
+const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const PUB = new URL('../public/', import.meta.url);
 const MIME = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' };
 const files = new Map();
@@ -69,7 +71,7 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
   return http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', CSP);
     if (secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
@@ -87,8 +89,15 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
       }
       const f = files.get(url.pathname);
       if (!f || !['GET', 'HEAD'].includes(req.method)) return send(404, { error: 'Pagina non trovata.' });
+      let { body } = f;
+      if (f === files.get('/')) {
+        // La pagina può parlare solo con questo server e con il registratore scritto in Configurazione.
+        const url = printerUrl((await pool.query('SELECT data->\'doc\' AS doc FROM config')).rows[0]?.doc ?? {});
+        if (url) res.setHeader('Content-Security-Policy', `${CSP}; connect-src 'self' ${url}`);
+        body = body.toString().replace('<html', `<html data-printer="${url}"`);
+      }
       res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : 'no-cache' });
-      res.end(req.method === 'HEAD' ? undefined : f.body);
+      res.end(req.method === 'HEAD' ? undefined : body);
     } catch (e) {
       if (e instanceof Fail) return send(e.status, { error: e.message });
       // Due richieste nello stesso istante: il database ne accetta una sola.
@@ -97,6 +106,7 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
       if (e.constraint === 'articles_name') return send(409, { error: 'C’è già un articolo con questo nome.' });
       if (e.constraint === 'coaches_name') return send(409, { error: 'C’è già un maestro con questo nome.' });
       if (e.constraint === 'coach_busy') return send(409, { error: 'Il maestro ha già un’altra lezione a quell’ora.' });
+      if (e.constraint === 'receipts_number') return send(409, { error: 'C’è già uno scontrino con questo numero: ricontrolla.' });
       if (e.constraint === 'one_card') return send(409, { error: 'Questa persona ha già una tessera valida in quel periodo.' });
       if (e.code === '23P01' || e.code === '40P01') return send(409, { error: 'Il campo è stato appena occupato da un’altra prenotazione.' });
       if (e.code === '23505' && e.constraint === 'people_cf') return send(409, { error: 'Esiste già una persona con questo codice fiscale.' });
