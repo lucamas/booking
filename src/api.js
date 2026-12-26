@@ -6,6 +6,7 @@ import * as CO from '../public/company.js';
 import * as A from './auth.js';
 import { findPlaces, getPlace } from './places.js';
 import { tx } from './db.js';
+import { codeMail } from './mail.js';
 import { courseReceipt } from './receipt.js';
 import { memberForm } from './member-form.js';
 
@@ -346,8 +347,7 @@ export async function sendCode(pool, mail, q, limit) {
   await pool.query(`INSERT INTO email_codes (email, hash, expires_at) VALUES ($1, $2, now() + interval '${CODE_MINUTES} minutes')
     ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, tries = 0, expires_at = excluded.expires_at`, [login, codeHash(login, code)]);
   try {
-    await mail({ to: p.email, from: name, subject: `${code} è il tuo codice per ${name}`,
-      text: `Ciao ${p.name},\n\nper completare la registrazione a ${name} scrivi questo codice nella pagina:\n\n${code}\n\nVale ${CODE_MINUTES} minuti. Se non ti stai registrando, ignora questo messaggio.\n` });
+    await mail({ to: p.email, from: name, ...codeMail({ club: name, name: p.name, code, minutes: CODE_MINUTES }) });
   } catch (e) {
     console.error('Email non inviata:', e.message);
     throw new Fail(502, 'Non siamo riusciti a inviare il codice. Controlla l’indirizzo email e riprova tra poco.');
