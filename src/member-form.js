@@ -8,7 +8,8 @@ const PRIVACY = 'Ai sensi dell’articolo 13 del decreto legislativo 196/2003 re
 
 /** co = dati dell'azienda dei soci, logo = PNG o null, m = tessera venduta, who = scheda della persona. */
 export function memberForm({ co, logo, m, who }) {
-  const from = m.start.slice(0, 4), to = m.end.slice(0, 4), year = from === to ? to : from + '/' + to, title = 'Tesseramento ' + year;
+  // Il tesseramento è annuale: l'anno è quello in cui scade la tessera, anche se è venduta a dicembre.
+  const year = m.end.slice(0, 4), title = 'Tesseramento ' + year;
   let { doc, out, put, line, y } = openPdf({ title, co, logo });
   const rule = (x, y, w) => doc.moveTo(x, y).lineTo(x + w, y).lineWidth(0.7).strokeColor(INK).stroke();
   const sign = (label, x, y, w) => { put(label, x, y, { width: 200 }); const l = doc.widthOfString(label) + 6; rule(x + l, y + 12, w - l); };
