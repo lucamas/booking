@@ -15,17 +15,19 @@ const opts = (a, v) => a.map(([k, l]) => `<option value="${esc(k)}"${String(k) =
 const sn = b => SPORTS[b.sport].n + (SPORTS[b.sport].dbl && b.type !== 'lezione' && b.pl?.length ? ' ' + R.formatName(b.pl.length).toLowerCase() : '');
 const formats = sport => SPORTS[sport].pl.map(n => [n, R.formatName(n)]);
 /** Maestro di una lezione. L'elenco comprende anche quelli eliminati, per le lezioni già prenotate. */
+/** Che cosa si restituisce per un corso: denaro, e credito che torna sul conto. */
+const backText = r => (r.back ? ` Da restituire ${eur(r.back)}.` : '') + (r.credit > r.lost ? ` ${eur(r.credit)} tornati sul conto crediti.` : '');
 const coachName = id => { const k = S.coaches.find(x => x.id === id); return k ? k.surname + ' ' + k.name : ''; };
 const cn = id => esc(S.cfg.courts[id]);
 const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [], courses: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [], courses: [], late: [], course: null, pupils: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
-const U = { tab: 'cal', conf: '', menu: false, date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '', credit: '', act: 0 };
+const U = { tab: 'cal', conf: '', menu: false, date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '', credit: '', act: 0, course: 0 };
 const staff = () => ME && ME.role !== 'giocatore';
 const boss = () => ME?.role === 'gestore';
 /** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
@@ -60,7 +62,8 @@ async function load() {
     if (conf() === 'users') next.users = (await get('/api/users')).users;
     if (conf() === 'cards') next.types = (await get('/api/card-types')).types;
     if (conf() === 'art') next.articles = (await get('/api/articles')).articles;
-    if (conf() === 'courses') next.courses = (await get('/api/courses')).courses;
+    if (U.tab === 'courses' && U.course) Object.assign(next, await get('/api/courses/' + U.course)); // corso e iscritti
+    else if (U.tab === 'courses' || conf() === 'courses') Object.assign(next, await get('/api/courses'));
     if (conf() === 'co') next.companies = (await get('/api/companies')).companies;
     if (U.tab === 'cards') { const r = await post('/api/memberships/search', { q: U.card }); next.cards = r.cards; next.cardTotal = r.total; }
     if (U.tab === 'shop') { const r = await post('/api/sales/search', { q: U.sale }); next.sales = r.sales; next.saleTotal = r.total; }
@@ -96,6 +99,7 @@ const FUNCS = [
   ['people', 'Persone', ico('<circle cx="9" cy="8" r="3.8"/><path d="M2 20.5c0-3.9 3.1-6.3 7-6.3s7 2.4 7 6.3M16 4.5a3.8 3.8 0 0 1 0 7M18.3 14.8c2.3.8 3.7 2.8 3.7 5.7"/>')],
   ['cards', 'Tessere', ico('<rect x="2" y="5" width="20" height="14" rx="2.5"/><circle cx="8" cy="10.6" r="2"/><path d="M4.8 16c.4-1.6 1.6-2.4 3.2-2.4s2.8.8 3.2 2.4M14.5 10h4.5M14.5 14h4.5"/>')],
   ['acts', 'Attività sociali', ico('<path d="M7.5 3.5h9v6a4.5 4.5 0 0 1-9 0zM7.5 5.5H4v1.5a3.5 3.5 0 0 0 3.7 3.5M16.5 5.5H20v1.5a3.5 3.5 0 0 1-3.7 3.5M12 14v4M8 20.5h8M9.5 20.5c0-1.6 1-2.5 2.5-2.5s2.5.9 2.5 2.5"/>')],
+  ['courses', 'Corsi', ico('<path d="M2 9.5L12 5l10 4.5L12 14z"/><path d="M6 11.5v5c1.6 1.6 3.7 2.4 6 2.4s4.4-.8 6-2.4v-5M22 9.5v5.5"/>')],
   ['shop', 'Proshop', ico('<path d="M5 8h14l1.2 12.5H3.8z"/><path d="M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11"/>')],
   ['credit', 'Conto crediti', ico('<path d="M19 7.5V5.5a2 2 0 0 0-2-2H5a2.5 2.5 0 0 0 0 5h14.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2.5 2.5 0 0 1-2.5-2.5V6"/><path d="M21.5 12.5h-4a2 2 0 0 0 0 4h4"/>')],
   ['docs', 'Scontrini', SLIP],
@@ -110,7 +114,7 @@ function nav() {
     return `<button class="ic${todo ? ' todo' : ''}" id="nav-${k}" data-a="${a}" data-v="${k}"${U.tab === k ? ' aria-current="page"' : ''} aria-label="${t}" title="${t}">${i}</button>`;
   }).join('');
 }
-const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, acts: vActs, shop: vShop, credit: vCredits, docs: vDocs, conf: vConf })[U.tab]();
+const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, acts: vActs, courses: vCourseTab, shop: vShop, credit: vCredits, docs: vDocs, conf: vConf })[U.tab]();
 /** Il menu della configurazione, a gruppi: [titolo del gruppo, [sezione, nome, icona, contenuto]...]. Un gruppo senza titolo è solo staccato dagli altri. */
 const CONF = [
   ['', ['sum', 'Riepilogo', ico('<path d="M3.5 20.5h17M6.5 16.5v-5M12 16.5v-12M17.5 16.5v-8"/>'), () => vSum()],
@@ -122,7 +126,7 @@ const CONF = [
   ['Lezioni e corsi',
     ['coach', 'Maestri', ico('<circle cx="12" cy="7.5" r="4"/><path d="M4.5 21c0-4.2 3.3-6.8 7.5-6.8s7.5 2.6 7.5 6.8M12 14.2v3.3"/>'), () => vCoaches()],
     ['les', 'Tariffe lezioni', ico('<path d="M12.6 3H20a1 1 0 0 1 1 1v7.4L11.9 20.5a1.6 1.6 0 0 1-2.3 0l-6.1-6.1a1.6 1.6 0 0 1 0-2.3z"/><circle cx="16.6" cy="7.4" r="1.2"/>'), () => vLessonSet()],
-    ['courses', 'Corsi', ico('<path d="M2 9.5L12 5l10 4.5L12 14z"/><path d="M6 11.5v5c1.6 1.6 3.7 2.4 6 2.4s4.4-.8 6-2.4v-5M22 9.5v5.5"/>'), () => vCourses()]],
+    ['courses', 'Corsi', func('courses'), () => vCourses()]],
   ['Vendite',
     ['cards', 'Tessere', func('cards'), () => vTypes()],
     ['acts', 'Attività sociali', func('acts'), () => vActSet()],
@@ -238,7 +242,7 @@ function vCourses() {
     const cs = c.lengths.flatMap(R.coursePrices), rates = [...new Set(c.lengths.flatMap(l => c.freqs.filter(f => l.pr[f]).flatMap(f => l.pay[f])))].sort((a, b) => a - b), parts = c.lengths.length - 1;
     return `<tr class="${c.end < today() ? 'off' : ''}"><td><button class="link" data-a="course" data-id="${c.id}">${esc(c.name)}</button></td><td>${SPORTS[c.sport].n}</td><td>${itD(c.start)} - ${itD(c.end)}</td><td>${parts ? parts + ' periodi' : 'Intero'}</td><td>${c.freqs.length === 1 ? times(c.freqs[0]) : orList(c.freqs) + ' volte'}</td><td>${cs.length ? range(cs).replace(/^da (.*) € a /, '$1 - ') : '<span class="err">Da inserire</span>'}</td><td>${!cs.length ? '' : rates.at(-1) > 1 ? orList(rates.map(n => n === 1 ? 'Unico' : n)) + ' rate' : 'Unico'}</td></tr>`;
   };
-  return `<div class="bar"><h2>Corsi</h2><button class="main" data-a="course-new">Nuovo corso</button></div><p class="mut">I corsi sono riservati ai soci. Per ognuno si decidono periodo, volte alla settimana, prezzi e rate. Un corso può essere diviso in più periodi, per esempio due quadrimestri, ognuno con i suoi prezzi.</p>
+  return `<div class="bar"><h2>Corsi</h2><button class="main" data-a="course-new">Nuovo corso</button></div><p class="mut">I corsi sono riservati ai soci. Le iscrizioni si prendono dalla banda blu, con l’icona del cappello. Per ognuno si decidono periodo, volte alla settimana, prezzi e rate. Un corso può essere diviso in più periodi, per esempio due quadrimestri, ognuno con i suoi prezzi.</p>
  ${S.courses.length ? `<div class="users"><table><thead><tr><th>Corso</th><th>Disciplina</th><th>Quando</th><th>Divisione</th><th>Alla settimana</th><th>Prezzi</th><th>Pagamento</th></tr></thead><tbody>${S.courses.map(row).join('')}</tbody></table></div>`
     : '<div class="closed" style="margin-top:14px"><h3>Nessun corso</h3><p class="mut">Inizia con “Nuovo corso”.</p></div>'}`;
 }
@@ -246,7 +250,7 @@ function vCourses() {
 const newLength = l => ({ pr: {}, pay: {}, due: {}, ...l });
 /** In quante rate si può pagare la frequenza f: all'inizio solo il pagamento unico. */
 const payOf = (l, f) => l.pay[f] ?? [1];
-const toCourse = t => ({ name: t.name, sport: t.sport, start: t.start, end: t.end, freqs: t.freqs, lengths: t.lengths.map(l => ({ name: l.name, start: l.start, end: l.end, due: l.due,
+const toCourse = t => ({ name: t.name, active: t.active, sport: t.sport, start: t.start, end: t.end, freqs: t.freqs, lengths: t.lengths.map(l => ({ name: l.name, start: l.start, end: l.end, due: l.due,
   pay: Object.fromEntries(t.freqs.map(f => [f, payOf(l, f)])), pr: Object.fromEntries(t.freqs.map(f => [f, Math.round(+(l.pr[f] || 0) * 100)])) })) });
 const fromCourse = c => ({ ...structuredClone(c), lengths: c.lengths.map(l => ({ ...structuredClone(l), pr: Object.fromEntries(Object.entries(l.pr).map(([f, c]) => [f, c ? String(c / 100) : ''])) })) });
 const datesOk = l => R.isDate(l.start) && R.isDate(l.end) && l.end > l.start;
@@ -285,7 +289,75 @@ function vCourse() {
   <h3 id="h-part">Come si divide</h3><div class="chips" role="group" aria-labelledby="h-part">${R.COURSE_PARTS.map(n => `<button id="h-part-${n}" data-a="course-part" data-v="${n}" ${on(parts === n)}>${n === 1 ? 'Non si divide' : n + ' periodi'}</button>`).join('')}</div>
   <p class="mut small">Lascia vuoti i prezzi di ciò che non si può scegliere${parts > 1 ? ': se ci si iscrive solo al corso intero, lascia vuoti quelli dei periodi' : ''}.</p>
   <div class="lens">${t.lengths.map(block).join('')}</div>
-  <div class="foot"><p id="herr" class="err" role="alert">${esc(D.err ?? '')}</p>${D.sure ? '<p class="mut">Il corso verrà tolto dall’elenco, con prezzi e rate.</p>' : ''}<div class="row"><button class="main" data-a="course-save">Salva</button>${close}${t.id ? `<button class="danger" data-a="course-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div></div>`;
+  ${t.id ? `<label class="open-to">Iscrizioni<select id="h-active">${opts([['true', 'Aperte'], ['false', 'Chiuse']], t.active)}</select></label>` : ''}${t.n ? '<p class="mut small" style="margin-top:10px">Chi è già iscritto mantiene periodo, prezzo e scadenze di allora.</p>' : ''}
+  <div class="foot"><p id="herr" class="err" role="alert">${esc(D.err ?? '')}</p>${D.sure ? '<p class="mut">Il corso verrà tolto dall’elenco, con prezzi e rate.</p>' : ''}<div class="row"><button class="main" data-a="course-save">Salva</button>${close}${t.id && !t.ever ? `<button class="danger" data-a="course-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div></div>`;
+}
+/** Pagina delle iscrizioni: elenco dei corsi con le rate scadute, oppure gli iscritti a quello scelto (U.course). */
+function vCourseTab() {
+  if (U.course) return S.course?.id === U.course ? vPupils(S.course) : '<p class="mut">Caricamento…</p>';
+  const open = c => R.openLengths(c).length > 0, xs = [...S.courses.filter(open), ...S.courses.filter(c => !open(c))], late = S.late;
+  return `<div class="bar"><h2>Corsi</h2></div>
+ ${xs.length ? `<div class="users slips"><table><thead><tr><th>Corso</th><th>Disciplina</th><th>Quando</th><th>Iscritti</th><th>Pagato</th><th>Da incassare</th><th>Scaduto</th><th></th></tr></thead><tbody>${xs.map(c => `<tr class="${open(c) ? '' : 'off'}"><td><button class="link" data-a="crs" data-id="${c.id}">${esc(c.name)}</button></td><td>${SPORTS[c.sport].n}</td><td>${itD(c.start)} - ${itD(c.end)}</td><td>${c.n}</td><td>${c.cash ? eur(c.cash) : ''}</td><td>${c.due ? eur(c.due) : ''}</td><td class="err">${c.late ? eur(c.late) : ''}</td><td>${open(c) ? `<button data-a="crs-new" data-id="${c.id}" aria-label="Iscrivi un socio a ${esc(c.name)}">Iscrivi</button>` : c.end < today() ? 'Finito' : c.lengths.some(l => R.coursePrices(l).length) ? 'Iscrizioni chiuse' : 'Prezzi da inserire'}</td></tr>`).join('')}</tbody></table></div>`
+    : `<div class="closed"><h3>Nessun corso</h3><p class="mut">${boss() ? 'Inseriscili in Configurazione, con periodo, prezzi e rate.' : 'Li inserisce il gestore in Configurazione.'}</p>${boss() ? '<button class="main" data-a="to-courses" style="margin-top:14px">Vai ai corsi</button>' : ''}</div>`}
+ ${late.length ? `<h3 style="margin-top:26px">Rate scadute</h3><div class="users slips"><table><thead><tr><th>Cognome e nome</th><th>Telefono</th><th>Corso</th><th>Scadenza</th><th>Da pagare</th><th></th></tr></thead><tbody>${late.map(r => `<tr><td>${pupilName(r)}</td><td>${esc(r.phone ?? '')}</td><td>${esc(r.title)}</td><td>${itD(r.due)}</td><td>${eur(r.left)}</td><td><button data-a="crs-rates" data-id="${r.enrolment}" aria-label="Rate di ${esc(r.who ?? 'persona eliminata')}">Rate</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+const pupilName = e => e.who ? `<button class="link" data-a="card" data-id="${e.person}">${esc(e.who)}</button>` : 'Persona eliminata';
+function vPupils(c) {
+  const xs = S.pupils, open = R.openLengths(c).length > 0, parts = c.lengths.length > 1;
+  const next = e => { const r = e.rates.find(r => r.paid < r.c); return !r ? '<span class="paid-all">Tutto pagato</span>' : `${eur(r.c - r.paid)} ${r.due < today() ? `<span class="tag">scaduta il ${itD(r.due)}</span>` : r.due === today() ? 'oggi' : 'entro il ' + itD(r.due)}`; };
+  return `<button class="link back-to" id="crs-back" data-a="crs-back">‹ Corsi</button><div class="bar"><h2>${esc(c.name)}</h2>${open ? `<button class="main" id="crs-new" data-a="crs-new" data-id="${c.id}">Nuova iscrizione</button>` : ''}</div>
+ <p class="mut">${SPORTS[c.sport].n} · Dal ${itD(c.start)} al ${itD(c.end)} · Solo per i soci${open ? '' : c.end < today() ? ' · Finito' : ' · Iscrizioni chiuse'}</p>
+ <div class="figs acts-figs"><div><b>${c.n}</b>${c.n === 1 ? 'iscritto' : 'iscritti'}</div><div><b>${eur(c.cash)}</b>pagati</div><div><b>${eur(c.due)}</b>da incassare</div>${c.late ? `<div class="err"><b>${eur(c.late)}</b>scaduti</div>` : ''}</div>
+ ${xs.length ? `<div class="users slips"><table><thead><tr><th>Cognome e nome</th>${parts ? '<th>Periodo</th>' : ''}<th>Alla settimana</th><th>Rate pagate</th><th>Prossima rata</th><th>Telefono</th><th></th></tr></thead><tbody>${xs.map(e => `<tr><td>${pupilName(e)}</td>${parts ? `<td>${esc(e.name)}</td>` : ''}<td>${times(e.freq)}</td><td>${e.rates.filter(r => r.paid >= r.c).length} di ${e.rates.length}</td><td>${next(e)}</td><td>${esc(e.phone ?? '')}</td><td><button id="crs-e-${e.id}" data-a="crs-rates" data-id="${e.id}" aria-label="Rate di ${esc(e.who ?? 'persona eliminata')}">Rate</button></td></tr>`).join('')}</tbody></table></div>`
+    : `<div class="closed"><h3>Nessun iscritto</h3><p class="mut">${open ? 'Inizia con “Nuova iscrizione”.' : 'Le iscrizioni sono chiuse.'}</p></div>`}`;
+}
+// Iscrizione: chi, periodo, frequenza e pagamento. Le scelte senza prezzo non compaiono.
+async function openPupil(id) {
+  const { course } = await get('/api/courses/' + id);
+  D = { k: 'pupil', c: course, list: [], sel: -1, f: { person: null, name: '', phone: '', len: 0, freq: 0, n: 0 } };
+  tidyPupil(); show(); if (matchMedia('(pointer:fine)').matches) $('#v-name').focus();
+}
+/** Dopo ogni scelta: ciò che non è disponibile torna alla prima possibilità. */
+function tidyPupil() {
+  const f = D.f, ls = R.openLengths(D.c), l = ls.find(l => l.i === f.len) ?? ls[0]; D.l = l; if (!l) return;
+  f.len = l.i; const fs = D.c.freqs.filter(x => l.pr[x]); if (!fs.includes(f.freq)) f.freq = fs[0];
+  if (!l.pay[f.freq].includes(f.n)) f.n = l.pay[f.freq][0];
+  D.rates = R.courseRates(l, f.freq, f.n);
+}
+const pupilWho = () => { const p = D.f.person; return !p ? 'Se non c’è, aggiungila con il +.' : !p.card ? '<span class="err">È Frequentatore: i corsi sono riservati ai soci.</span> <button class="link" data-a="enrol-sell">Vendi tessera</button>'
+  : `Socio fino al ${itD(p.card)}${D.l && p.card < D.l.end ? '. <b>La tessera scade prima della fine del corso.</b>' : ''}`; };
+const dueNow = rs => rs.filter(r => r.due <= today()).reduce((s, r) => s + r.c, 0);
+function vPupil() {
+  const { c, f, l, rates } = D; if (!l) return `<h2 id="dt">${esc(c.name)}</h2><p style="margin:12px 0">Le iscrizioni a questo corso sono chiuse.</p>${close}`;
+  const ls = R.openLengths(c), fs = c.freqs.filter(x => l.pr[x]), sum = rates.reduce((s, r) => s + r.c, 0), late = sum < l.pr[f.freq], now = dueNow(rates), ok = f.person?.card ? '' : 'disabled', n = f.person?.card ? Math.min(f.person.credit, now) : 0;
+  const chips = (k, label, xs) => `<h3 id="v-${k}">${label}</h3><div class="chips" role="group" aria-labelledby="v-${k}">${xs.map(([v, t]) => `<button id="v-${k}-${v}" data-a="crs-pick" data-k="${k}" data-v="${v}" ${on(f[k] === v)}>${t}</button>`).join('')}</div>`;
+  return `<h2 id="dt">Iscrizione: ${esc(c.name)}</h2>
+  <div class="combo buyer"><label for="v-name">Socio</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="v-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="v-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="v-who" class="mut small">${pupilWho()}</p>
+  ${c.lengths.length > 1 ? chips('len', 'Periodo', ls.map(x => [x.i, esc(x.name)])) : ''}<p class="mut small when">Dal ${itD(l.start)} al ${itD(l.end)}</p>
+  ${chips('freq', 'Volte alla settimana', fs.map(x => [x, `${times(x)}, ${eur(l.pr[x])}`]))}
+  ${chips('n', 'Pagamento', l.pay[f.freq].map(x => [x, x === 1 ? 'Unico' : x + ' rate']))}
+  <div class="tot"><b>${eur(sum)}</b>${late ? ` invece di ${eur(l.pr[f.freq])}: il corso è già iniziato` : ''}${rates.length > 1 || late ? `<ol class="rlist">${rates.map((r, i) => `<li><span>${f.n === 1 ? 'Pagamento unico' : i + 1 + 'ª rata'}, ${r.due <= today() ? 'oggi' : 'entro il ' + itD(r.due)}${r.c < r.full ? `<small>Giorni che restano fino al ${itD(r.to)}, ${f.n === 1 ? 'prezzo intero' : 'rata intera'} ${eur(r.full)}</small>` : ''}</span><span>${eur(r.c)}</span></li>`).join('')}</ol>` : ', tutto all’iscrizione'}</div>
+  <div id="v-credit">${n > 0 ? `<button class="purse" id="v-purse" data-a="crs-ok" data-v="credit">${PURSE}<span>Iscrivi e paga con il conto, ${eur(n)}<small>Saldo ${eur(f.person.credit)}${n < now ? `, restano da pagare oggi ${eur(now - n)}` : ''}</small></span></button>` : ''}</div><p id="v-err" class="err" role="alert"></p>
+  <div class="row"><button class="main enrol-ok" id="v-pay" data-a="crs-ok" data-v="1" ${ok}>Iscrivi e incassa ${eur(now)}</button><button class="enrol-ok" id="v-later" data-a="crs-ok" data-v="" ${ok}>Iscrivi, paga dopo</button>${close}</div>`;
+}
+/** Le rate di un iscritto: si incassano una per volta. */
+function vRates() {
+  const e = D.e, purse = S.purse[e.person] ?? 0, who = esc(e.who ?? 'Persona eliminata'), sum = e.rates.reduce((s, r) => s + r.c, 0), got = e.rates.reduce((s, r) => s + r.paid, 0);
+  const row = (r, i) => {
+    const left = r.c - r.paid, b = (v, icon, n, t) => `<button id="rt-${v}-${r.id}" data-a="crs-pay" data-id="${r.id}" data-v="${v}" aria-label="${i + 1}ª rata: paga ${eur(n)}${t}" title="Paga ${eur(n)}${t}">${icon}<span>${eur(n)}</span></button>`;
+    return `<li><div><b>${i + 1}ª rata, ${eur(r.c)}</b><span class="${left > 0 && r.due < today() ? 'err' : 'mut'}">${left > 0 && r.due < today() ? 'Scaduta il' : 'Entro il'} ${itD(r.due)}</span></div><div class="fee">${left <= 0
+      ? `<button id="rt-off-${r.id}" data-a="crs-pay" data-id="${r.id}" data-v="off" aria-pressed="true" aria-label="${i + 1}ª rata pagata, segna come non pagata">Pagata</button>${r.credit ? `<span class="mut small">${r.credit < r.c ? eur(r.credit) + ' ' : ''}dal conto</span>` : ''}`
+      : b('cash', CASH, left, '') + (purse > 0 ? b('credit', PURSE, Math.min(purse, left), ' con il conto crediti') : '') + (r.paid ? `<button class="back" data-a="crs-pay" data-id="${r.id}" data-v="off" aria-label="Restituisci ${eur(r.paid)} già pagati">già ${eur(r.paid)} <span aria-hidden="true">×</span></button>` : '')}</div></li>`;
+  };
+  return `<h2 id="dt">${who}</h2><p>${esc(e.title)}${e.name === 'Corso intero' ? '' : ', ' + esc(e.name)}, ${times(e.freq)} a settimana<br>Dal ${itD(e.start)} al ${itD(e.end)}${e.phone ? `<br>Telefono <a href="tel:${esc(e.phone.replace(/[^\d+]/g, ''))}">${esc(e.phone)}</a>` : ''}</p>
+  ${e.who && !e.card ? '<p class="err" style="margin-top:8px">Oggi non ha una tessera valida.</p>' : ''}
+  <p class="tot" style="margin-top:12px"><b>${eur(got)}</b> pagati su ${eur(sum)}</p><ol class="rates-list">${e.rates.map(row).join('')}</ol>
+  <div class="row" style="margin-top:16px"><button class="main" data-a="x">Fatto</button><button class="danger" data-a="crs-quit">Annulla iscrizione</button></div>`;
+}
+function vQuit() {
+  const e = D.e, got = e.rates.reduce((s, r) => s + r.paid, 0), cr = e.rates.reduce((s, r) => s + r.credit, 0);
+  return `<h2 id="dt">Annullare l’iscrizione?</h2><p style="margin:10px 0 16px">${esc(e.who ?? 'Persona eliminata')}, ${esc(e.title)}.<br>Le rate non pagate non saranno più dovute.${got ? ` Finora ha pagato ${eur(got)}${cr ? `, di cui ${eur(cr)} con il conto crediti` : ''}: scegli se restituirli.` : ' Non c’è nulla da restituire.'}${cr && !e.person ? ' Il credito non può tornare sul conto, perché la persona è stata eliminata.' : ''}</p>
+  <div class="row">${got ? `<button class="danger" data-a="crs-quit-ok" data-v="1">Annulla e restituisci ${eur(got)}</button><button class="danger" data-a="crs-quit-ok" data-v="">Annulla senza restituire</button>` : '<button class="danger" data-a="crs-quit-ok" data-v="">Annulla l’iscrizione</button>'}<button data-a="crs-quit-no">Tieni l’iscrizione</button></div>`;
 }
 const coId = (id, k) => `co-${id}-${k}`;
 function vCompanies() {
@@ -507,7 +579,7 @@ function vCreditSet() {
 }
 /** Che cos'è un movimento: ricarica, pagamento o restituzione, e per che cosa. */
 const moveText = k => k.kind === 'ricarica' ? `Ricarica<br><span class="mut small">${eur(k.paid)} pagati${k.bonus ? ` + ${eur(k.bonus)} di sconto (${pctText(k.pct)})` : ''}</span>`
-  : `${k.kind === 'uso' ? 'Pagamento' : 'Restituzione'}<br><span class="mut small">${k.enrol ? 'Iscrizione: ' + esc(k.activity) : k.sale ? 'Proshop' : `${cn(k.court)}, ${itD(k.date)} ore ${hm(k.start)}`}</span>`;
+  : `${k.kind === 'uso' ? 'Pagamento' : 'Restituzione'}<br><span class="mut small">${k.enrol ? 'Iscrizione: ' + esc(k.activity) : k.rate ? 'Corso: ' + esc(k.course) : k.sale ? 'Proshop' : `${cn(k.court)}, ${itD(k.date)} ore ${hm(k.start)}`}</span>`;
 function vCredits() {
   const { credits: xs, creditTotal: n } = S, q = U.credit.trim(), slips = xs.some(k => k.todo || k.doc);
   return `<div class="bar"><h2>Conto crediti</h2><input class="find" id="rfind" type="search" placeholder="Cerca una persona" aria-label="Cerca i movimenti di una persona" value="${esc(U.credit)}"><button class="main" id="topup" data-a="topup">Nuova ricarica</button></div>
@@ -586,7 +658,7 @@ function showCf() {
 let placeN = 0, placeT;
 const isLes = () => D?.k === 'form' && D.f.type === 'lezione';
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ det: '#pl-' + D.at, form: isLes() ? '#l-' + D.at : '#f-name', series: '#g-name', sell: '#s-name', enrol: '#e-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name' }[D.k]);
+const box = () => $({ det: '#pl-' + D.at, form: isLes() ? '#l-' + D.at : '#f-name', series: '#g-name', sell: '#s-name', enrol: '#e-name', pupil: '#v-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name' }[D.k]);
 /** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l || !i) return;
@@ -618,7 +690,7 @@ function chooseBooker(p) {
   if (D.k === 'user') {
     const u = D.u; D.f.name = p.surname + ' ' + p.name;
     Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
-  } else if (['till', 'topup', 'enrol'].includes(D.k)) { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
+  } else if (['till', 'topup', 'enrol', 'pupil'].includes(D.k)) { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
   else if (D.k === 'sell') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
   else Object.assign(isLes() ? D.f.ls[D.at] : D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
   D.list = []; D.sel = -1;
@@ -733,6 +805,8 @@ function vDlg() {
   <div class="row"><button class="main" data-a="save" ${k.dates.length ? '' : 'disabled'}>${f.id ? 'Salva' : k.dates.length > 1 ? `Prenota ${k.dates.length} date` : 'Prenota'}</button>${close}</div>`;
   }
   if (D.k === 'course') return vCourse();
+  if (D.k === 'pupil') return vPupil();
+  if (D.k === 'rates') return D.quit ? vQuit() : vRates();
   if (D.k === 'series') return D.rows ? vSeriesList() : vSeries();
   if (D.k === 'det') {
     const b = cur(); if (!b) return null;
@@ -984,7 +1058,7 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { if (D) hide(); U.tab = e.v; U.act = 0; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'acts', 'shop', 'credit', 'docs'].includes(U.tab) || ['bal', 'users', 'cards', 'acts', 'co', 'art', 'courses'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
+  async tab(e) { if (D) hide(); U.tab = e.v; U.act = U.course = 0; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'acts', 'courses', 'shop', 'credit', 'docs'].includes(U.tab) || ['bal', 'users', 'cards', 'acts', 'co', 'art', 'courses'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
   async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['bal', 'users', 'cards', 'acts', 'co', 'art', 'courses'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
   'conf-menu'() { U.menu = true; draw(); scrollTo(0, 0); $('#sec-' + conf()).focus({ preventScroll: true }); },
   filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
@@ -1207,7 +1281,41 @@ const ACT = {
     const d = D; try { await post(`/api/activities/${d.t.id}/delete`); } catch (e) { if (D === d && $('#yerr')) { $('#yerr').textContent = e.message; return; } throw e; }
     hide(); await refresh(); toast('Attività eliminata.');
   },
-  'course-new'() { D = { k: 'course', t: { name: '', sport: 'tennis', start: '', end: '', freqs: [1], lengths: [newLength({ name: 'Corso intero', start: '', end: '' })] } }; show(); },
+  async 'to-courses'() { U.tab = 'conf'; U.conf = 'courses'; U.menu = false; await refresh(); },
+  async crs(e) { U.course = +e.id; await refresh(); scrollTo(0, 0); $('#crs-back')?.focus({ preventScroll: true }); },
+  async 'crs-back'() { U.course = 0; await refresh(); },
+  'crs-new': e => openPupil(+e.id),
+  'crs-pick'(e) { D.f[e.k] = +e.v; tidyPupil(); show(); },
+  /** v = 1 incassa ciò che scade oggi, credit paga con il conto, vuoto si paga dopo. */
+  async 'crs-ok'(e) {
+    const d = D, { c, l, f, rates } = d; $('#v-err').textContent = '';
+    let r; try { r = await post('/api/course-enrolments', { course: c.id, person: f.person.id, len: l.i, start: l.start, freq: f.freq, n: f.n, rates, pay: !!e.v, credit: e.v === 'credit' }); }
+    catch (x) {
+      // Corso o tessera cambiati nel frattempo, o passata la mezzanotte: si mostrano quelli di adesso.
+      if (x.status === 409) {
+        const [y, p] = await Promise.all([get('/api/courses/' + c.id), get('/api/people/' + f.person.id)].map(q => q.catch(() => null)));
+        if (D === d) { if (y) d.c = y.course; if (p) f.person = p.person; tidyPupil(); show(); }
+      }
+      if (D !== d || !$('#v-err')) throw x;
+      $('#v-err').textContent = x.message; return;
+    }
+    const got = r.enrolment.rates.reduce((s, x) => s + x.paid, 0);
+    if (D === d) hide();
+    toast(`${f.name} è tra gli iscritti.` + (got ? e.v === 'credit' ? ` ${eur(got)} pagati con il conto crediti.` : ` Incassati ${eur(got)}.` : ''));
+    if (U.tab === 'courses') U.course = c.id;
+    await refresh(); if (!D) $('#crs-new')?.focus();
+  },
+  async 'crs-rates'(e) { const { enrolment } = await get('/api/course-enrolments/' + e.id); D = { k: 'rates', e: enrolment }; show(); },
+  /** v = cash incassa, credit usa il conto, off segna la rata come non pagata. */
+  async 'crs-pay'(e) {
+    const d = D, r = await post(`/api/course-enrolments/${d.e.id}/pay`, { rate: +e.id, paid: e.v !== 'off', credit: e.v === 'credit' }), was = d.e.rates.find(x => x.id === +e.id), now = r.enrolment.rates.find(x => x.id === +e.id);
+    d.e = r.enrolment; await refresh(); if (D === d) { show(); $(`#rt-${now.paid < now.c ? 'cash' : 'off'}-${e.id}`)?.focus(); }
+    toast(e.v !== 'off' ? `${e.v === 'credit' ? 'Pagati con il conto crediti' : 'Incassati'} ${eur(now.paid - was.paid)}.` : 'Rata segnata come non pagata.' + backText(r));
+  },
+  'crs-quit'() { D.quit = true; show(); },
+  'crs-quit-no'() { D.quit = false; show(); },
+  async 'crs-quit-ok'(e) { const r = await post(`/api/course-enrolments/${D.e.id}/cancel`, { refund: !!e.v }); hide(); await refresh(); toast('Iscrizione annullata.' + backText(r)); },
+  'course-new'() { D = { k: 'course', t: { name: '', active: true, sport: 'tennis', start: '', end: '', freqs: [1], lengths: [newLength({ name: 'Corso intero', start: '', end: '' })] } }; show(); },
   course(e) { const c = S.courses.find(c => c.id === +e.id); D = { k: 'course', title: c.name, t: fromCourse(c) }; show(); },
   'course-freq'(e) { const t = D.t, n = +e.v; t.freqs = t.freqs.includes(n) ? t.freqs.filter(f => f !== n) : [...t.freqs, n].sort(); show(); },
   /** Toccare di nuovo lo stesso numero di periodi rifà le date in parti uguali. Prezzi e rate già scritti restano. */
@@ -1230,7 +1338,8 @@ const ACT = {
   },
   async 'course-del'() {
     if (!D.sure) { D.sure = true; show(); return; }
-    await post(`/api/courses/${D.t.id}/delete`); hide(); await refresh(); toast('Corso eliminato.');
+    const d = D; try { await post(`/api/courses/${d.t.id}/delete`); } catch (e) { if (D === d && $('#herr')) { $('#herr').textContent = e.message; return; } throw e; }
+    hide(); await refresh(); toast('Corso eliminato.');
   },
   'coach-new'() { D = { k: 'coach', t: { surname: '', name: '', sports: [] } }; show(); },
   coach(e) { const k = S.coaches.find(k => k.id === +e.id); D = { k: 'coach', title: k.surname + ' ' + k.name, t: structuredClone(k) }; show(); },
@@ -1461,7 +1570,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'article', 'coach', 'enrol', 'activity', 'course'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'article', 'coach', 'enrol', 'activity', 'course', 'pupil'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 // Esc nell'inserimento veloce e nella vendita torna alla prenotazione, senza perderla.
@@ -1504,6 +1613,7 @@ document.addEventListener('input', e => {
   if (['t-name', 't-price', 't-expires'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'b-name') { listAt('who'); D.f.name = t.value; D.f.person = null; D.credit = false; D.sel = -1; $('#b-who').textContent = buyerText(null); $('#t-how').innerHTML = ''; $('#s-ok').textContent = shopText(); searchBooker(); }
   if (t.id === 'r-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; showTop(); searchBooker(); }
+  if (t.id === 'v-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; $('#v-who').innerHTML = pupilWho(); $('#v-credit').innerHTML = ''; $('#v-err').textContent = ''; for (const b of dlg.querySelectorAll('.enrol-ok')) b.disabled = true; searchBooker(); }
   if (t.id === 'e-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; $('#e-who').innerHTML = enrolWho(); $('#e-credit').innerHTML = ''; $('#eerr').textContent = ''; for (const b of dlg.querySelectorAll('.enrol-ok')) b.disabled = true; searchBooker(); }
   if (['y-name', 'y-price', 'y-start', 'y-end'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'r-amount') { D.amount = t.value; showTop(); }
@@ -1539,7 +1649,7 @@ dlg.addEventListener('keydown', e => {
 dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list, .pl [data-a=quick]')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if ((e.target.id === 'f-name' && D?.k === 'form' || isLes() && e.target.dataset.ls || e.target.id === 'g-name' && D?.k === 'series' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'e-name' && D?.k === 'enrol' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || isLes() && e.target.dataset.ls || e.target.id === 'g-name' && D?.k === 'series' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'e-name' && D?.k === 'enrol' || e.target.id === 'v-name' && D?.k === 'pupil' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
@@ -1548,6 +1658,7 @@ document.addEventListener('change', e => {
   else if (id === 'u-role') { D.u.role = t.value; D.list = []; show(); }
   else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }
   else if (id === 'y-members' || id === 'y-active') D.t[id.slice(2)] = t.value === 'true';
+  else if (id === 'h-active') D.t.active = t.value === 'true';
   else if (id === 'h-sport') D.t.sport = t.value;
   else if (id === 'h-start' || id === 'h-end') { D.t[id.slice(2)] = t.value; tidyCourse(); syncCourse(); }
   else if (D?.k === 'course' && t.type === 'date') { const { l, k, n, j } = t.dataset, x = D.t.lengths[l]; if (n) x.due[n][j] = t.value; else { x[k] = t.value; tidyDue(x); syncCourse(); } }

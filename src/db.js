@@ -351,6 +351,39 @@ CREATE TABLE IF NOT EXISTS courses (
   lengths jsonb NOT NULL,
   CHECK (end_date > start_date)
 );
+`, `
+-- Iscrizioni ai corsi. Periodo, frequenza e rate sono quelli del giorno dell'iscrizione, anche se poi il corso cambia.
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true; -- iscrizioni aperte
+CREATE TABLE IF NOT EXISTS course_enrolments (
+  id serial PRIMARY KEY,
+  course_id int NOT NULL REFERENCES courses,
+  person_id int REFERENCES people ON DELETE SET NULL,
+  name text NOT NULL, -- corso intero o nome del periodo
+  start_date date NOT NULL,
+  end_date date NOT NULL,
+  freq int NOT NULL, -- volte alla settimana
+  st text NOT NULL DEFAULT 'ok' CHECK (st IN ('ok','annullata')),
+  user_id int NOT NULL REFERENCES users,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  -- Due periodi diversi dello stesso corso sì, due volte lo stesso no.
+  CONSTRAINT course_once EXCLUDE USING gist (course_id WITH =, person_id WITH =, daterange(start_date, end_date, '[]') WITH &&) WHERE (st = 'ok')
+);
+CREATE INDEX IF NOT EXISTS course_enrolments_person ON course_enrolments (person_id) WHERE person_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS course_rates (
+  id serial PRIMARY KEY,
+  enrolment_id int NOT NULL REFERENCES course_enrolments,
+  due date NOT NULL,
+  amount int NOT NULL CHECK (amount >= 0)
+);
+CREATE INDEX IF NOT EXISTS course_rates_enrolment ON course_rates (enrolment_id);
+-- Ogni incasso, e ogni uso del credito, può riguardare anche la rata di un corso. I corsi sono solo per i soci: niente scontrino.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS rate_id int REFERENCES course_rates, DROP CONSTRAINT IF EXISTS one_reason;
+ALTER TABLE payments ADD CONSTRAINT one_reason CHECK (num_nonnulls(booking_id, membership_id, sale_id, credit_id, enrolment_id, rate_id) = 1);
+CREATE INDEX IF NOT EXISTS payments_rate ON payments (rate_id) WHERE rate_id IS NOT NULL;
+ALTER TABLE credit_moves ADD COLUMN IF NOT EXISTS rate_id int REFERENCES course_rates, DROP CONSTRAINT IF EXISTS credit_moves_reason;
+ALTER TABLE credit_moves ADD CONSTRAINT credit_moves_reason CHECK (CASE kind WHEN 'ricarica' THEN company IS NOT NULL AND num_nonnulls(booking_id, sale_id, enrolment_id, rate_id) = 0
+  ELSE paid = 0 AND bonus = 0 AND num_nonnulls(booking_id, sale_id, enrolment_id, rate_id) = 1 AND num_nonnulls(booking_id, player) <> 1 AND (amount < 0) = (kind = 'uso') AND amount <> 0 END);
+CREATE INDEX IF NOT EXISTS credit_moves_rate ON credit_moves (rate_id) WHERE rate_id IS NOT NULL;
 `];
 
 export function connect(url) {

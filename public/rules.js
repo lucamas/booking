@@ -166,7 +166,7 @@ export const canEnrol = a => a.active && !isOver(a);
 
 // ---------- bilancio ----------
 /** Voci dei ricavi, nell'ordine in cui si leggono. */
-export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', attivita: 'Attività sociali', ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
+export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', attivita: 'Attività sociali', corsi: 'Corsi', ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
 
 // ---------- scontrini ----------
 /** Ciò che finisce sullo scontrino. Ogni voce ha un reparto del registratore. */
@@ -305,5 +305,16 @@ export function checkCourse(q) {
     }
     lengths.push({ ...x, pr, pay, due });
   }
-  return { course: { name, sport: q.sport, start: q.start, end: q.end, freqs, lengths } };
+  return { course: { name, active: q.active !== false, sport: q.sport, start: q.start, end: q.end, freqs, lengths } };
+}
+/** Durate a cui ci si può ancora iscrivere: con un prezzo e non finite. L'indice è quello in lengths. */
+export const openLengths = (c, on = today()) => !c.active ? [] : c.lengths.map((l, i) => ({ ...l, i })).filter(l => coursePrices(l).length && l.end >= on);
+/** Rate di chi si iscrive il giorno on: [{due, c}]. La prima si paga subito.
+ *  Ogni rata copre i giorni fino alla scadenza di quella dopo, l'ultima fino alla fine. A corso iniziato le rate dei giorni già passati non si pagano,
+ *  e di quella in corso si paga la parte dei giorni che restano, oggi compreso, arrotondata all'euro per eccesso: ha anche full (la rata intera) e to (l'ultimo giorno coperto). */
+export function courseRates(l, freq, n, on = today()) {
+  const from = split(l.pr[freq], n).map((c, i) => ({ c, due: i ? l.due[n][i - 1] : l.start, at: i && l.due[n][i - 1] > l.start ? l.due[n][i - 1] : l.start }));
+  if (on <= l.start) return from.map(({ c, due }, i) => ({ due: i && due > on ? due : on, c }));
+  const now = from.findLast(r => r.at <= on).at, next = from.find(r => r.at > on)?.at, to = next ? add(next, -1) : l.end, part = daysIn(on, to) / daysIn(now, to);
+  return from.filter(r => r.at >= now).map(({ c, due, at }) => at > on ? { due, c } : { due: on, c: Math.min(c, Math.ceil(Math.round(c * part) / 100) * 100), full: c, to });
 }

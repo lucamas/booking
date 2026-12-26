@@ -1159,7 +1159,7 @@ test('attività sociali: scontrino al frequentatore, annullo se si restituisce',
 
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
-  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id, DROP COLUMN enrolment_id, DROP COLUMN receipt_id, DROP COLUMN fisc; DROP TABLE receipts, enrolments, activities, credit_moves, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
+  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id, DROP COLUMN enrolment_id, DROP COLUMN rate_id, DROP COLUMN receipt_id, DROP COLUMN fisc; DROP TABLE receipts, enrolments, activities, credit_moves, course_rates, course_enrolments, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);
@@ -1192,4 +1192,66 @@ test('corsi: configurazione del gestore', async () => {
   assert.deepEqual((await desk('/api/courses')).courses.map(x => x.name), ['Adulti']);
   assert.equal((await desk(`/api/courses/${a.id}/delete`, {})).status, 403); assert.equal((await boss(`/api/courses/${a.id}/delete`, {})).status, 200);
   assert.equal((await boss('/api/courses/' + a.id, course())).status, 404); assert.deepEqual((await desk('/api/courses')).courses, []);
+});
+
+test('corsi: rate di chi si iscrive a corso iniziato', () => {
+  const l = { start: '2026-10-01', end: '2027-01-28', pr: { 1: 40000 }, due: { 2: ['2026-12-01'], 4: ['2026-10-31', '2026-11-30', '2026-12-30'] } }, on = (d, n = 4) => R.courseRates(l, 1, n, d).map(r => [r.due, r.c]);
+  const all = d => [[d, 10000], ['2026-10-31', 10000], ['2026-11-30', 10000], ['2026-12-30', 10000]];
+  assert.deepEqual(on('2026-09-10'), all('2026-09-10')); assert.deepEqual(on('2026-10-01'), all('2026-10-01'), 'il primo giorno si paga tutto');
+  assert.deepEqual(on('2026-10-16'), [['2026-10-16', 5000], ...all().slice(1)]);
+  assert.deepEqual(on('2026-10-31'), all().slice(1), 'il giorno della scadenza inizia la rata dopo');
+  assert.deepEqual(on('2026-12-10'), [['2026-12-10', 6700], ['2026-12-30', 10000]], 'arrotondata per eccesso');
+  assert.deepEqual(on('2027-01-28'), [['2027-01-28', 400]]); assert.deepEqual(on('2026-11-30', 1), [['2026-11-30', 20000]]);
+  // Scadenze prima dell'inizio: a corso iniziato valgono come se fossero del primo giorno.
+  const early = { ...l, due: { 2: ['2026-09-15'] } }; assert.deepEqual(R.courseRates(early, 1, 2, '2026-09-20').map(r => [r.due, r.c]), [['2026-09-20', 20000], ['2026-09-20', 20000]]);
+  assert.deepEqual(R.courseRates(early, 1, 2, '2026-11-30').map(r => r.c), [10000, 10000]);
+  assert.deepEqual(R.courseRates({ ...l, due: { 2: [l.start] } }, 1, 2, '2026-09-20').map(r => r.due), ['2026-09-20', l.start]);
+  assert.equal(R.courseRates({ ...l, pr: { 1: 50 } }, 1, 1, '2026-12-01')[0].c, 50, 'mai più della rata');
+});
+
+test('corsi: iscrizioni dei soci e rate', async () => {
+  const t = R.today(), at = n => R.add(t, n), mk = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Corsista', name })).person, socio = await mk('Socio'), altro = await mk('Altro');
+  const { type } = await boss('/api/card-types', { name: 'Corsi', price: 0, expires: at(30) });
+  assert.equal((await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 0, end: type.expires })).status, 200);
+  // Iniziato 100 giorni fa: la prima rata è passata, la seconda è in corso. Il primo periodo è finito.
+  const base = { name: 'Scuola', sport: 'tennis', start: at(-100), end: at(100), freqs: [1, 2], lengths: [{ pr: { 1: 40001, 2: 70000 }, pay: { 1: [1, 4], 2: [1] }, due: { 4: [at(-50), at(10), at(60)] } },
+    { name: 'Primo', start: at(-100), end: at(-1), pr: { 1: 20000 }, pay: { 1: [1] } }, { name: 'Secondo', start: t, end: at(100), pr: { 1: 22000 }, pay: { 1: [1] } }] };
+  const { course: c } = await boss('/api/courses', base); assert.deepEqual(R.openLengths(c).map(l => l.i), [0, 2]);
+  const cash = async () => (await state(t, t)).cash[t] ?? {}, z = await cash(), delta = async () => { const n = await cash(); return [(n.soci ?? 0) - (z.soci ?? 0), (n.fiscale ?? 0) - (z.fiscale ?? 0)]; }, saldo = async () => (await desk('/api/people/' + socio.id)).person.credit;
+  const enrol = (o = {}) => { const { len = 0, freq = 1, n = 1 } = o, l = c.lengths[len]; return desk('/api/course-enrolments', { course: c.id, person: socio.id, len, start: l.start, freq, n, rates: l.pay[freq]?.includes(n) ? R.courseRates(l, freq, n) : [], ...o }); };
+  assert.equal((await marco('/api/course-enrolments', {})).status, 403);
+  assert.match((await enrol({ person: altro.id })).error, /riservati ai soci/);
+  for (const o of [{ len: 1 }, { freq: 2, n: 4 }, { len: 2, freq: 2 }, { freq: 3 }, { rates: [{ due: t, c: 1 }] }, { start: t }, { credit: true, pay: true }]) assert.equal((await enrol(o)).status, 409, JSON.stringify(o));
+  const see = async () => { const { course: x, pupils } = await desk('/api/courses/' + c.id); return [x.n, x.cash, x.due, x.late, pupils.length]; }; assert.deepEqual(await see(), [0, 0, 0, 0, 0]);
+
+  // Due invii insieme iscrivono una volta. Della rata in corso, di 60 giorni, si pagano i 10 che restano.
+  const two = await Promise.all([1, 2].map(() => enrol({ n: 4, pay: true }))); assert.deepEqual(two.map(r => r.status).sort(), [200, 409]);
+  let e = two.find(r => r.status === 200).enrolment; assert.deepEqual(e.rates.map(r => [r.due, r.c, r.paid]), [[t, 1700, 1700], [at(10), 10000, 0], [at(60), 10000, 0]]);
+  assert.deepEqual(await delta(), [1700, 0]); assert.deepEqual(await see(), [1, 1700, 20000, 0, 1]);
+  assert.equal((await enrol({ len: 2 })).status, 409, 'periodo che si sovrappone');
+  assert.equal((await desk('/api/balance?date=' + t)).rows.corsi.soci, 1700);
+
+  const pay = (i, o) => desk(`/api/course-enrolments/${e.id}/pay`, { rate: e.rates[i].id, paid: true, ...o }), paid = r => r.enrolment.rates.map(x => [x.paid, x.credit]);
+  assert.equal((await pay(0, { rate: 0 })).status, 404); assert.equal((await pay(1, { credit: true })).status, 409);
+  // Il credito non basta: il resto in denaro. Togliendo la rata ognuno torna da dove veniva.
+  await desk('/api/credits', { key: crypto.randomUUID(), person: socio.id, paid: 3000, bonus: 0 });
+  assert.deepEqual(paid(await pay(1, { credit: true }))[1], [3000, 3000]); assert.equal(await saldo(), 0);
+  assert.equal((await desk('/api/credits/search', { q: 'Corsista Socio' })).credits[0].course, 'Scuola');
+  await Promise.all([1, 2].map(() => pay(1))); assert.deepEqual(await delta(), [1700 + 3000 + 7000, 0]);
+  const off = await pay(1, { paid: false }); assert.deepEqual([off.back, off.credit, off.lost, await saldo()], [7000, 3000, 0, 3000]); assert.deepEqual(await delta(), [4700, 0]);
+
+  // Rate scadute. Il corso cambia ma chi è iscritto no.
+  await pool.query('UPDATE course_rates SET due = $2 WHERE id = $1', [e.rates[1].id, at(-1)]); assert.equal((await see())[3], 10000);
+  const late = async () => (await desk('/api/courses')).late.filter(r => r.enrolment === e.id); assert.deepEqual((await late()).map(r => [r.left, r.title, r.who]), [[10000, 'Scuola', 'Corsista Socio']]);
+  assert.equal((await boss('/api/courses/' + c.id, { ...base, active: false })).course.active, false); assert.equal((await enrol({ len: 2 })).status, 409, 'iscrizioni chiuse');
+  assert.equal((await boss(`/api/courses/${c.id}/delete`, {})).status, 409); assert.equal((await see())[2], 20000);
+
+  // Ritiro senza restituire: resta l'incasso e non si deve più nulla. Poi ci si può iscrivere di nuovo, e annullare restituendo.
+  assert.equal((await desk(`/api/course-enrolments/${e.id}/cancel`, {})).status, 400);
+  assert.deepEqual((({ back, credit }) => [back, credit])(await desk(`/api/course-enrolments/${e.id}/cancel`, { refund: false })), [0, 0]); assert.deepEqual(await see(), [0, 1700, 0, 0, 0]); assert.deepEqual(await late(), []);
+  assert.equal((await pay(2)).status, 409); await boss('/api/courses/' + c.id, base);
+  e = (await enrol({ len: 2, pay: true, credit: true })).enrolment; assert.deepEqual([e.name, e.rates[0].paid], ['Secondo', 3000]); await pay(0); assert.deepEqual(await delta(), [4700 + 19000, 0]);
+  assert.deepEqual((({ back, credit, lost }) => [back, credit, lost])(await desk(`/api/course-enrolments/${e.id}/cancel`, { refund: true })), [19000, 3000, 0]); assert.equal(await saldo(), 3000); assert.deepEqual(await delta(), [4700, 0]);
+  e = (await enrol({ len: 2, pay: true, credit: true })).enrolment; const { person: now } = await desk('/api/people/' + socio.id); await desk(`/api/people/${socio.id}/delete`, { rev: now.rev });
+  assert.equal((await desk(`/api/course-enrolments/${e.id}/cancel`, { refund: true })).lost, 3000);
 });
