@@ -359,11 +359,13 @@ async function seatLines(c, cfg, b, sums) {
 
 // ---------- attività sociali ----------
 const ACTIVITY = 'a.id, a.name, a.start_date AS start, a.end_date AS "end", a.price, a.members, a.active';
-/** Con quanti sono iscritti (n), quanto hanno pagato (cash) e quanto manca (due). */
+/** Quanto è stato pagato con il credito per l'iscrizione e. */
+const ENROL_CREDIT = '(SELECT coalesce(-sum(amount), 0) FROM credit_moves k WHERE k.enrolment_id = e.id)';
+const ENROL_PAID = `((SELECT coalesce(sum(amount), 0) FROM payments y WHERE y.enrolment_id = e.id) + ${ENROL_CREDIT})`;
+/** Con quanti sono iscritti (n), quanto hanno pagato in tutto (cash) e quanto manca (due). */
 const ACTIVITIES = `SELECT ${ACTIVITY}, count(e.id) AS n, coalesce(sum(y.paid), 0)::int AS cash, coalesce(sum(e.price - y.paid), 0)::int AS due FROM activities a
-  LEFT JOIN enrolments e ON e.activity_id = a.id AND e.st = 'ok' LEFT JOIN LATERAL (SELECT coalesce(sum(amount), 0) AS paid FROM payments WHERE enrolment_id = e.id) y ON true`;
-const ENROL = `e.id, e.activity_id AS activity, e.person_id AS person, e.price, e.st, e.created_at AS at,
-  (SELECT coalesce(sum(amount), 0) FROM payments y WHERE y.enrolment_id = e.id) AS paid, ${DOC('enrolment_id', 'e.id')}`;
+  LEFT JOIN enrolments e ON e.activity_id = a.id AND e.st = 'ok' LEFT JOIN LATERAL (SELECT ${ENROL_PAID} AS paid) y ON true`;
+const ENROL = `e.id, e.activity_id AS activity, e.person_id AS person, e.price, e.st, e.created_at AS at, ${ENROL_PAID} AS paid, ${ENROL_CREDIT} AS credit, ${DOC('enrolment_id', 'e.id')}`;
 function readActivity(q) {
   const a = { name: text(oneLine(q.name), 60, 'Scrivi il nome dell’attività.'), start: q.start ? date(q.start) : null, end: q.end ? date(q.end) : null, price: int(q.price, 0, 1e6, 'Costo'), members: q.members === true, active: q.active !== false };
   if (a.end && !a.start) throw bad('Scegli anche la data di inizio.');
@@ -381,14 +383,27 @@ async function lockEnrol(c, id) {
   if (e.st !== 'ok') throw new Fail(409, 'Questa iscrizione è già stata annullata.');
   return e;
 }
-/** Come le ricariche: azienda dei soci se chi paga è socio oggi, altrimenti fiscale. */
-async function payEnrol(c, me, e, how) {
+/**
+ * Incassa ciò che manca. In denaro, come le ricariche: azienda dei soci se chi paga è socio oggi, altrimenti fiscale.
+ * Con il credito si paga fin dove basta: il resto rimane da pagare.
+ */
+async function payEnrol(c, me, e, how, credit) {
+  const left = e.price - e.paid;
+  if (credit) {
+    const n = e.person ? Math.min(left, (await lockPurse(c, [e.person]))[e.person] ?? 0) : 0;
+    if (n <= 0) throw new Fail(409, 'Sul conto non c’è credito da usare per questa iscrizione.');
+    return moveCredit(c, me, e.person, -n, { enrol: e.id });
+  }
   const company = R.catOn(await cardsOf(c, e.person), R.today()) === 'socio' ? 'soci' : 'fiscale';
-  await c.query('INSERT INTO payments (enrolment_id, amount, user_id, company, method, fisc) VALUES ($1,$2,$3,$4,$5,$6)', [e.id, e.price, me.id, company, how, company === 'fiscale' && (await config(c)).doc.on]);
+  await c.query('INSERT INTO payments (enrolment_id, amount, user_id, company, method, fisc) VALUES ($1,$2,$3,$4,$5,$6)', [e.id, left, me.id, company, how, company === 'fiscale' && (await config(c)).doc.on]);
 }
-/** Restituisce tutto, dall'azienda che aveva incassato e nello stesso modo. */
-const refundEnrol = (c, me, e) => c.query(`INSERT INTO payments (enrolment_id, amount, user_id, company, method, fisc)
-  SELECT enrolment_id, -sum(amount), $2, company, method, fisc FROM payments WHERE enrolment_id = $1 GROUP BY enrolment_id, company, method, fisc HAVING sum(amount) <> 0`, [e.id, me.id]);
+/** Restituisce tutto: il credito sul conto, il denaro dall'azienda che l'aveva incassato e nello stesso modo. Dice quanto credito va perso perché la persona è stata eliminata. */
+async function refundEnrol(c, me, e) {
+  if (e.credit) await moveCredit(c, me, e.person, e.credit, { enrol: e.id });
+  await c.query(`INSERT INTO payments (enrolment_id, amount, user_id, company, method, fisc)
+    SELECT enrolment_id, -sum(amount), $2, company, method, fisc FROM payments WHERE enrolment_id = $1 GROUP BY enrolment_id, company, method, fisc HAVING sum(amount) <> 0`, [e.id, me.id]);
+  return e.person ? 0 : e.credit;
+}
 const enrolNow = async (c, id) => (await c.query(`SELECT ${ENROL} FROM enrolments e WHERE e.id = $1`, [id])).rows[0];
 
 // ---------- vendite del Proshop ----------
@@ -397,7 +412,7 @@ const paySale = (c, me, s, amount, how, fisc) => amount && c.query('INSERT INTO 
 const logSale = (c, me, action, s) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { sale: s.id, person: s.person }]);
 
 // ---------- conto crediti ----------
-const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.company, k.at, k.booking_id AS booking, k.sale_id AS sale, ${DOC('credit_id', 'k.id')}`;
+const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.company, k.at, k.booking_id AS booking, k.sale_id AS sale, k.enrolment_id AS enrol, ${DOC('credit_id', 'k.id')}`;
 /** Saldo delle persone indicate, che restano bloccate fino alla fine: due pagamenti insieme non possono spendere lo stesso credito. */
 async function lockPurse(c, ids) {
   await c.query('SELECT id FROM people WHERE id = ANY ($1) ORDER BY id FOR UPDATE', [ids]);
@@ -407,9 +422,9 @@ const purseOf = async (c, ids) => Object.fromEntries((await c.query('SELECT pers
 /** Chi paga i posti indicati, se è in anagrafica. */
 const payers = (b, seats) => seats.map(i => R.payer(b, i).person).filter(Boolean);
 /** Movimento in uscita (amount negativo) o restituzione, per un posto di una prenotazione o una vendita del Proshop. */
-const moveCredit = (c, me, person, amount, { booking = null, player = null, sale = null }) => c.query(
-  'INSERT INTO credit_moves (key, person_id, kind, amount, booking_id, player, sale_id, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-  [randomUUID(), person, amount < 0 ? 'uso' : 'storno', amount, booking, player, sale, me.id]);
+const moveCredit = (c, me, person, amount, { booking = null, player = null, sale = null, enrol = null }) => c.query(
+  'INSERT INTO credit_moves (key, person_id, kind, amount, booking_id, player, sale_id, enrolment_id, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+  [randomUUID(), person, amount < 0 ? 'uso' : 'storno', amount, booking, player, sale, enrol, me.id]);
 /** Rimette il credito speso per il posto i sul conto da cui era uscito, anche se il posto ha cambiato nome. Restituisce quanto va perso perché la persona è stata eliminata. */
 async function creditBack(c, me, b, i, amount) {
   let lost = 0;
@@ -871,7 +886,7 @@ export const routes = {
     await logActivity(c, me, 'attività eliminata', old, null);
     return {};
   })],
-  // pay = incassa subito, altrimenti la quota resta da pagare.
+  // pay = si paga subito, in denaro o con il credito (credit). Altrimenti la quota resta da pagare.
   'POST /api/enrolments': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     const how = readHow(q.how);
     // La persona resta bloccata fino alla fine: due invii insieme non la iscrivono due volte.
@@ -885,24 +900,24 @@ export const routes = {
     // Chi ha visto un altro costo deve ricontrollare prima di incassare.
     if (q.price !== a.price) throw new Fail(409, 'Il costo di questa attività è appena cambiato: ricontrolla e riprova.');
     const e = (await c.query('INSERT INTO enrolments (activity_id, person_id, price, user_id) VALUES ($1,$2,$3,$4) RETURNING id, activity_id AS activity, person_id AS person, price', [a.id, p.id, a.price, me.id])).rows[0];
-    if (q.pay === true && e.price) await payEnrol(c, me, e, how);
+    if (q.pay === true && e.price) await payEnrol(c, me, { ...e, paid: 0 }, how, q.credit === true);
     await logEnrol(c, me, 'iscrizione', e);
     return { enrolment: await enrolNow(c, e.id) };
   })],
   'POST /api/enrolments/:id/pay': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const e = await lockEnrol(c, id), how = readHow(q.how), yes = q.paid === true;
-    if (yes === e.paid > 0 || !e.price) return { enrolment: e };
-    if (yes) await payEnrol(c, me, e, how); else await refundEnrol(c, me, e);
-    await logEnrol(c, me, yes ? 'iscrizione pagata' : 'iscrizione non pagata', e);
-    return { enrolment: await enrolNow(c, e.id) };
+    if (yes ? e.paid >= e.price : !e.paid) return { enrolment: e, lost: 0 };
+    const lost = yes ? (await payEnrol(c, me, e, how, q.credit === true), 0) : await refundEnrol(c, me, e);
+    await logEnrol(c, me, !yes ? 'iscrizione non pagata' : q.credit === true ? 'iscrizione pagata con il conto crediti' : 'iscrizione pagata', e);
+    return { enrolment: await enrolNow(c, e.id), lost };
   })],
   // Se era pagata, la quota si restituisce per intero.
   'POST /api/enrolments/:id/cancel': [STAFF, async ({ pool, me, id }) => tx(pool, async c => {
     const e = await lockEnrol(c, id);
-    await refundEnrol(c, me, e);
+    const lost = await refundEnrol(c, me, e);
     await c.query("UPDATE enrolments SET st = 'annullata' WHERE id = $1", [e.id]);
     await logEnrol(c, me, 'iscrizione annullata', e);
-    return { back: e.paid };
+    return { back: e.paid - e.credit, credit: e.credit, lost };
   })],
 
   // --- Proshop: articoli venduti senza prenotazione e incassati subito. Una vendita registrata non si annulla ---
@@ -1011,8 +1026,8 @@ export const routes = {
   // --- conto crediti: si spende nelle prenotazioni e nel Proshop. Si ricarica pagando subito, e il gestore può regalare una percentuale in più. Una ricarica registrata non si annulla ---
   'POST /api/credits/search': [STAFF, async ({ pool, q }) => {
     // Il saldo dopo ogni movimento si calcola prima di cercare, su tutti i movimenti della persona.
-    const r = (await pool.query(`SELECT k.*, p.surname || ' ' || p.name AS who, b.court, b.date, b.start_min AS start, count(*) OVER () AS n
-      FROM (SELECT ${CREDIT}, sum(k.amount) OVER (PARTITION BY k.person_id ORDER BY k.id) AS balance FROM credit_moves k) k LEFT JOIN people p ON p.id = k.person LEFT JOIN bookings b ON b.id = k.booking
+    const r = (await pool.query(`SELECT k.*, p.surname || ' ' || p.name AS who, b.court, b.date, b.start_min AS start, a.name AS activity, count(*) OVER () AS n
+      FROM (SELECT ${CREDIT}, sum(k.amount) OVER (PARTITION BY k.person_id ORDER BY k.id) AS balance FROM credit_moves k) k LEFT JOIN people p ON p.id = k.person LEFT JOIN bookings b ON b.id = k.booking LEFT JOIN enrolments e ON e.id = k.enrol LEFT JOIN activities a ON a.id = e.activity_id
       WHERE p.search LIKE ALL ($1::text[]) ORDER BY k.id DESC LIMIT 200`, [likes(q.q)])).rows;
     return { total: r[0]?.n ?? 0, credits: r.map(({ n, ...k }) => k) };
   }],

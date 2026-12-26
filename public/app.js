@@ -332,18 +332,25 @@ function vActs() {
 function vEnrols(a) {
   const xs = S.enrols, slips = xs.some(e => e.todo || e.doc), pay = xs.some(e => e.price);
   const who = e => e.who ? `<button class="link" data-a="card" data-id="${e.person}">${esc(e.who)}</button>` : 'Persona eliminata';
-  const cash = (e, v, icon, t) => `<button data-a="enrol-pay" data-id="${e.id}" data-v="${v}" id="ep-${v}-${e.id}" aria-label="${esc(e.who || 'Persona eliminata')}: incassa ${eur(e.price)}${t}" title="Incassa ${eur(e.price)}${t}">${icon}<span>${eur(e.price)}</span></button>`;
-  const paid = e => !e.price ? 'Gratuita' : e.paid ? `<button data-a="enrol-pay" data-id="${e.id}" data-v="off" id="ep-off-${e.id}" aria-pressed="true" aria-label="${esc(e.who || 'Persona eliminata')}: pagato ${eur(e.price)}, segna come non pagato">Pagato ${eur(e.price)}</button>`
-    : S.cfg.doc.on ? cash(e, 'contanti', CASH, ' in contanti') + cash(e, 'carta', CARD, ' con carta') : cash(e, 'contanti', CASH, '');
+  const cash = (e, v, icon, t, n = e.price - e.paid) => `<button data-a="enrol-pay" data-id="${e.id}" data-v="${v}" id="ep-${v}-${e.id}" aria-label="${esc(e.who || 'Persona eliminata')}: paga ${eur(n)}${t}" title="Paga ${eur(n)}${t}">${icon}<span>${eur(n)}</span></button>`;
+  const paid = e => !e.price ? 'Gratuita' : e.paid >= e.price ? `<button data-a="enrol-pay" data-id="${e.id}" data-v="off" id="ep-off-${e.id}" aria-pressed="true" aria-label="${esc(e.who || 'Persona eliminata')}: pagato ${eur(e.price)}${e.credit ? ' con il conto crediti' : ''}, segna come non pagato">Pagato ${eur(e.price)}</button>${e.credit ? `<span class="mut small">${e.credit < e.price ? eur(e.credit) + ' ' : ''}dal conto</span>` : ''}`
+    : (S.cfg.doc.on ? cash(e, 'contanti', CASH, ' in contanti') + cash(e, 'carta', CARD, ' con carta') : cash(e, 'contanti', CASH, ''))
+      + (S.purse[e.person] > 0 ? cash(e, 'credito', PURSE, ' con il conto crediti', Math.min(S.purse[e.person], e.price - e.paid)) : '')
+      + (e.credit ? `<button class="back" data-a="enrol-pay" data-id="${e.id}" data-v="off" aria-label="${esc(e.who || 'Persona eliminata')}: rimetti ${eur(e.credit)} sul conto crediti" title="Rimetti sul conto crediti">già ${eur(e.credit)} dal conto <span aria-hidden="true">×</span></button>` : '');
   return `<button class="link back-to" id="acts-back" data-a="acts-back">‹ Attività sociali</button><div class="bar"><h2>${esc(a.name)}</h2>${R.canEnrol(a) ? `<button class="main" id="enrol-new" data-a="enrol" data-id="${a.id}">Nuova iscrizione</button>` : ''}</div>
  <p class="mut">${[a.start ? (a.end ? `Dal ${itD(a.start)} al ${itD(a.end)}` : longD(a.start) + ' ' + a.start.slice(0, 4)) : 'Senza data', a.price ? eur(a.price) + ' a persona' : 'Gratuita', a.members ? 'Solo per i soci' : 'Aperta a tutti', !R.canEnrol(a) && (R.isOver(a) ? 'Finita' : 'Iscrizioni chiuse')].filter(Boolean).join(' · ')}</p>
- <div class="figs acts-figs"><div><b>${a.n}</b>${a.n === 1 ? 'iscritto' : 'iscritti'}</div>${pay || a.price ? `<div><b>${eur(a.cash)}</b>incassati</div><div><b>${eur(a.due)}</b>da incassare</div>` : ''}</div>
+ <div class="figs acts-figs"><div><b>${a.n}</b>${a.n === 1 ? 'iscritto' : 'iscritti'}</div>${pay || a.price ? `<div><b>${eur(a.cash)}</b>pagati</div><div><b>${eur(a.due)}</b>da incassare</div>` : ''}</div>
  ${xs.length ? `<div class="users enrols"><table><thead><tr><th>Cognome e nome</th><th>Quota</th><th>Telefono</th><th>Categoria</th><th>Iscrizione</th>${slips ? '<th>Scontrino</th>' : ''}<th></th></tr></thead><tbody>${xs.map(e => `<tr><td>${who(e)}</td><td><div class="fee">${paid(e)}</div></td><td>${esc(e.phone ?? '')}</td><td>${e.who ? R.CATS[catOf(e)] : ''}</td><td>${itD(R.clock(Date.parse(e.at)).date)}</td>${slips ? `<td>${e.todo < 0 ? '<button class="link" data-a="tab" data-v="docs">Da annullare</button>' : docCell('enrol', e)}</td>` : ''}<td><button class="danger" data-a="enrol-del" data-id="${e.id}" aria-label="Annulla l’iscrizione di ${esc(e.who || 'persona eliminata')}">Annulla</button></td></tr>`).join('')}</tbody></table></div>`
     : `<div class="closed"><h3>Nessun iscritto</h3><p class="mut">${R.canEnrol(a) ? 'Inizia con “Nuova iscrizione”.' : 'Le iscrizioni sono chiuse.'}</p></div>`}`;
 }
 /** Perché la persona scelta non si può iscrivere, oppure la sua categoria. */
 const enrolNo = () => D.act.members && D.f.person && !D.f.person.card;
 const enrolWho = () => { const p = D.f.person; return !p ? 'Se non c’è, aggiungila con il +.' : enrolNo() ? '<span class="err">È Frequentatore: questa attività è riservata ai soci.</span> <button class="link" data-a="enrol-sell">Vendi tessera</button>' : p.card ? `Socio fino al ${itD(p.card)}` : 'Frequentatore'; };
+/** Pulsante per pagare con il conto, solo se la persona scelta ha del credito. */
+const enrolCredit = () => {
+  const p = D.f.person, { price } = D.act, n = p && !enrolNo() ? Math.min(p.credit, price) : 0;
+  return n > 0 ? `<button class="purse" id="e-purse" data-a="enrol-ok" data-v="credit">${PURSE}<span>Iscrivi e paga con il conto, ${eur(n)}<small>Saldo ${eur(p.credit)}${n < price ? `, restano da pagare ${eur(price - n)}` : ''}</small></span></button>` : '';
+};
 async function openEnrol(id) {
   const { activity } = await get('/api/activities/' + id);
   D = { k: 'enrol', act: activity, list: [], sel: -1, f: { person: null, name: '', phone: '' } };
@@ -440,7 +447,7 @@ function vCreditSet() {
 }
 /** Che cos'è un movimento: ricarica, pagamento o restituzione, e per che cosa. */
 const moveText = k => k.kind === 'ricarica' ? `Ricarica<br><span class="mut small">${eur(k.paid)} pagati${k.bonus ? ` + ${eur(k.bonus)} di sconto (${pctText(k.pct)})` : ''}</span>`
-  : `${k.kind === 'uso' ? 'Pagamento' : 'Restituzione'}<br><span class="mut small">${k.sale ? 'Proshop' : `${cn(k.court)}, ${itD(k.date)} ore ${hm(k.start)}`}</span>`;
+  : `${k.kind === 'uso' ? 'Pagamento' : 'Restituzione'}<br><span class="mut small">${k.enrol ? 'Iscrizione: ' + esc(k.activity) : k.sale ? 'Proshop' : `${cn(k.court)}, ${itD(k.date)} ore ${hm(k.start)}`}</span>`;
 function vCredits() {
   const { credits: xs, creditTotal: n } = S, q = U.credit.trim(), slips = xs.some(k => k.todo || k.doc);
   return `<div class="bar"><h2>Conto crediti</h2><input class="find" id="rfind" type="search" placeholder="Cerca una persona" aria-label="Cerca i movimenti di una persona" value="${esc(U.credit)}"><button class="main" id="topup" data-a="topup">Nuova ricarica</button></div>
@@ -776,10 +783,10 @@ function vDlg() {
     const { act: a, f } = D, ok = f.person && !enrolNo() ? '' : 'disabled';
     return `<h2 id="dt">Nuova iscrizione</h2><p>${esc(a.name)}${a.start ? ', ' + actWhen(a) : ''}</p>
   <div class="combo buyer"><label for="e-name">Persona</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="e-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="e-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="e-who" class="mut small">${enrolWho()}</p>
-  <p class="tot"><b>${actFee(a.price)}</b></p>${a.price && S.cfg.doc.on ? `<div class="how" role="group" aria-label="Come paga">${howButtons('top-how')}</div>` : ''}<p id="eerr" class="err" role="alert"></p>
+  <p class="tot"><b>${actFee(a.price)}</b></p><div id="e-credit">${enrolCredit()}</div>${a.price && S.cfg.doc.on ? `<div class="how" role="group" aria-label="Come paga">${howButtons('top-how')}</div>` : ''}<p id="eerr" class="err" role="alert"></p>
   <div class="row">${a.price ? `<button class="main enrol-ok" id="e-pay" data-a="enrol-ok" data-v="1" ${ok}>Iscrivi e incassa ${eur(a.price)}</button><button class="enrol-ok" id="e-later" data-a="enrol-ok" data-v="" ${ok}>Iscrivi, paga dopo</button>` : `<button class="main enrol-ok" id="e-pay" data-a="enrol-ok" data-v="" ${ok}>Iscrivi</button>`}${close}</div>`;
   }
-  if (D.k === 'edel') { const e = D.e; return `<h2 id="dt">Annullare l’iscrizione?</h2><p style="margin:10px 0 16px">${esc(e.who || 'Persona eliminata')}, ${esc(S.act.name)}.<br>${e.paid ? `Vanno restituiti ${eur(e.paid)}, che vengono tolti dagli incassi di oggi.${e.doc ? ' Va annullato anche lo scontrino, dalla pagina Scontrini.' : ''}` : 'Non c’è nulla da restituire.'}</p><div class="row"><button class="main" data-a="enrol-del-ok">Annulla l’iscrizione</button><button data-a="x">Tieni l’iscrizione</button></div>`; }
+  if (D.k === 'edel') { const e = D.e; return `<h2 id="dt">Annullare l’iscrizione?</h2><p style="margin:10px 0 16px">${esc(e.who || 'Persona eliminata')}, ${esc(S.act.name)}.<br>${[e.credit && (e.person ? `${eur(e.credit)} tornano sul conto crediti.` : `${eur(e.credit)} di credito vanno persi, perché la persona è stata eliminata.`), e.paid > e.credit && `Vanno restituiti ${eur(e.paid - e.credit)}, che vengono tolti dagli incassi di oggi.`, e.paid > e.credit && e.doc && 'Va annullato anche lo scontrino, dalla pagina Scontrini.', !e.paid && 'Non c’è nulla da restituire.'].filter(Boolean).join(' ')}</p><div class="row"><button class="main" data-a="enrol-del-ok">Annulla l’iscrizione</button><button data-a="x">Tieni l’iscrizione</button></div>`; }
   if (D.k === 'activity') {
     const t = D.t;
     return `<h2 id="dt">${t.id ? esc(D.title) : 'Nuova attività'}</h2><div class="f">
@@ -1093,10 +1100,10 @@ const ACT = {
   async 'acts-back'() { U.act = 0; await refresh(); },
   enrol: e => openEnrol(+e.id),
   'enrol-sell': () => openSell(D.f.person),
-  /** v = incassa subito. Dopo l'iscrizione si vede l'elenco degli iscritti. */
+  /** v = 1 incassa subito, credit paga con il conto, vuoto si paga dopo. Dopo l'iscrizione si vede l'elenco degli iscritti. */
   async 'enrol-ok'(e) {
     const d = D, { act: a, f } = d, pay = !!e.v; $('#eerr').textContent = '';
-    let r; try { r = await post('/api/enrolments', { activity: a.id, person: f.person.id, price: a.price, pay, how: d.how ?? 'contanti' }); }
+    let r; try { r = await post('/api/enrolments', { activity: a.id, person: f.person.id, price: a.price, pay, credit: e.v === 'credit', how: d.how ?? 'contanti' }); }
     catch (x) {
       // Costo, iscrizioni o tessera cambiati nel frattempo: si mostrano quelli di adesso.
       if (x.status === 409) {
@@ -1106,20 +1113,21 @@ const ACT = {
       if (D !== d || !$('#eerr')) throw x;
       $('#eerr').textContent = x.message; return;
     }
-    const { id, paid, todo } = r.enrolment;
+    const { id, paid, credit, todo } = r.enrolment;
     if (D === d) { if (todo > 0) paidDlg('enrol', id, todo, 'Iscrizione registrata'); else hide(); }
-    toast(`${f.name} è tra gli iscritti.` + (paid ? ` Incassati ${eur(paid)}.` : a.price ? ` Restano da pagare ${eur(a.price)}.` : ''));
+    toast(`${f.name} è tra gli iscritti.` + (credit ? ` ${eur(credit)} pagati con il conto crediti.` : paid ? ` Incassati ${eur(paid)}.` : '') + (paid < a.price ? ` Restano da pagare ${eur(a.price - paid)}.` : ''));
     if (U.tab === 'acts') U.act = a.id;
     await refresh(); if (!D) $('#enrol-new')?.focus();
   },
-  /** v = contanti o carta per incassare, off per segnare la quota come non pagata. */
+  /** v = contanti o carta per incassare, credito per il conto, off per segnare la quota come non pagata. */
   async 'enrol-pay'(e) {
-    const off = e.v === 'off', { enrolment: x } = await post(`/api/enrolments/${e.id}/pay`, { paid: !off, how: off ? 'contanti' : e.v });
+    const off = e.v === 'off', credit = e.v === 'credito', old = S.enrols.find(x => x.id === +e.id), { enrolment: x, lost } = await post(`/api/enrolments/${e.id}/pay`, { paid: !off, credit, how: e.v === 'carta' ? 'carta' : 'contanti' }), back = old.credit - lost, left = x.price - x.paid;
     await refresh(); $(`#ep-${off ? 'contanti' : 'off'}-${e.id}`)?.focus();
-    toast(off ? `Quota di ${eur(x.price)} segnata come non pagata.` : `Incassati ${eur(x.paid)}.`);
+    toast(off ? 'Quota segnata come non pagata.' + (back ? ` ${eur(back)} tornati sul conto crediti.` : '') + (lost ? ` ${eur(lost)} di credito non tornano a nessuno: la persona è stata eliminata.` : '')
+      : credit ? `${eur(x.credit - old.credit)} pagati con il conto crediti.${left ? ` Restano da pagare ${eur(left)}.` : ''}` : `Incassati ${eur(x.paid - old.paid)}.`);
   },
   'enrol-del'(e) { D = { k: 'edel', e: S.enrols.find(x => x.id === +e.id) }; show(); },
-  async 'enrol-del-ok'() { const { back } = await post(`/api/enrolments/${D.e.id}/cancel`); hide(); await refresh(); toast('Iscrizione annullata.' + (back ? ` Da restituire ${eur(back)}.` : '')); },
+  async 'enrol-del-ok'() { const { back, credit, lost } = await post(`/api/enrolments/${D.e.id}/cancel`); hide(); await refresh(); toast('Iscrizione annullata.' + (back ? ` Da restituire ${eur(back)}.` : '') + (credit > lost ? ` ${eur(credit)} tornati sul conto crediti.` : '')); },
   'act-new'() { D = { k: 'activity', t: { name: '', start: '', end: '', price: '', members: true, active: true } }; show(); },
   'act-edit'(e) { const a = S.acts.find(a => a.id === +e.id); D = { k: 'activity', title: a.name, t: { ...a, price: a.price / 100 } }; show(); },
   async 'act-save'() {
@@ -1405,7 +1413,7 @@ document.addEventListener('input', e => {
   if (['t-name', 't-price', 't-expires'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'b-name') { listAt('who'); D.f.name = t.value; D.f.person = null; D.credit = false; D.sel = -1; $('#b-who').textContent = buyerText(null); $('#t-how').innerHTML = ''; $('#s-ok').textContent = shopText(); searchBooker(); }
   if (t.id === 'r-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; showTop(); searchBooker(); }
-  if (t.id === 'e-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; $('#e-who').innerHTML = enrolWho(); $('#eerr').textContent = ''; for (const b of dlg.querySelectorAll('.enrol-ok')) b.disabled = true; searchBooker(); }
+  if (t.id === 'e-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; $('#e-who').innerHTML = enrolWho(); $('#e-credit').innerHTML = ''; $('#eerr').textContent = ''; for (const b of dlg.querySelectorAll('.enrol-ok')) b.disabled = true; searchBooker(); }
   if (['y-name', 'y-price', 'y-start', 'y-end'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'r-amount') { D.amount = t.value; showTop(); }
   if (t.id === 'rfind') { U.credit = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }

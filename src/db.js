@@ -303,7 +303,7 @@ WITH seat AS (
 )
 UPDATE payments y SET art = r.amount - (least(r.upto, r.court) - least(r.upto - r.amount, r.court)) FROM run r WHERE r.id = y.id;
 `, `
--- Attività sociali (tornei, gite...) e iscrizioni. Il costo di un'iscrizione è quello del giorno in cui si fa; quanto è pagato è la somma dei suoi payments.
+-- Attività sociali (tornei, gite...) e iscrizioni. Il costo di un'iscrizione è quello del giorno in cui si fa; quanto è pagato è la somma dei suoi payments e del credito speso (credit_moves).
 CREATE TABLE IF NOT EXISTS activities (
   id serial PRIMARY KEY,
   name text NOT NULL,
@@ -332,6 +332,11 @@ CREATE INDEX IF NOT EXISTS payments_enrolment ON payments (enrolment_id) WHERE e
 ALTER TABLE receipts ADD COLUMN IF NOT EXISTS enrolment_id int REFERENCES enrolments, DROP CONSTRAINT IF EXISTS receipts_check1, DROP CONSTRAINT IF EXISTS receipts_reason;
 ALTER TABLE receipts ADD CONSTRAINT receipts_reason CHECK (num_nonnulls(booking_id, sale_id, credit_id, enrolment_id) = 1);
 CREATE INDEX IF NOT EXISTS receipts_enrolment ON receipts (enrolment_id) WHERE enrolment_id IS NOT NULL;
+-- Un'iscrizione si può pagare anche con il credito.
+ALTER TABLE credit_moves ADD COLUMN IF NOT EXISTS enrolment_id int REFERENCES enrolments, DROP CONSTRAINT IF EXISTS credit_moves_reason;
+ALTER TABLE credit_moves ADD CONSTRAINT credit_moves_reason CHECK (CASE kind WHEN 'ricarica' THEN company IS NOT NULL AND num_nonnulls(booking_id, sale_id, enrolment_id) = 0
+  ELSE paid = 0 AND bonus = 0 AND num_nonnulls(booking_id, sale_id, enrolment_id) = 1 AND num_nonnulls(booking_id, player) <> 1 AND (amount < 0) = (kind = 'uso') AND amount <> 0 END);
+CREATE INDEX IF NOT EXISTS credit_moves_enrolment ON credit_moves (enrolment_id) WHERE enrolment_id IS NOT NULL;
 -- Il reparto delle iscrizioni va scritto dal gestore: l'aliquota può essere diversa da quella dei campi.
 UPDATE config SET data = jsonb_set(data, '{doc,dep}', '{"attivita":0}' || (data#>'{doc,dep}'));
 `];

@@ -1118,6 +1118,29 @@ test('attività sociali: elenco del gestore, iscrizioni e incassi', async () => 
   const { activity: vuota } = await boss('/api/activities', act()); assert.equal((await boss(`/api/activities/${vuota.id}/delete`, {})).status, 200);
 });
 
+test('attività sociali: pagamento con il conto crediti', async () => {
+  const t = R.today(), p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Credito', name: 'Gita' })).person;
+  const top = paid => desk('/api/credits', { key: crypto.randomUUID(), person: p.id, paid, bonus: 0 }), saldo = async () => (await desk('/api/people/' + p.id)).person.credit;
+  const cash = async () => Object.values((await state(t, t)).cash[t] ?? {}).reduce((s, n) => s + n, 0);
+  const { activity: a } = await boss('/api/activities', { name: 'Gita con il credito', price: 3000, members: false }), base = { activity: a.id, person: p.id, price: 3000 };
+  assert.equal((await desk('/api/enrolments', { ...base, pay: true, credit: true })).status, 409, 'senza credito'); assert.equal((await desk('/api/activities/' + a.id)).activity.n, 0);
+  await top(2000); const z = await cash();
+  // Il credito non basta: si usa tutto e il resto si paga in denaro.
+  const { enrolment: e } = await desk('/api/enrolments', { ...base, pay: true, credit: true }); assert.deepEqual([e.paid, e.credit], [2000, 2000]); assert.equal(await saldo(), 0); assert.equal(await cash(), z, 'non è un nuovo incasso');
+  assert.equal((await desk('/api/activities/' + a.id)).activity.due, 1000);
+  const pay = o => desk(`/api/enrolments/${e.id}/pay`, { paid: true, ...o });
+  assert.equal((await pay({ credit: true })).status, 409);
+  assert.deepEqual([(await pay()).enrolment.paid, await cash() - z], [3000, 1000]);
+  assert.equal((await desk('/api/credits/search', { q: 'Credito Gita' })).credits[0].activity, 'Gita con il credito');
+  await pay({ paid: false }); assert.deepEqual([await saldo(), await cash() - z], [2000, 0]);
+  // Due pagamenti insieme non spendono due volte.
+  await top(3000); await Promise.all([1, 2].map(() => pay({ credit: true }))); assert.equal(await saldo(), 2000);
+  assert.deepEqual((({ back, credit, lost }) => [back, credit, lost])(await desk(`/api/enrolments/${e.id}/cancel`, {})), [0, 3000, 0]); assert.equal(await saldo(), 5000);
+  // Persona eliminata: il credito non torna a nessuno.
+  const f = (await desk('/api/enrolments', { ...base, pay: true, credit: true })).enrolment; await desk(`/api/people/${p.id}/delete`, { rev: p.rev });
+  assert.equal((await desk(`/api/enrolments/${f.id}/cancel`, {})).lost, 3000);
+});
+
 test('attività sociali: scontrino al frequentatore, annullo se si restituisce', async () => {
   const t = R.today(), p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Scontrino', name: 'Gita' })).person;
   assert.equal((await boss('/api/config', { key: 'doc.on', value: true })).status, 200);
