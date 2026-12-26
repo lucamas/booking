@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { connect, migrate } from './db.js';
 import * as A from './auth.js';
-import { routes, register, places, Fail } from './api.js';
+import { mailer } from './mail.js';
+import { routes, register, sendCode, places, Fail } from './api.js';
 import { printerUrl } from '../public/rules.js';
 import { LOGO_MAX } from '../public/company.js';
 
@@ -33,14 +34,14 @@ async function readBody(req, max) {
   return q;
 }
 
-export function createApp(pool, { secure = false, trustProxy = false } = {}) {
+export function createApp(pool, { secure = false, trustProxy = false, mail = null } = {}) {
   const tries = A.limiter();
   const publicUser = u => ({ name: u.name, login: u.login, role: u.role, must_change: u.must_change, id: u.id });
 
   const ipOf = req => trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
   /** Ciò che si può fare senza accesso ha un limite per indirizzo; dal circolo più persone possono avere lo stesso. */
-  const open = (req, what, max) => {
-    const k = what + ipOf(req);
+  const open = (req, what, max) => count(what + ipOf(req), max);
+  const count = (k, max) => {
     if (tries.full(k, max)) throw new Fail(429, 'Troppe richieste. Riprova tra un quarto d’ora.');
     tries.add(k);
   };
@@ -64,6 +65,7 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
     const q = req.method === 'POST' ? await readBody(req, url.pathname === '/api/companies/logo' ? LOGO_MAX * 1.4 : 32768) : Object.fromEntries(url.searchParams);
     const at = req.method + ' ' + url.pathname;
     if (at === 'POST /api/login') return login(req, q);
+    if (at === 'POST /api/register/code') { open(req, 'c:', 30); return sendCode(pool, mail, q, login => count('e:' + login, 4)); }
     if (at === 'POST /api/register') { open(req, 'r:', 30); const r = await register(pool, q); return { user: publicUser(r.user), cookie: r.cookie }; }
     if (at === 'POST /api/register/places') { open(req, 'p:', 1000); return places(q); }
     if (at === 'POST /api/logout') { if (token) await A.closeSession(pool, token); return { cookie: '' }; }
@@ -148,8 +150,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { DATABASE_URL, PORT = 3000, ADMIN_LOGIN, ADMIN_PASSWORD, NODE_ENV } = process.env;
   if (!DATABASE_URL) { console.error('Manca DATABASE_URL.'); process.exit(1); }
   const prod = NODE_ENV === 'production', pool = connect(DATABASE_URL);
+  const mail = mailer(process.env);
+  if (!mail) console.warn('Email non configurate: senza BREVO_API_KEY e MAIL_FROM i giocatori non possono registrarsi da soli.');
   await migrate(pool);
   await firstUser(pool, ADMIN_LOGIN || undefined, ADMIN_PASSWORD);
-  const server = createApp(pool, { secure: prod, trustProxy: prod }).listen(PORT, () => console.log(`In ascolto sulla porta ${PORT}`));
+  const server = createApp(pool, { secure: prod, trustProxy: prod, mail }).listen(PORT, () => console.log(`In ascolto sulla porta ${PORT}`));
   process.on('SIGTERM', () => server.close(() => pool.end().then(() => process.exit(0))));
 }

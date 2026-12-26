@@ -387,6 +387,14 @@ CREATE INDEX IF NOT EXISTS credit_moves_rate ON credit_moves (rate_id) WHERE rat
 `, `
 -- Turni fissi per le prenotazioni dei giocatori, decisi dal gestore.
 UPDATE config SET data = '{"slots":[]}' || data;
+`, `
+-- Codici inviati per email a chi si registra. Se ne conserva solo l'impronta, fino all'uso o alla scadenza.
+CREATE TABLE IF NOT EXISTS email_codes (
+  email text PRIMARY KEY,
+  hash text NOT NULL,
+  tries int NOT NULL DEFAULT 0,
+  expires_at timestamptz NOT NULL
+);
 `];
 
 export function connect(url) {

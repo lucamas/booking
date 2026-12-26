@@ -21,3 +21,8 @@ services:
       # Password del primo accesso (almeno 10 caratteri): si scrive solo su Render.
       - key: ADMIN_PASSWORD
         sync: false
+      # Email con il codice per chi si registra: chiave API di Brevo e indirizzo del mittente, verificato su Brevo.
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false

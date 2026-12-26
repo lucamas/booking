@@ -46,7 +46,7 @@ function register() {
   ${txt('phone', 'Telefono', 'type="tel" autocomplete="tel" maxlength="25"', 1)}
   ${txt('email', 'Email, sarà il tuo nome utente', 'type="email" autocomplete="username" maxlength="80" autocapitalize="none" spellcheck="false"', 1)}
   <div class="w">${pass('password', 'Password, almeno 10 caratteri', 'autocomplete="new-password" minlength="10" maxlength="200"')}</div></div></fieldset>
- <p class="err" role="alert"></p><button class="main">Registrati</button>
+ <p class="err" role="alert"></p><button class="main">Continua</button>
  <button type="button" data-go="login">Ho già un accesso</button></form>`;
   document.body.classList.add('long'); scrollTo(0, 0);
   const $ = id => app.querySelector('#' + id), v = id => $(id).value.trim(), input = $('place'), list = $('p-list');
@@ -92,9 +92,28 @@ function register() {
     await settle();
     if (!place) { input.setCustomValidity('Scegli il luogo di nascita dall’elenco.'); input.reportValidity(); return; }
     const d = Object.fromEntries(['surname', 'name', 'sex', 'birth', 'address', 'cap', 'city', 'prov', 'phone', 'email'].map(k => [k, v(k)]));
-    await call('/api/register', { ...d, place, password: val('password') });
-    go();
+    const data = { ...d, place, password: val('password') };
+    await call('/api/register/code', data);
+    confirm(app.querySelector('.reg'), data);
   });
+}
+
+/** Il codice arrivato per email. Il modulo resta sotto, nascosto, per poter correggere i dati senza riscriverli. */
+function confirm(reg, data) {
+  reg.hidden = true; document.body.classList.remove('long');
+  reg.insertAdjacentHTML('afterend', `<form class="confirm"><h2>Conferma la tua email</h2><p class="mut">Abbiamo inviato un codice di 6 cifre a <b>${esc(data.email)}</b>. Se non lo trovi, guarda anche nella posta indesiderata.</p>
+ <label>Codice<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\\s*(\\d\\s*){6}" title="6 cifre" maxlength="12" required></label>
+ <p class="err" role="alert"></p><p class="mut" role="status"></p><button class="main">Conferma e registrati</button>
+ <div class="row"><button type="button" id="again">Invia un altro codice</button><button type="button" id="back">Correggi i dati</button></div></form>`);
+  const form = app.querySelector('.confirm'), err = form.querySelector('.err'), info = form.querySelector('[role=status]'), again = form.querySelector('#again');
+  submit(async v => { info.textContent = ''; await call('/api/register', { ...data, code: v('code') }); go(); }, form);
+  again.addEventListener('click', async () => {
+    again.disabled = true; err.textContent = info.textContent = '';
+    try { await call('/api/register/code', data); info.textContent = 'Codice inviato: vale solo l’ultimo.'; } catch (x) { err.textContent = x.message; }
+    again.disabled = false;
+  });
+  form.querySelector('#back').addEventListener('click', () => { form.remove(); reg.hidden = false; document.body.classList.add('long'); reg.querySelector('#email').focus(); });
+  scrollTo(0, 0); form.querySelector('#code').focus();
 }
 
 /** Al primo accesso si sceglie la propria password. Dopo aver ricaricato la pagina quella provvisoria va riscritta. */
@@ -114,8 +133,8 @@ function choose(user, current = '') {
   app.querySelector(current ? '#next' : '#current').focus();
 }
 
-function submit(send) {
-  const form = app.querySelector('form'), err = form.querySelector('.err'), main = form.querySelector('.main');
+function submit(send, form = app.querySelector('form')) {
+  const err = form.querySelector('.err'), main = form.querySelector('.main');
   form.addEventListener('submit', async e => {
     e.preventDefault();
     if (main.disabled) return;
