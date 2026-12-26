@@ -5,6 +5,7 @@ import * as CO from '../public/company.js';
 import * as A from './auth.js';
 import { findPlaces, getPlace } from './places.js';
 import { tx } from './db.js';
+import { courseReceipt } from './receipt.js';
 
 export class Fail extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = m => new Fail(400, m);
@@ -964,6 +965,19 @@ export const routes = {
     return { enrolment: await pupil(c, id) };
   })],
   'GET /api/course-enrolments/:id': [STAFF, async ({ pool, id }) => ({ enrolment: await pupil(pool, id) })],
+  /** Il giorno di pagamento di una rata è quello dell'ultimo incasso. Una restituzione toglie sempre tutta la rata, e allora paid è 0. */
+  'GET /api/course-enrolments/:id/receipt.pdf': [STAFF, async ({ pool, id }) => {
+    const e = await pupil(pool, id); if (e.st !== 'ok') throw new Fail(409, 'Questa iscrizione è stata annullata.');
+    const [{ rows: [{ data, logo }] }, { rows: [who] }, { rows: [more] }, { rows: days }] = await Promise.all([
+      pool.query("SELECT data, logo FROM companies WHERE id = 'soci'"),
+      pool.query('SELECT birth, cf, address, cap, city, prov FROM people WHERE id = $1', [e.person]),
+      pool.query(`SELECT k.sport, (e.created_at AT TIME ZONE '${R.TZ}')::date AS day, ${TODAY} AS today FROM course_enrolments e JOIN courses k ON k.id = e.course_id WHERE e.id = $1`, [e.id]),
+      pool.query(`SELECT rate_id AS id, (max(at) AT TIME ZONE '${R.TZ}')::date AS "on" FROM (SELECT rate_id, at FROM payments WHERE amount > 0 UNION ALL SELECT rate_id, at FROM credit_moves WHERE amount < 0) m WHERE rate_id = ANY($1) GROUP BY 1`, [e.rates.map(r => r.id)]),
+    ]);
+    const on = Object.fromEntries(days.map(d => [d.id, d.on])), rates = e.rates.map(r => ({ ...r, on: on[r.id] }));
+    const name = ('ricevuta-corso-' + (e.who ?? e.id)).normalize('NFD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.pdf';
+    return { file: { type: 'application/pdf', name, body: await courseReceipt({ co: data, logo, e: { ...e, sport: more.sport, day: more.day, rates }, who, on: more.today }) } };
+  }],
   // Una rata per volta: paid = false la segna come non pagata e restituisce.
   'POST /api/course-enrolments/:id/pay': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const e = await lockPupil(c, id), r = e.rates.find(r => r.id === q.rate), yes = q.paid === true;

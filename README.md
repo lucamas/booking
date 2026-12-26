@@ -64,6 +64,7 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 - `src/luoghi.json`: comuni, anche soppressi, e Stati esteri con il loro codice. Si aggiorna con `tools/luoghi.mjs`, di solito una volta l'anno.
   Dati da [python-codicefiscale](https://github.com/fabiocaccamo/python-codicefiscale), licenza MIT, copyright Fabio Caccamo.
 - `src/api.js`: le operazioni, con i permessi di ogni ruolo.
+- `src/receipt.js`: la ricevuta in PDF dell'iscrizione a un corso, fatta con `pdfkit` e con i caratteri in `src/fonts`. Non si conserva: ogni volta riporta i pagamenti di quel momento, con i dati, il logo e il testo in fondo dell'azienda dei soci.
 - `src/db.js`: tabelle. Il vincolo `no_overlap` impedisce due prenotazioni sovrapposte anche se arrivano insieme.
 - La categoria di una persona non si scrive: è Socio chi ha una tessera (`memberships`) valida oggi, altrimenti Frequentatore.
 - La tariffa segue chi prenota: socio se quel giorno ha una tessera valida, altrimenti esterno. Per i giocatori che prenotano da soli conta la persona collegata al loro accesso; senza collegamento sono esterni.

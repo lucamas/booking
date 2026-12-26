@@ -81,7 +81,9 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
         const { cookie, ...out } = await api(req, url);
         if (out.file) {
           // L'indirizzo contiene la versione: la copia nel browser resta valida finché l'immagine non cambia.
-          res.writeHead(200, { 'Content-Type': out.file.type, 'Cache-Control': 'private, max-age=31536000, immutable' });
+          // Un documento con un nome invece cambia a ogni pagamento: si apre nel browser e non se ne tiene copia.
+          const { type, name } = out.file;
+          res.writeHead(200, { 'Content-Type': type, ...name ? { 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${name}"` } : { 'Cache-Control': 'private, max-age=31536000, immutable' } });
           return res.end(out.file.body);
         }
         if (cookie !== undefined) res.setHeader('Set-Cookie', A.cookie(cookie, secure));
