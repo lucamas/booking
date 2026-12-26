@@ -318,3 +318,7 @@ export function courseRates(l, freq, n, on = today()) {
   const now = from.findLast(r => r.at <= on).at, next = from.find(r => r.at > on)?.at, to = next ? add(next, -1) : l.end, part = daysIn(on, to) / daysIn(now, to);
   return from.filter(r => r.at >= now).map(({ c, due, at }) => at > on ? { due, c } : { due: on, c: Math.min(c, Math.ceil(Math.round(c * part) / 100) * 100), full: c, to });
 }
+
+/** Cosa manca nella scheda di una persona per il modulo di tesseramento: [casella, nome]. L'email è facoltativa. */
+export const missingData = p => [['surname', 'cognome'], ['name', 'nome'], ['birth', 'data di nascita'], ['place', 'luogo di nascita'], ['cf', 'codice fiscale'], ['address', 'via e numero civico'], ['cap', 'CAP'], ['city', 'comune'], ['prov', 'provincia (EE per l’estero)'], ['phone', 'telefono']]
+  .filter(([k]) => !(typeof p[k] === 'string' ? p[k].trim() : p[k]));
