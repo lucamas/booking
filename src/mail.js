@@ -14,13 +14,25 @@ export function mailer({ BREVO_API_KEY: key, MAIL_FROM: email, NODE_ENV }) {
 
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const FONT = "font-family:Barlow,'Segoe UI',Helvetica,Arial,sans-serif";
+/** Un campo da tennis visto dall'alto, con le righe nelle proporzioni vere, disegnato con le celle di una tabella. */
+function tennisCourt() {
+  const L = '2px solid #ffffff', FLAT = 'padding:0;font-size:0;line-height:0', H = 53; // H = da una riga di singolo alla riga centrale
+  const table = (rows, css = '') => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;${css}">${rows}</table>`;
+  const blue = (css, content = '&nbsp;', attrs = '') => `<td ${attrs} bgcolor="#174a9c" style="background:#174a9c;${css};${FLAT}">${content}</td>`;
+  const net = `<td width="4" bgcolor="#151a24" style="width:4px;background:#151a24;${FLAT}">&nbsp;</td>`;
+  const out = `<tr><td colspan="2" height="12" style="height:12px;${FLAT}">&nbsp;</td>${net}<td colspan="2" style="${FLAT}">&nbsp;</td></tr>`;
+  const lane = `<tr>${blue(`height:20px;border:${L};border-right:0`, '&nbsp;', 'colspan="2" height="20"')}${net}${blue(`border:${L};border-left:0`, '&nbsp;', 'colspan="2"')}</tr>`;
+  /** Una riga orizzontale a metà altezza: quella centrale di servizio o il segno sulla riga di fondo. */
+  const mid = (width, align = 'left', top = '&nbsp;') => table(`<tr><td height="${H}" valign="top" style="height:${H}px;${FLAT}">${top}</td></tr><tr><td height="2" align="${align}" style="height:2px;${FLAT}"><div style="width:${width};height:2px;background:#ffffff;${FLAT}"></div></td></tr><tr><td height="${H}" style="height:${H}px;${FLAT}">&nbsp;</td></tr>`);
+  const ball = '<div style="width:12px;height:12px;margin:18px 0 0 40%;border-radius:6px;background:#e2ee4e;font-size:0;line-height:0"></div>';
+  return table(`${out}${lane}<tr>${blue(`width:23%;border-left:${L}`, mid('8px'), 'width="23%"')}${blue(`width:27%;border-left:${L}`, mid('100%'), 'width="27%"')}${net}${blue(`width:27%;border-right:${L}`, mid('100%'), 'width="27%"')}${blue(`width:23%;border-right:${L}`, mid('8px', 'right', ball), 'width="23%"')}</tr>${lane}${out}`, 'table-layout:fixed');
+}
+
 /**
- * Email con il codice di conferma, in HTML e in solo testo. Il codice sta su un campo disegnato con i bordi delle celle:
- * niente immagini, che molti programmi di posta non mostrano, e solo stili scritti nei tag.
+ * Email con il codice di conferma, in HTML e in solo testo. Niente immagini, che molti programmi di posta
+ * non mostrano, e solo stili scritti nei tag.
  */
 export function codeMail({ club, name, code, minutes }) {
-  const side = edge => `<td width="26" style="width:26px;border-${edge}:2px solid #7f9dcb;font-size:0">&nbsp;</td>`;
-  const row = (h, cell) => `<tr>${side('right')}<td height="${h}" align="center" style="height:${h}px;${cell}</td>${side('left')}</tr>`;
   return {
     subject: `${code} è il tuo codice per ${club}`,
     text: `Ciao ${name},\n\nper completare la registrazione a ${club} scrivi questo codice nella pagina:\n\n${code}\n\nVale ${minutes} minuti. Se non ti stai registrando, ignora questo messaggio.\n`,
@@ -32,13 +44,9 @@ export function codeMail({ club, name, code, minutes }) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;background:#ffffff;border-radius:14px;overflow:hidden;${FONT};color:#151a24">
 <tr><td style="padding:30px 28px 0;font-size:16px;line-height:1.5"><p style="margin:0 0 18px;font-size:26px;line-height:1.15;font-weight:700;color:#174a9c">${esc(club)}</p>
 <p style="margin:0 0 6px">Ciao ${esc(name)},</p><p style="margin:0 0 22px">per completare la registrazione scrivi questo codice nella pagina.</p></td></tr>
-<tr><td bgcolor="#174a9c" style="background:#174a9c;padding:16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:2px solid #7f9dcb;border-collapse:separate">
-${row(26, `border-bottom:2px solid #7f9dcb;font-size:0">&nbsp;`)}
-${row(92, `${FONT};font-size:42px;line-height:1;font-weight:700;letter-spacing:7px;padding-left:7px;color:#ffffff;white-space:nowrap">${code}`)}
-${row(26, `border-top:2px solid #7f9dcb;font-size:0">&nbsp;`)}
-</table></td></tr>
-<tr><td height="5" bgcolor="#e2ee4e" style="height:5px;background:#e2ee4e;font-size:0;line-height:0">&nbsp;</td></tr>
-<tr><td style="padding:22px 28px 28px;font-size:15px;line-height:1.5;color:#555d6b">Il codice vale <b style="color:#151a24">${minutes} minuti</b>. Se non ti stai registrando, ignora questo messaggio.</td></tr>
+<tr><td bgcolor="#2b7539" style="background:#2b7539;padding:6px 18px">${tennisCourt()}</td></tr>
+<tr><td align="center" style="padding:26px 12px 0;${FONT};font-size:46px;line-height:1.1;font-weight:700;letter-spacing:7px;text-indent:7px;color:#174a9c;white-space:nowrap">${code}</td></tr>
+<tr><td align="center" style="padding:14px 28px 28px;font-size:15px;line-height:1.5;color:#555d6b">Il codice vale <b style="color:#151a24">${minutes} minuti</b>. Se non ti stai registrando, ignora questo messaggio.</td></tr>
 </table></td></tr></table></body></html>`,
   };
 }
