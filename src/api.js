@@ -1,4 +1,5 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID, randomInt, createHash, timingSafeEqual } from 'node:crypto';
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import * as R from '../public/rules.js';
 import * as CF from '../public/cf.js';
 import * as CO from '../public/company.js';
@@ -306,30 +307,70 @@ async function lockPerson(c, id, rev) {
 }
 /** Cifre finali di un telefono, per riconoscere lo stesso numero scritto con o senza prefisso. */
 const TAIL = 9;
-/**
- * Un giocatore si registra da solo: scheda completa come per una tessera, email compresa perché è il suo nome utente, e accesso collegato.
- * Chi è già in anagrafica non si collega da solo: codice fiscale, nome e telefono li può conoscere anche qualcun altro.
- */
-export async function register(pool, q) {
+/** Un numero che esiste come formato, italiano o estero con prefisso, scritto sempre allo stesso modo. Che sia di chi lo scrive non si verifica. */
+function realPhone(v) {
+  const n = parsePhoneNumberFromString(v, 'IT');
+  if (!n?.isValid()) throw bad('Il numero di telefono non è corretto: ricontrolla le cifre. Se è estero, scrivilo con il prefisso, per esempio +41.');
+  return n.countryCallingCode === '39' ? n.formatNational() : n.formatInternational();
+}
+/** Dati di chi si registra: gli stessi obbligatori per una tessera, più l'email, che è il suo nome utente. */
+function readSignup(q) {
   text(q.email, 80, 'Scrivi l’email.');
   // Il codice fiscale è sempre quello calcolato dai dati.
-  const { cf, ...form } = q, p = readPerson(form), login = p.email.toLowerCase(), who = { ...p, place: p.birth_code };
+  const { cf, ...form } = q;
+  if (typeof q.phone === 'string' && q.phone.trim()) form.phone = realPhone(text(q.phone, 25, ''));
+  const p = readPerson(form), login = p.email.toLowerCase();
   if (!p.sex) throw bad('Scegli il sesso: serve per il codice fiscale.');
-  const miss = R.missingData(who).map(x => x[1]);
+  const miss = R.missingData({ ...p, place: p.birth_code }).map(x => x[1]);
   if (miss.length) throw bad(`Manca ancora: ${miss.join(', ')}.`);
   if (!LOGIN.test(login)) throw bad('Questo indirizzo email non si può usare come nome utente: scrivine un altro.');
-  const pass = await A.hash(password(q.password));
+  return { p, login, pass: password(q.password) };
+}
+/** Chi è già in anagrafica non si collega da solo: codice fiscale, nome e telefono li può conoscere anche qualcun altro. */
+async function newcomer(db, p, login) {
+  if ((await db.query('SELECT 1 FROM users WHERE login = $1', [login])).rows.length) throw new Fail(409, 'C’è già un accesso con questa email. Se hai dimenticato la password chiedine una nuova alla segreteria.');
+  const near = (await db.query(`SELECT surname, name, cf FROM people WHERE cf = $1 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL)])).rows;
+  const same = x => CF.words(x.surname + ' ' + x.name).join(' ');
+  if (near.some(x => x.cf === p.cf || same(x) === same(p))) throw new Fail(409, 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di attivare il tuo accesso.');
+}
+const CODE_MINUTES = 15, CODE_TRIES = 5;
+const codeHash = (login, code) => createHash('sha256').update(login + ' ' + code).digest('hex');
+/** Primo passo della registrazione: controlla i dati e manda un codice all'email. Dei dati non si conserva nulla. limit = controllo sugli invii allo stesso indirizzo. */
+export async function sendCode(pool, mail, q, limit) {
+  if (!mail) throw new Fail(503, 'La registrazione online non è ancora attiva: chiedi l’accesso alla segreteria.');
+  const { p, login } = readSignup(q);
+  await newcomer(pool, p, login);
+  limit(login);
+  const code = String(randomInt(1e6)).padStart(6, '0'), { name } = await config(pool);
+  await pool.query('DELETE FROM email_codes WHERE expires_at < now()');
+  await pool.query(`INSERT INTO email_codes (email, hash, expires_at) VALUES ($1, $2, now() + interval '${CODE_MINUTES} minutes')
+    ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, tries = 0, expires_at = excluded.expires_at`, [login, codeHash(login, code)]);
+  try {
+    await mail({ to: p.email, from: name, subject: `${code} è il tuo codice per ${name}`,
+      text: `Ciao ${p.name},\n\nper completare la registrazione a ${name} scrivi questo codice nella pagina:\n\n${code}\n\nVale ${CODE_MINUTES} minuti. Se non ti stai registrando, ignora questo messaggio.\n` });
+  } catch (e) {
+    console.error('Email non inviata:', e.message);
+    throw new Fail(502, 'Non siamo riusciti a inviare il codice. Controlla l’indirizzo email e riprova tra poco.');
+  }
+  return {};
+}
+/** Secondo passo: con il codice giusto nascono insieme la scheda e l'accesso collegato. */
+export async function register(pool, q) {
+  const { p, login, pass: plain } = readSignup(q);
+  // Il tentativo si conta prima del confronto, così le richieste in parallelo non aggirano il limite.
+  const sent = (await pool.query(`UPDATE email_codes SET tries = tries + 1 WHERE email = $1 AND expires_at > now() AND tries < ${CODE_TRIES} RETURNING hash`, [login])).rows[0];
+  if (!sent) throw new Fail(409, 'Il codice è scaduto o è stato sbagliato troppe volte: fattene inviare un altro.');
+  if (!timingSafeEqual(Buffer.from(sent.hash, 'hex'), Buffer.from(codeHash(login, String(q.code ?? '').replace(/\s/g, '')), 'hex'))) throw bad('Il codice non è corretto.');
+  const pass = await A.hash(plain);
   return tx(pool, async c => {
     // Una registrazione alla volta: due invii insieme non creano due schede.
     await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
-    if ((await c.query('SELECT 1 FROM users WHERE login = $1', [login])).rows.length) throw new Fail(409, 'C’è già un accesso con questa email. Se hai dimenticato la password chiedine una nuova alla segreteria.');
-    const near = (await c.query(`SELECT surname, name, cf FROM people WHERE cf = $1 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL)])).rows;
-    const same = x => CF.words(x.surname + ' ' + x.name).join(' ');
-    if (near.some(x => x.cf === p.cf || same(x) === same(p))) throw new Fail(409, 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di attivare il tuo accesso.');
+    await newcomer(c, p, login);
     const ks = Object.keys(p), { id } = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING id`, Object.values(p))).rows[0];
     const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,false) ON CONFLICT (login) DO NOTHING RETURNING *`,
       [login, `${p.name} ${p.surname}`.slice(0, 60), p.phone, id, pass])).rows[0];
     if (!u) throw new Fail(409, 'C’è già un accesso con questa email.');
+    await c.query('DELETE FROM email_codes WHERE email = $1', [login]);
     await logPerson(c, u, 'persona registrata da sola', id);
     return { user: u, cookie: await A.openSession(c, u.id) };
   });

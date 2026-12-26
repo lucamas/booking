@@ -11,6 +11,10 @@ const url = process.env.TEST_DATABASE_URL;
 if (!url || !/test/.test(new URL(url).pathname)) throw new Error('Imposta TEST_DATABASE_URL su un database con "test" nel nome: i test lo svuotano.');
 
 let pool, server, base, boss, desk, anna, marco;
+const mails = []; let mailDown = false;
+const mail = async m => { if (mailDown) throw new Error('prova'); mails.push(m); };
+/** Chiede il codice e si registra con quello arrivato. */
+const signUp = async (c, f) => { const r = await c('/api/register/code', f); return r.status === 200 ? c('/api/register', { ...f, code: mails.findLast(m => m.to === f.email).subject.slice(0, 6) }) : r; };
 /** Una tessera si vende solo con la scheda completa: nelle prove che riguardano altro si completa qui. */
 const fill = id => pool.query(`UPDATE people SET birth = coalesce(birth, '1980-01-01'), birth_code = 'A794', birth_place = 'Bergamo (BG)', cf = CASE WHEN cf = '' THEN 'PROVA' || id ELSE cf END, address = 'Via Prova 1', cap = '24100', city = 'Bergamo', prov = 'BG' WHERE id = $1 AND address = ''`, [id]);
 const client = () => {
@@ -47,7 +51,7 @@ before(async () => {
   await migrate(pool); await migrate(pool);
   await firstUser(pool, 'capo', 'provvisoria-1');
   await firstUser(pool, 'altro', 'provvisoria-1');
-  server = createApp(pool).listen(0); await new Promise(r => server.once('listening', r));
+  server = createApp(pool, { mail }).listen(0); await new Promise(r => server.once('listening', r));
   base = 'http://127.0.0.1:' + server.address().port;
   boss = await enter('capo', 'provvisoria-1', 'password-del-capo');
   const mk = async (login, role, person = null) => { const r = await boss('/api/users', { login, name: login, role, person }); assert.equal(r.status, 200); return enter(login, r.temp, 'password-' + login); };
@@ -1347,33 +1351,62 @@ test('pagina dei giocatori: mostra il nome del circolo, scritto in modo sicuro, 
 test('registrazione: crea scheda e accesso collegati, con gli stessi dati obbligatori di una tessera', async () => {
   const c = client(), { places } = await c('/api/register/places', { q: 'bergamo', birth: '1990-05-10' });
   const f = { surname: 'Nuovi', name: 'Carla', sex: 'F', birth: '1990-05-10', place: places[0], address: 'Via Roma 1', cap: '24100', city: 'Bergamo', prov: 'bg', phone: '+39 347 111 2233', email: 'Carla@Example.com', password: 'password-carla' };
-  for (const k of ['surname', 'name', 'sex', 'birth', 'place', 'address', 'cap', 'city', 'prov', 'phone', 'email']) assert.equal((await c('/api/register', { ...f, [k]: '' })).status, 400, k);
-  assert.equal((await c('/api/register', { ...f, password: 'corta' })).status, 400);
+  for (const k of ['surname', 'name', 'sex', 'birth', 'place', 'address', 'cap', 'city', 'prov', 'phone', 'email']) assert.equal((await signUp(c, { ...f, [k]: '' })).status, 400, k);
+  assert.equal((await signUp(c, { ...f, password: 'corta' })).status, 400);
   assert.equal((await pool.query(`SELECT 1 FROM people WHERE surname = 'Nuovi'`)).rows.length, 0);
 
-  const r = await c('/api/register', { ...f, cf: 'RSSMRA80A01H501U', role: 'gestore' });
+  const r = await signUp(c, { ...f, cf: 'RSSMRA80A01H501U', role: 'gestore' });
   assert.equal(r.status, 200); assert.equal(r.user.role, 'giocatore'); assert.equal(r.user.pass, undefined);
   const { people: [p] } = await desk('/api/people/search', { q: 'nuovi carla' });
   assert.equal(p.cf, CF.compute({ surname: 'Nuovi', name: 'Carla', sex: 'F', birth: '1990-05-10', code: 'A794' })); // non quello inviato
-  assert.deepEqual(R.missingData(p), []); assert.equal(p.prov, 'BG');
+  assert.deepEqual(R.missingData(p), []); assert.equal(p.prov, 'BG'); assert.equal(p.phone, '347 111 2233');
   assert.equal((await desk('/api/users')).users.find(u => u.login === 'carla@example.com').person, p.id);
   assert.equal((await c('/api/play')).who, 'Nuovi Carla'); // già dentro
   assert.equal((await client()('/api/login', { login: 'carla@example.com', password: 'password-carla' })).status, 200);
 
   // Stessa email, stesso codice, oppure stesso nome e telefono di chi è già in anagrafica senza codice.
   const other = { ...f, email: 'altra@example.com' };
-  assert.equal((await c('/api/register', { ...f, surname: 'Diversa' })).status, 409);
-  const known = await c('/api/register', other);
+  assert.equal((await signUp(c, { ...f, surname: 'Diversa' })).status, 409);
+  const known = await signUp(c, other);
   assert.equal(known.status, 409); assert.ok(!/Nuovi|Carla/.test(known.error));
   await desk('/api/people', { surname: 'Rapido', name: 'Ugo', phone: '347 999 8877' });
-  assert.equal((await c('/api/register', { ...other, surname: 'Rapido', name: 'Ugo', sex: 'M', phone: '+39 3479998877' })).status, 409);
+  assert.equal((await signUp(c, { ...other, surname: 'Rapido', name: 'Ugo', sex: 'M', phone: '+39 3479998877' })).status, 409);
   assert.equal((await pool.query(`SELECT 1 FROM users WHERE login = 'altra@example.com'`)).rows.length, 0);
 });
 
 test('registrazione: due invii insieme creano una sola scheda', async () => {
   const c = client(), { places } = await c('/api/register/places', { q: 'bergamo' });
   const f = { surname: 'Doppi', name: 'Aldo', sex: 'M', birth: '1985-01-02', place: places[0], address: 'Via Roma 2', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '348 5556677', password: 'password-aldo' };
-  const rs = await Promise.all(['uno@example.com', 'due@example.com'].map(email => c('/api/register', { ...f, email })));
+  const rs = await Promise.all(['uno@example.com', 'due@example.com'].map(email => signUp(c, { ...f, email })));
   assert.deepEqual(rs.map(r => r.status).sort(), [200, 409]);
   assert.equal((await pool.query(`SELECT 1 FROM people WHERE surname = 'Doppi'`)).rows.length, 1);
+});
+
+test('registrazione: senza il codice arrivato per email non si crea nulla', async () => {
+  const c = client(), { places } = await c('/api/register/places', { q: 'bergamo' }), email = 'posta@example.com';
+  const f = { surname: 'Postini', name: 'Lia', sex: 'F', birth: '1985-01-02', place: places[0], address: 'Via Roma 3', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '+41 79 123 45 67', email, password: 'password-lia' };
+  const last = () => mails.findLast(m => m.to === email).subject.slice(0, 6), wrong = () => last() === '000000' ? '111111' : '000000';
+  for (const phone of ['347 555', '123456', '+39 000 0000000', '079 123 45 67 89']) assert.equal((await c('/api/register/code', { ...f, phone })).status, 400, phone);
+  assert.equal((await c('/api/register', { ...f, code: '123456' })).status, 409); // mai chiesto
+  mailDown = true; assert.equal((await c('/api/register/code', f)).status, 502); mailDown = false;
+
+  assert.deepEqual(await c('/api/register/code', f), { status: 200 });
+  const first = last();
+  assert.ok(mails.at(-1).text.includes(first));
+  // Il codice vale solo per l'indirizzo a cui è arrivato.
+  assert.equal((await c('/api/register', { ...f, email: 'altrui@example.com', code: first })).status, 409);
+  for (let i = 0; i < 5; i++) assert.equal((await c('/api/register', { ...f, code: wrong() })).status, 400);
+  assert.equal((await c('/api/register', { ...f, code: first })).status, 409); // troppi tentativi
+  await c('/api/register/code', f);
+  await pool.query(`UPDATE email_codes SET expires_at = now() - interval '1 second' WHERE email = $1`, [email]);
+  assert.equal((await c('/api/register', { ...f, code: last() })).status, 409);
+  assert.equal((await pool.query(`SELECT 1 FROM people WHERE surname = 'Postini'`)).rows.length, 0);
+  await c('/api/register/code', f);
+  assert.equal((await c('/api/register', { ...f, code: ` ${last().slice(0, 3)} ${last().slice(3)}` })).status, 200);
+  assert.equal((await pool.query(`SELECT phone FROM people WHERE surname = 'Postini'`)).rows[0].phone, '+41 79 123 45 67');
+  assert.equal((await pool.query('SELECT 1 FROM email_codes WHERE email = $1', [email])).rows.length, 0);
+
+  const g = { ...f, surname: 'Tanti', email: 'tanti@example.com', phone: '348 1112233' };
+  for (let i = 0; i < 4; i++) assert.equal((await c('/api/register/code', g)).status, 200);
+  assert.equal((await c('/api/register/code', g)).status, 429); // non si può riempire la posta di qualcuno
 });
