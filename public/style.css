@@ -213,3 +213,8 @@ details{margin-top:16px}summary{cursor:pointer;font-weight:600;min-height:32px}
 @media(max-width:600px){.wallet .bot .row{width:100%}.wallet .bot button{flex:1}header h1{flex:1}header nav{margin:0}header .who{width:100%;justify-content:space-between}
 /* In segreteria le icone hanno una riga loro, altrimenti coprono il nome del circolo. */
 header nav:not(:empty){gap:4px;order:1;width:100%;justify-content:space-between}header nav:not(:empty)+.who{width:auto}}
+/* lezioni */
+.lessons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:26px 40px;margin-top:22px;max-width:900px}.lessons table{table-layout:fixed}.lessons th:first-child{width:6.5em;white-space:nowrap}
+.lessons th{color:inherit;font-size:15px;font-weight:600;text-align:left}.lessons td{padding:4px 6px}
+.who{margin-bottom:6px}.seatq{margin:2px 0 10px;min-height:20px}
+.combo.addp{margin-top:0}.combo.addp input{margin:0}.combo.addp #p-list{margin-top:4px}

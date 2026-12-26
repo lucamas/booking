@@ -30,6 +30,11 @@ const D = R.add(R.today(), 5);
 const form = o => ({ type: 'gioco', court: 'p1', sport: 'padel', date: D, dates: [o?.date ?? D], start: 600, dur: 90, name: 'Rossi', np: 4, ...o });
 const state = async (from = D, to = D) => (await desk(`/api/state?from=${from}&to=${to}`));
 
+/** Una lezione inserita prima di maestri e tariffe: solo la descrizione. */
+const oldLesson = async ({ court, sport, date, start, dur, name }) => {
+  const { id } = (await pool.query(`INSERT INTO bookings (court, sport, date, start_min, dur, type, name, cat, price, pl) VALUES ($1,$2,$3,$4,$5,'lezione',$6,'esterno',0,'[]') RETURNING id`, [court, sport, date, start, dur, name])).rows[0];
+  return (await state(date, date)).b.find(b => b.id === id);
+};
 const total = cash => Object.values(cash).flatMap(Object.values).reduce((s, n) => s + n, 0);
 
 before(async () => {
@@ -150,7 +155,7 @@ test('luce: si aggiunge dopo il pagamento e resta da incassare solo la differenz
   // Senza costo in Configurazione non c'è nulla da aggiungere; una lezione non ha importi.
   const { b: [s] } = await desk('/api/bookings', form({ court: 's1', sport: 'squash', date: d, dur: 60, np: 2 }));
   assert.equal((await desk(`/api/bookings/${s.id}/light`, { rev: s.rev, on: true })).status, 400);
-  const { b: [l] } = await desk('/api/bookings', form({ type: 'lezione', court: 'p3', date: d, start: 1140 }));
+  const l = await oldLesson(form({ court: 'p3', date: d, start: 1140 }));
   assert.equal(l.light, 0); assert.equal((await desk(`/api/bookings/${l.id}/light`, { rev: l.rev, on: true })).status, 409);
   // L'aggiornamento riconosce la luce già compresa nelle prenotazioni di sera, senza cambiare i prezzi.
   const { b: [e] } = await desk('/api/bookings', { ...f, court: 'p1', start: 1140 });
@@ -159,9 +164,9 @@ test('luce: si aggiunge dopo il pagamento e resta da incassare solo la differenz
   assert.deepEqual(of(e), [5600, 400]); assert.deepEqual(of(s), [s.price, 0]); assert.deepEqual(of(l), [0, 0]);
 });
 
-test('lezioni: si segnano pagate, senza importi negli incassi', async () => {
+test('lezioni inserite prima delle tariffe: si segnano pagate, senza importi negli incassi', async () => {
   const d = R.add(D, 52), f = form({ type: 'lezione', court: 't1', sport: 'tennis', date: d, start: 600, dur: 60, name: 'Lezione Paolo' });
-  let { b: [b] } = await desk('/api/bookings', f);
+  let b = await oldLesson(f);
   assert.equal(R.isPaid(b), false); assert.equal(R.due(b), 0);
   const cash = (await state(R.today(), R.today())).cash;
   b = (await desk(`/api/bookings/${b.id}/lesson-paid`, { rev: b.rev, paid: true })).b;
@@ -220,7 +225,7 @@ test('articoli: elenco del gestore, venduti sul conto di un solo giocatore', asy
   assert.equal(b.pl[1].art, undefined); assert.equal(R.due(b), 0);
   // Da doppio a singolo, o da prenotazione a lezione, solo senza articoli.
   const t = form({ court: 't1', sport: 'tennis', date: d, dur: 60 }); b = (await desk('/api/bookings', t)).b[0];
-  await go('/sell', { i: 3, items: [one(palle, 1)] }); await go('', { ...t, np: 2 }, 409); await go('', { ...t, type: 'lezione' }, 409);
+  await go('/sell', { i: 3, items: [one(palle, 1)] }); await go('', { ...t, np: 2 }, 409); await go('', { ...t, type: 'lezione', pl: [{ p: 1 }] }, 409);
 });
 
 test('chi ha pagato non sparisce riducendo i giocatori', async () => {
@@ -808,6 +813,87 @@ test('incassi: gli articoli di una prenotazione sono sempre dell’azienda fisca
   q = await book(840); await go('/player', { i: 1, person: altro.id }); await go('/sell', { i: 1, items: [{ id: a.id, q: 1, price: 500 }] });
   const all = R.shares(b)[1]; await go('/pay', { i: 1, paid: true }); assert.deepEqual(await delta(), [all, 0]);
   assert.equal((await pool.query('SELECT count(*) AS n FROM (SELECT 1 FROM payments GROUP BY booking_id, player, company HAVING booking_id IS NOT NULL AND sum(amount) < 0) x')).rows[0].n, 0);
+});
+
+test('maestri: li cambia solo il gestore, una o più discipline', async () => {
+  const k = { surname: 'Volée', name: 'Ugo', sports: ['padel', 'tennis'] };
+  assert.equal((await desk('/api/coaches', k)).status, 403);
+  for (const x of [{ sports: [] }, { sports: ['golf'] }, { name: ' ' }]) assert.equal((await boss('/api/coaches', { ...k, ...x })).status, 400);
+  const { coach } = await boss('/api/coaches', k);
+  assert.deepEqual(coach.sports, ['tennis', 'padel']);
+  assert.equal((await boss('/api/coaches', { ...k, surname: 'volée' })).status, 409);
+  assert.deepEqual((await boss('/api/coaches/' + coach.id, { ...k, sports: ['squash'] })).coach.sports, ['squash']);
+  assert.deepEqual((await state()).coaches.map(x => [x.surname, x.active]), [['Volée', true]]);
+  assert.equal((await desk(`/api/coaches/${coach.id}/delete`, {})).status, 403);
+  assert.equal((await boss(`/api/coaches/${coach.id}/delete`, {})).n, 0);
+  assert.equal((await state()).coaches[0].active, false);
+  assert.equal((await boss('/api/coaches/' + coach.id, k)).status, 404);
+  assert.equal((await boss('/api/coaches', k)).status, 200); // il nome torna disponibile
+});
+
+test('lezioni: tariffa per categoria e numero di persone, maestro libero, ognuno paga la sua', async () => {
+  const d = R.add(D, 55), set = (key, value) => boss('/api/config', { key, value });
+  const who = async (surname, card) => {
+    const { person: p } = await desk('/api/people', { phone: '333 111 2222', surname, name: 'Allievo' });
+    if (card) { const { type: t } = await boss('/api/card-types', { name: 'Lez ' + surname, price: 0, expires: R.add(d, 30) }); assert.equal((await desk('/api/memberships', { person: p.id, type: t.id, start: R.today(), price: 0, end: t.expires })).status, 200); }
+    return p;
+  };
+  const soc = await who('Socio', true), fre = await who('Frequente'), ter = await who('Terzo');
+  const mk = async (surname, sports) => (await boss('/api/coaches', { surname, name: 'Maestro', sports })).coach;
+  const uno = await mk('Uno', ['tennis']), due = await mk('Due', ['tennis', 'padel']);
+  const f = o => ({ type: 'lezione', court: 't1', sport: 'tennis', date: d, dates: [d], start: 600, dur: 60, coach: uno.id, pl: [{ p: soc.id }, { p: fre.id }], ...o });
+  const book = (o, status = 200) => desk('/api/bookings', f(o)).then(r => { assert.equal(r.status, status, r.error); return r.b?.[0] ?? r; });
+  // Senza tariffa non si prenota, e lo dice già il controllo.
+  assert.match((await book({}, 409)).error, /tariffa/); assert.match((await desk('/api/check', f())).why, /tariffa/);
+  assert.equal((await desk('/api/config', { key: 'les.tennis.socio.1', value: 20 })).status, 403);
+  for (const [k, v] of [['les.tennis.socio.4', 1], ['les.golf.socio.0', 1], ['les.tennis.altro.0', 1], ['les.tennis.socio.0', -1]]) assert.equal((await set(k, v)).status, 400);
+  await set('les.tennis.socio.1', 20);
+  assert.match((await book({}, 409)).error, /Frequente Allievo è Frequentatore/); // manca solo quella dei frequentatori
+  await set('les.tennis.esterno.1', 25.5);
+  assert.deepEqual((await desk('/api/check', f({ pl: [{ p: soc.id }, { p: null }] }))).seats, [{ cat: 'socio', c: 2000 }, null]);
+  // Servono maestro e persone, diverse tra loro.
+  await book({ coach: null }, 400); await book({ pl: [] }, 400); await book({ pl: [{ p: soc.id }, {}] }, 400); await book({ pl: [{ p: soc.id }, { p: soc.id }] }, 400); await book({ pl: [{ p: soc.id }] }, 409); await book({ pl: Array(5).fill({ p: soc.id }) }, 400);
+  let b = await book({});
+  assert.deepEqual([b.coach, b.name, b.person, b.price, b.light, R.shares(b), R.due(b)], [uno.id, 'Socio Allievo', soc.id, 4550, 0, [2000, 2550], 4550]);
+  // Il maestro non può essere in due campi insieme e insegna solo le sue discipline.
+  assert.match((await book({ court: 't2', start: 630 }, 409)).error, /Uno Maestro ha già una lezione dalle 10:00/);
+  await book({ court: 'p1', sport: 'padel', start: 900 }, 409);
+  await assert.rejects(pool.query(`INSERT INTO bookings (court, sport, date, start_min, dur, type, name, cat, price, pl, coach_id) VALUES ('t2','tennis',$1,630,60,'lezione','x','esterno',0,'[]',$2)`, [d, uno.id]), { constraint: 'coach_busy' });
+  const go = async (path, q, status = 200) => { const r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...q }); assert.equal(r.status, status, r.error); if (r.b) b = r.b; return r; };
+  // Ognuno paga la sua, all'azienda della sua categoria.
+  const cash = async () => (await state(R.today(), R.today())).cash[R.today()] ?? {}, was = await cash();
+  await go('/pay', { all: true });
+  const now = await cash(); assert.deepEqual([now.soci - (was.soci ?? 0), now.fiscale - (was.fiscale ?? 0)], [2000, 2550]); assert.ok(R.isPaid(b));
+  // Una tariffa nuova non tocca la lezione già prenotata, neanche spostandola; più lunga costa in proporzione.
+  await set('les.tennis.socio.1', 30);
+  const m = await go('', { ...f({ start: 660 }) }); assert.equal(b.price, 4550);
+  await go('', f({ start: 660, dur: 90 })); assert.deepEqual([b.pl.map(p => p.c), R.due(b)], [[4500, 3825], 3775]);
+  assert.equal((await desk('/api/undo', { op: m.op })).status, 409);
+  // Cambiando persona cambia la sua tariffa; non si può mettere due volte la stessa né un nome a mano.
+  await go('/player', { i: 1, person: soc.id }, 400); await go('/player', { i: 1, n: 'Pippo' }, 400);
+  await go('/player', { i: 1, person: ter.id }); assert.deepEqual([b.pl[1].n, b.pl[1].c, b.price], ['Terzo Allievo', 3825, 8325]);
+  await go('/player', { i: 0, person: fre.id }); assert.deepEqual([b.name, b.person, b.cat, b.pl[0].c, b.price], ['Frequente Allievo', fre.id, 'esterno', 3825, 7650]);
+  // Chi ha pagato non sparisce; una lezione può diventare una prenotazione, senza portarsi le tariffe.
+  await set('les.tennis.esterno.0', 40);
+  await go('', f({ start: 660, pl: [{ p: fre.id }] }), 409);
+  for (const i of [0, 1]) await go('/pay', { i, paid: false });
+  assert.deepEqual(await cash(), was.soci === undefined ? { ...was, soci: 0, fiscale: was.fiscale ?? 0 } : was);
+  await go('', f({ type: 'gioco', start: 660, np: 2, person: soc.id })); assert.deepEqual([b.coach, b.pl.some(p => 'c' in p || 'cat' in p), b.pl.length], [null, false, 2]);
+  await go('', f({ start: 660, pl: [{ p: fre.id }] })); assert.deepEqual([b.price, b.pl.length], [4000, 1]);
+  // Il maestro eliminato resta sulle sue lezioni, che si possono ancora spostare, ma non si sceglie più.
+  assert.equal((await boss(`/api/coaches/${uno.id}/delete`, {})).n, 1);
+  await go('', f({ start: 720, pl: [{ p: fre.id }] })); assert.equal(b.coach, uno.id);
+  await book({ start: 900 }, 409);
+  // Annullata: ciò che era stato pagato si restituisce. Il maestro torna libero.
+  await go('', f({ start: 720, coach: due.id, pl: [{ p: fre.id }] })); await go('/pay', { all: true });
+  const { op } = await go('/cancel', {}); b = (await state(d, d)).b.find(x => x.id === b.id); assert.equal(R.refund(b), 4000);
+  const x = await book({ start: 720, court: 't2', coach: due.id });
+  assert.equal((await desk('/api/undo', { op })).status, 409);
+  assert.equal((await desk(`/api/bookings/${x.id}/cancel`, { rev: x.rev })).status, 200); assert.equal((await desk('/api/undo', { op })).status, 200);
+  // Eliminando la persona la lezione resta, con il nome, e si può spostare.
+  b = (await state(d, d)).b.find(x => x.id === b.id); const p = (await desk('/api/people/' + fre.id)).person;
+  assert.equal((await desk(`/api/people/${fre.id}/delete`, { rev: p.rev })).status, 200);
+  await go('', f({ start: 780, coach: due.id, pl: b.pl })); assert.deepEqual([b.name, b.person, b.price], ['Frequente Allievo', null, 4000]);
 });
 
 test('l’aggiornamento conserva i dati già inseriti', async () => {

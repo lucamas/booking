@@ -22,8 +22,8 @@ const text = (v, max, empty) => {
 const phone = v => { const s = text(v, 25, ''); if (s && !/^\+?[\d\s./-]{5,}$/.test(s)) throw bad('Numero di telefono non valido.'); return s; };
 const password = v => { if (typeof v !== 'string' || v.length < 10 || v.length > 200) throw bad('La password deve avere almeno 10 caratteri.'); return v; };
 
-const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, light, light_set, pl, st, paid, series, user_id AS by, person_id AS person, rev`;
-const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', light: 'light', light_set: 'light_set', pl: 'pl', st: 'st', paid: 'paid', person: 'person_id' };
+const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, light, light_set, pl, st, paid, series, user_id AS by, person_id AS person, coach_id AS coach, rev`;
+const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', light: 'light', light_set: 'light_set', pl: 'pl', st: 'st', paid: 'paid', person: 'person_id', coach: 'coach_id' };
 const val = (k, v) => k === 'pl' ? JSON.stringify(v) : v;
 const config = async (db, lock = '') => (await db.query(`SELECT data FROM config WHERE id = 1 ${lock}`)).rows[0].data;
 /** Posti di una prenotazione: il primo è di chi prenota, gli altri restano vuoti finché non si assegnano. p = persona in anagrafica. */
@@ -154,7 +154,60 @@ async function moveCash(c, me, old, b) {
   for (const [i, p] of b.pl.entries()) if (p.paid && old.pl[i] && who(old, i) !== who(b, i)) await settle(c, me, b, i, p.paid, true);
 }
 /** Giocatori ammessi per lo sport. Una prenotazione già fatta può tenere il numero che aveva. */
-const readNp = (q, sport, old) => old?.sport === sport && old.pl.length && q.np === old.pl.length ? q.np : pick(q.np, R.SPORTS[sport].pl, 'Numero di giocatori');
+const readNp = (q, sport, old) => old?.type === 'gioco' && old.sport === sport && old.pl.length && q.np === old.pl.length ? q.np : pick(q.np, R.SPORTS[sport].pl, 'Numero di giocatori');
+
+// ---------- lezioni ----------
+const COACH = 'id, surname, name, sports, active';
+const oneLine = v => typeof v === 'string' ? v.replace(/\s+/g, ' ') : v;
+function readCoach(q) {
+  const k = { surname: text(oneLine(q.surname), 60, 'Scrivi il cognome.'), name: text(oneLine(q.name), 60, 'Scrivi il nome.') };
+  if (!Array.isArray(q.sports) || !q.sports.length) throw bad('Scegli almeno una disciplina.');
+  for (const s of q.sports) pick(s, Object.keys(R.SPORTS), 'Disciplina');
+  return { ...k, sports: Object.keys(R.SPORTS).filter(s => q.sports.includes(s)) };
+}
+const logCoach = (c, me, action, before, after) => c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, action, before && { coach: before }, after && { coach: after }]);
+/** Controlla che il maestro tenga lezioni di quello sport e sia libero. Una lezione già fatta può tenere il suo, anche se non è più in elenco. */
+async function checkCoach(c, id, b, old) {
+  const k = (await c.query(`SELECT ${COACH} FROM coaches WHERE id = $1 FOR SHARE`, [int(id, 1, 2 ** 31 - 1, 'Maestro')])).rows[0];
+  const his = old?.type === 'lezione' && old.sport === b.sport && old.coach === id;
+  if (!k || !his && !(k.active && k.sports.includes(b.sport))) throw new Fail(409, `Questo maestro non tiene lezioni di ${R.SPORTS[b.sport].n.toLowerCase()}: scegline un altro.`);
+  const x = (await c.query(`SELECT ${COLS} FROM bookings WHERE coach_id = $1 AND date = $2 AND start_min < $3 AND start_min + dur > $4
+    AND st IN ('ok','assente') AND id <> $5 ORDER BY start_min LIMIT 1`, [id, b.date, b.start + b.dur, b.start, old?.id ?? 0])).rows[0];
+  if (x) throw new Fail(409, `${fullName(k)} ha già una lezione dalle ${R.hm(x.start)} alle ${R.hm(x.start + x.dur)}: ${x.name}.`);
+}
+/**
+ * Chi prende la lezione: [{n, p, phone, cat, c}], dove c è quanto paga secondo la sua categoria in quel giorno.
+ * ids = persone in anagrafica, null se non ancora scelte. La tariffa già concordata resta, se non cambia nulla che la determina.
+ */
+async function lessonSeats(c, cfg, b, ids, old) {
+  const np = ids.length, seen = ids.filter(Boolean), was = old?.type === 'lezione' && old.sport === b.sport && old.dur === b.dur && old.pl.length === np ? old : null;
+  const sport = R.SPORTS[b.sport].n.toLowerCase(), many = np > 1 ? `${np} persone` : 'una persona';
+  if (new Set(seen).size < seen.length) throw bad('La stessa persona è inserita due volte.');
+  if (!was && !R.hasLesson(cfg, b.sport, np)) throw new Fail(409, `Le lezioni di ${sport} per ${many} non hanno una tariffa: non si possono prenotare.`);
+  const out = [];
+  for (const id of ids) {
+    if (!id) { out.push(null); continue; }
+    const p = (await c.query('SELECT id, surname, name, phone FROM people WHERE id = $1 FOR SHARE', [int(id, 1, 2 ** 31 - 1, 'Persona')])).rows[0], had = old?.pl.find(x => x.p === id);
+    if (!p && !had) throw new Fail(409, 'Una delle persone scelte non è più in anagrafica.');
+    const n = p ? fullName(p) : had.n, cat = R.catOn(await cardsOf(c, id), b.date), seat = was?.pl.find(x => x.p === id && x.cat === cat);
+    const cost = seat ? seat.c : R.lessonFee(cfg, b.sport, cat, np, b.dur);
+    if (!cost) throw new Fail(409, `${n} è ${R.CATS[cat]}: le lezioni di ${sport} per ${many} non hanno una tariffa per questa categoria.`);
+    out.push({ n, p: id, phone: p?.phone ?? '', cat, c: cost });
+  }
+  return out;
+}
+const seatIds = q => { if (!Array.isArray(q.pl) || !q.pl.length || q.pl.length > R.LESSON_MAX) throw bad(`Una lezione è per 1-${R.LESSON_MAX} persone.`); return q.pl.map(x => x?.p || null); };
+/** Campi di una lezione. La prima persona fa da intestataria, come chi prenota nelle altre prenotazioni. Ciò che era già sul posto, pagamenti e articoli, resta. */
+async function readLesson(c, cfg, b, q, old) {
+  const ids = seatIds(q);
+  if (!q.coach) throw bad('Scegli il maestro.');
+  if (ids.includes(null)) throw bad('Scegli dall’anagrafica tutte le persone della lezione.');
+  await checkCoach(c, q.coach, b, old);
+  const seats = await lessonSeats(c, cfg, b, ids, old), [one] = seats;
+  const here = (await c.query('SELECT 1 FROM people WHERE id = $1', [one.p])).rows.length;
+  return { coach: q.coach, name: one.n, person: here ? one.p : null, phone: one.phone, cat: one.cat, price: seats.reduce((s, x) => s + x.c, 0), light: 0,
+    pl: seats.map(({ phone, ...x }, i) => ({ paid: 0, ...old?.pl[i], ...x })) };
+}
 
 // ---------- utenti ----------
 const USER = `id, login, name, phone, role, must_change, active, person_id AS person,
@@ -313,7 +366,7 @@ export const routes = {
     if (to < from || R.add(from, 62) < to) throw bad('Periodo non valido.');
     const v = await version(pool); // prima dei dati: una modifica arrivata nel mezzo si vede al giro dopo
     if (q.v === v) return { same: true };
-    const [cfg, b, cash, names, shop, purse, used] = await Promise.all([config(pool),
+    const [cfg, b, cash, names, shop, purse, used, coaches] = await Promise.all([config(pool),
       pool.query(`SELECT ${COLS} FROM bookings WHERE date BETWEEN $1 AND $2 ORDER BY date, start_min, id`, [from, to]),
       pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, company, sum(amount) AS sum FROM payments
         WHERE (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1, 2`, [from, to]),
@@ -322,17 +375,24 @@ export const routes = {
         WHERE st = 'ok' AND (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to]),
       pool.query('SELECT person_id AS id, sum(amount) AS sum FROM credit_moves WHERE person_id IS NOT NULL GROUP BY 1 HAVING sum(amount) > 0'),
       pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, -sum(amount) AS sum FROM credit_moves
-        WHERE kind <> 'ricarica' AND (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to])]);
+        WHERE kind <> 'ricarica' AND (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to]),
+      pool.query(`SELECT ${COACH} FROM coaches ORDER BY lower(surname), lower(name)`)]);
     const sums = {}; // per giorno e per azienda
     for (const r of cash.rows) (sums[r.date] ??= {})[r.company] = r.sum;
     // Le annullate servono solo se c'è ancora denaro da restituire, o articoli da incassare.
-    return { v, cfg, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x) || R.due(x)), cash: sums, shop: Object.fromEntries(shop.rows.map(r => [r.date, r.sum])),
+    return { v, cfg, coaches: coaches.rows, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x) || R.due(x)), cash: sums, shop: Object.fromEntries(shop.rows.map(r => [r.date, r.sum])),
       purse: Object.fromEntries(purse.rows.map(r => [r.id, r.sum])), used: Object.fromEntries(used.rows.map(r => [r.date, r.sum])), firms: Object.fromEntries(names.rows.map(r => [r.id, r.name])) };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
     const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), x = await findClash(pool, { ...f, date: d0 }, q.id || 0);
     const why = cfg.closed.includes(d0) ? 'Quel giorno il circolo è chiuso.' : x ? clashText(cfg, x) : '';
     const old = q.id ? (await pool.query(`SELECT ${COLS} FROM bookings WHERE id = $1`, [int(q.id, 1, 2 ** 31 - 1, 'Codice')])).rows[0] : null;
+    if (f.type === 'lezione') {
+      // Ciò che manca ancora non è un errore: si controlla solo quello già scelto.
+      const b = { ...f, date: d0 }, one = async fn => { try { return { v: await fn() }; } catch (e) { if (e instanceof Fail) return { m: e.message }; throw e; } };
+      const s = await one(() => lessonSeats(pool, cfg, b, seatIds(q), old)), k = q.coach ? await one(() => checkCoach(pool, q.coach, b, old)) : {};
+      return { why: why || k.m || s.m || '', seats: s.v?.map(x => x && { cat: x.cat, c: x.c }) ?? [] };
+    }
     const person = q.person == null ? null : int(q.person, 1, 2 ** 31 - 1, 'Persona');
     return { why, cat: (await tariffs(pool, person, text(q.name, 130, ''), [d0], old))[0] };
   }],
@@ -352,14 +412,15 @@ export const routes = {
   })],
   'POST /api/bookings': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     if (!Array.isArray(q.dates) || !q.dates.length || q.dates.length > 24) throw bad('Scegli il giorno.');
-    const cfg = await config(c), dates = [...new Set(q.dates.map(date))].sort(), f = readForm(cfg, q, dates), g = f.type === 'gioco', np = g ? readNp(q, f.sport) : 0;
-    const who = await booker(c, q), name = who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
+    const cfg = await config(c), dates = [...new Set(q.dates.map(date))].sort(), f = readForm(cfg, q, dates), g = f.type === 'gioco', les = f.type === 'lezione', np = g ? readNp(q, f.sport) : 0;
+    const who = await booker(c, q), name = les ? '' : who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
     const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), pl: players(name, np), series: dates.length > 1 ? randomUUID() : null };
     const op = randomUUID(), out = [], cats = await tariffs(c, base.person, name, dates);
     for (const [i, d] of dates.entries()) {
       if (cfg.closed.includes(d)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
       const x = await findClash(c, { ...f, date: d });
       if (x) throw new Fail(409, clashText(cfg, x));
+      if (les) { out.push(await insert(c, op, me, { ...base, date: d, ...await readLesson(c, cfg, { ...f, date: d }, q) })); continue; }
       out.push(await insert(c, op, me, { ...base, date: d, cat: cats[i], price: g ? R.price(cfg, f.sport, cats[i], f.start, f.dur, np) : 0, light: g ? R.light(cfg, f.sport, f.start, f.dur) : 0 }));
     }
     return { b: out };
@@ -370,14 +431,17 @@ export const routes = {
     f.date = date(q.date);
     const who = await booker(c, q);
     f.person = who?.id ?? null;
-    f.name = who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
+    // Una lezione inserita prima delle tariffe si può spostare così com'è.
+    const plain = R.isOldLesson(b) && f.type === 'lezione' && !q.coach && !q.pl?.length, les = f.type === 'lezione' && !plain;
+    f.name = les ? '' : who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
     f.phone = phone(q.phone);
     const moved = b.date !== f.date || b.start !== f.start || b.court !== f.court;
     if (cfg.closed.includes(f.date) && b.date !== f.date) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
     const x = await findClash(c, f, b.id);
     if (x) throw new Fail(409, clashText(cfg, x));
     [f.cat] = await tariffs(c, f.person, f.name, [f.date], b);
-    const np = g ? readNp(q, f.sport, b) : 0;
+    f.coach = null;
+    const np = g ? readNp(q, f.sport, b) : les ? seatIds(q).length : 0;
     // Il prezzo già concordato resta, se non cambia nulla che lo determina.
     const same = ['type', 'sport', 'cat', 'dur', 'start'].every(k => b[k] === f[k]) && R.isDouble(b.sport, b.pl.length) === R.isDouble(f.sport, np);
     // La luce scelta dalla segreteria resta anche se cambia l'orario.
@@ -388,8 +452,10 @@ export const routes = {
     if (gone) throw new Fail(409, `${gone.n || 'Uno dei giocatori da togliere'} ha già pagato: prima segna la quota come non pagata.`);
     const buyer = b.pl.slice(np).find(p => p.art);
     if (buyer) throw new Fail(409, `${buyer.n || 'Uno dei giocatori da togliere'} ha articoli sul conto: prima toglili.`);
-    f.pl = g ? players(f.name, np).map((p, i) => !b.pl[i] ? p : i ? b.pl[i] : { ...b.pl[i], n: f.name }) : [];
-    if (b.paid && f.type !== 'lezione') throw new Fail(409, 'Questa lezione è segnata come pagata: prima segnala come non pagata.');
+    // Categoria e tariffa della persona (cat, c) sono solo delle lezioni.
+    f.pl = g ? players(f.name, np).map((p, i) => { if (!b.pl[i]) return p; const { c, cat, ...seat } = b.pl[i]; if (i) return seat; delete seat.p; return { ...seat, n: f.name }; }) : [];
+    if (les) Object.assign(f, await readLesson(c, cfg, f, q, b));
+    if (b.paid && !plain) throw new Fail(409, 'Questa lezione è segnata come pagata: prima segnala come non pagata.');
     const op = randomUUID(), now = await change(c, op, me, moved ? 'spostata' : 'modificata', b, f);
     await moveCash(c, me, b, now);
     return { b: now, moved, op };
@@ -421,7 +487,7 @@ export const routes = {
   })],
   'POST /api/bookings/:id/lesson-paid': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev);
-    if (!R.live(b) || b.type !== 'lezione') throw new Fail(409, 'Questa lezione non c’è più.');
+    if (!R.live(b) || !R.isOldLesson(b)) throw new Fail(409, 'Questa lezione non c’è più.');
     return { b: await change(c, randomUUID(), me, 'pagamento', b, { paid: q.paid === true }) };
   })],
   // Aggiunge o toglie la luce: cambia solo il prezzo, quello già pagato resta e si incassa o si restituisce la differenza.
@@ -436,7 +502,7 @@ export const routes = {
   // Articoli sul conto di un giocatore. Con quello che ha già pagato, resta da incassare la differenza.
   'POST /api/bookings/:id/sell': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev);
-    if (!R.live(b) || b.type !== 'gioco') throw new Fail(409, 'Questa prenotazione è stata disdetta.');
+    if (!R.live(b) || !b.pl.length) throw new Fail(409, 'Questa prenotazione è stata disdetta.');
     const pl = structuredClone(b.pl), seat = pl[int(q.i, 0, pl.length - 1, 'Giocatore')], sold = await addItems(c, q.items, seat.art ??= []);
     return { b: await change(c, randomUUID(), me, 'venduto ' + sold, b, { pl }) };
   })],
@@ -452,7 +518,16 @@ export const routes = {
     const cfg = await config(c), b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
     const who = await booker(c, { type: 'gioco', person: q.person }), n = who ? fullName(who) : text(q.n, 60, i ? '' : 'Scrivi il nome di chi prenota.');
     const patch = { pl };
-    if (i) {
+    if (b.type === 'lezione') {
+      // Cambia chi prende la lezione: paga la tariffa della sua categoria.
+      if (!who) throw bad('Scegli dall’elenco una persona in anagrafica.');
+      if (pl.some((x, k) => k !== i && x.p === who.id)) throw bad('Questa persona prende già la lezione.');
+      const cat = R.catOn(await cardsOf(c, who.id), b.date), cost = cat === pl[i].cat ? pl[i].c : R.lessonFee(cfg, b.sport, cat, pl.length, b.dur);
+      if (!cost) throw new Fail(409, `${n} è ${R.CATS[cat]}: questa lezione non ha una tariffa per la sua categoria.`);
+      Object.assign(pl[i], { n, p: who.id, cat, c: cost });
+      patch.price = pl.reduce((s, x) => s + x.c, 0);
+      if (!i) Object.assign(patch, { name: n, person: who.id, phone: who.phone, cat });
+    } else if (i) {
       // Chi ha prenotato, o nessuno: il posto torna da assegnare.
       const free = who ? who.id === b.person : !n || n === b.name;
       const { p, ...seat } = pl[i]; // pagamenti e articoli restano sul posto
@@ -494,9 +569,9 @@ export const routes = {
       const b = await lockBooking(c, o.id, after.rev);
       const x = await findClash(c, o, o.id);
       if (x) throw new Fail(409, 'Non si può ripristinare. ' + clashText(cfg, x));
-      const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid = false, light = b.light, light_set = b.light_set } = o;
+      const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid = false, light = b.light, light_set = b.light_set, coach = null } = o;
       const person = o.person ? (await c.query('SELECT id FROM people WHERE id = $1 FOR SHARE', [o.person])).rows[0]?.id ?? null : null; // nel frattempo può essere stata eliminata
-      const now = await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, light, light_set, pl, st, paid, person });
+      const now = await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, light, light_set, pl, st, paid, person, coach });
       await moveCash(c, me, b, now);
     }
     return { n: rows.length };
@@ -634,6 +709,27 @@ export const routes = {
     if (!old) throw new Fail(404, 'Articolo non trovato.');
     await logArticle(c, me, 'articolo eliminato', old, null);
     return {};
+  })],
+
+  // --- maestri: l'elenco arriva con lo stato, qui lo cambia il gestore ---
+  'POST /api/coaches': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const k = readCoach(q), coach = (await c.query(`INSERT INTO coaches (surname, name, sports) VALUES ($1,$2,$3) RETURNING ${COACH}`, [k.surname, k.name, k.sports])).rows[0];
+    await logCoach(c, me, 'maestro inserito', null, coach);
+    return { coach };
+  })],
+  'POST /api/coaches/:id': [['gestore'], async ({ pool, me, q, id }) => tx(pool, async c => {
+    const k = readCoach(q), old = (await c.query(`SELECT ${COACH} FROM coaches WHERE id = $1 AND active FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!old) throw new Fail(404, 'Maestro non trovato.');
+    const coach = (await c.query(`UPDATE coaches SET surname = $2, name = $3, sports = $4 WHERE id = $1 RETURNING ${COACH}`, [old.id, k.surname, k.name, k.sports])).rows[0];
+    await logCoach(c, me, 'maestro modificato', old, coach);
+    return { coach };
+  })],
+  // Le lezioni già prenotate restano con lui: n dice quante ce ne sono da oggi in poi.
+  'POST /api/coaches/:id/delete': [['gestore'], async ({ pool, me, id }) => tx(pool, async c => {
+    const old = (await c.query(`UPDATE coaches SET active = false WHERE id = $1 AND active RETURNING ${COACH}`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!old) throw new Fail(404, 'Maestro non trovato.');
+    await logCoach(c, me, 'maestro eliminato', old, null);
+    return { n: (await c.query(`SELECT count(*) AS n FROM bookings WHERE coach_id = $1 AND date >= $2 AND st = 'ok'`, [old.id, R.today()])).rows[0].n };
   })],
 
   // --- Proshop: articoli venduti senza prenotazione e incassati subito. Una vendita registrata non si annulla ---
