@@ -427,10 +427,11 @@ const kind = p => p.card ? `<b>Socio</b> fino al ${itD(p.card)}` : 'Frequentator
 
 // ---------- tessere ----------
 const cardSt = m => m.st !== 'ok' ? 'Annullata' : m.end < today() ? 'Scaduta' : m.start > today() ? 'Non ancora iniziata' : 'Valida';
+const formUrl = id => `/api/memberships/${id}/form.pdf`;
 function vCards() {
   const { cards: ms, cardTotal: n } = S, q = U.card.trim();
   return `<div class="bar"><h2>Tessere</h2><input class="find" id="mfind" type="search" placeholder="Cerca una persona" aria-label="Cerca le tessere di una persona" value="${esc(U.card)}"><button class="main" data-a="sell">Vendi tessera</button></div>
- ${ms.length ? `<div class="users"><table><thead><tr><th>Persona</th><th>Tessera</th><th>Stato</th><th>Dal</th><th>Al</th><th>Costo</th><th></th></tr></thead><tbody>${ms.map(m => `<tr class="${['Valida', 'Non ancora iniziata'].includes(cardSt(m)) ? '' : 'off'}"><td>${m.person ? `<button class="link" data-a="card" data-id="${m.person}">${esc(m.who)}</button>` : 'Persona eliminata'}</td><td>${esc(m.name)}</td><td>${cardSt(m)}</td><td>${itD(m.start)}</td><td>${itD(m.end)}</td><td>${eur(m.price)}</td><td>${m.st === 'ok' && m.end >= today() ? `<button class="danger" data-a="card-del" data-id="${m.id}" aria-label="Annulla la tessera di ${esc(m.who || 'persona eliminata')}">Annulla</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${n > ms.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${ms.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
+ ${ms.length ? `<div class="users"><table><thead><tr><th>Persona</th><th>Tessera</th><th>Stato</th><th>Dal</th><th>Al</th><th>Costo</th><th></th></tr></thead><tbody>${ms.map(m => `<tr class="${['Valida', 'Non ancora iniziata'].includes(cardSt(m)) ? '' : 'off'}"><td>${m.person ? `<button class="link" data-a="card" data-id="${m.person}">${esc(m.who)}</button>` : 'Persona eliminata'}</td><td>${esc(m.name)}</td><td>${cardSt(m)}</td><td>${itD(m.start)}</td><td>${itD(m.end)}</td><td>${eur(m.price)}</td><td>${m.st === 'ok' && m.person ? `<a class="btn" href="${formUrl(m.id)}" target="_blank" rel="noopener" aria-label="Modulo di tesseramento di ${esc(m.who)}">Modulo</a> ` : ''}${m.st === 'ok' && m.end >= today() ? `<button class="danger" data-a="card-del" data-id="${m.id}" aria-label="Annulla la tessera di ${esc(m.who || 'persona eliminata')}">Annulla</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${n > ms.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${ms.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${q ? 'Nessuna tessera trovata' : 'Nessuna tessera venduta'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Chi compra una tessera diventa Socio fino alla scadenza.'}</p></div>`}`;
 }
 const onSale = t => t.active && t.expires >= today();
@@ -1052,7 +1053,7 @@ function show() {
 }
 function hide() { D = null; if (dlg.open) dlg.close(); }
 /** op si può annullare, pdf è l'indirizzo di una stampa da aprire. */
-let tt; function toast(m, op, pdf) { undoOp = op || null; const t = $('#toast'); t.innerHTML = `<span>${esc(m)}</span>${op ? '<button data-a="undo">Ripristina</button>' : ''}${pdf ? `<a href="${pdf}" target="_blank" rel="noopener">Ricevuta PDF</a>` : ''}`; t.hidden = false; if (t.showPopover) { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; undoOp = null; }, op || pdf ? 9000 : 5000); }
+let tt; function toast(m, op, pdf, label = 'Ricevuta PDF') { undoOp = op || null; const t = $('#toast'); t.innerHTML = `<span>${esc(m)}</span>${op ? '<button data-a="undo">Ripristina</button>' : ''}${pdf ? `<a href="${pdf}" target="_blank" rel="noopener">${label}</a>` : ''}`; t.hidden = false; if (t.showPopover) { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; undoOp = null; }, op || pdf ? 9000 : 5000); }
 
 // ---------- azioni ----------
 /** Mette al suo posto la prenotazione aggiornata dal server e ridisegna. */
@@ -1456,7 +1457,7 @@ const ACT = {
     if (!R.isDate(f.start)) return fail('Scegli da quando vale.', '#s-start');
     const end = t.expires;
     if (f.start > end) return fail('L’inizio deve essere prima della scadenza.', '#s-start');
-    try { await post('/api/memberships', { person: f.person.id, type: t.id, start: f.start, price: t.price, end }); }
+    let card; try { ({ card } = await post('/api/memberships', { person: f.person.id, type: t.id, start: f.start, price: t.price, end })); }
     catch (e) {
       if (D !== d) throw e;
       // Costi e tessere possono essere cambiati nel frattempo: si mostrano quelli di adesso.
@@ -1464,7 +1465,7 @@ const ACT = {
       if (D === d && $('#serr')) fail(e.message);
       return;
     }
-    hide(); await refresh(); toast(`Tessera venduta: ${f.name} è ${f.start > today() ? 'Socio dal ' + itD(f.start) + ' al ' : 'Socio fino al '}${itD(end)}.`);
+    hide(); await refresh(); toast(`Tessera venduta: ${f.name} è ${f.start > today() ? 'Socio dal ' + itD(f.start) + ' al ' : 'Socio fino al '}${itD(end)}.`, null, formUrl(card.id), 'Stampa modulo');
   },
   'card-del'(e) { D = { k: 'mdel', m: S.cards.find(m => m.id === +e.id) }; show(); },
   async 'card-del-ok'() { await post(`/api/memberships/${D.m.id}/cancel`); hide(); await refresh(); toast('Tessera annullata.'); },
