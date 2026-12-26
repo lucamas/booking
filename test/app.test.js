@@ -1028,6 +1028,56 @@ test('registratore: documenti inviati e risposte', () => {
   assert.equal(P.parse('<html>'), null);
 });
 
+test('bilancio: ricavi del giorno per argomento e per azienda', async () => {
+  const t = R.today(), d = R.add(D, 48), read = async () => (await desk('/api/balance?date=' + t)).rows;
+  assert.equal((await marco('/api/balance?date=' + t)).status, 403); assert.equal((await desk('/api/balance?date=ieri')).status, 400);
+  assert.deepEqual((await desk('/api/balance?date=' + R.add(t, 1))).rows, {}, 'conta il giorno dell’incasso, non della partita');
+  let z = await read();
+  /** Solo ciò che è cambiato dall'ultima volta: {voce: [fiscale, soci]}. */
+  const delta = async () => {
+    const n = await read(), out = {}, of = (x, k, f) => x[k]?.[f] ?? 0;
+    for (const k of Object.keys(R.INCOME)) { const v = ['fiscale', 'soci'].map(f => of(n, k, f) - of(z, k, f)); if (v.some(Boolean)) out[k] = v; }
+    assert.ok(Object.keys(n).every(k => k in R.INCOME));
+    // I totali per azienda sono gli stessi del Riepilogo.
+    const cash = (await state(t, t)).cash[t] ?? {};
+    for (const f of ['fiscale', 'soci']) assert.equal(Object.keys(n).reduce((s, k) => s + of(n, k, f), 0), cash[f] ?? 0);
+    z = n; return out;
+  };
+  const mk = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Bilancio', name })).person, socio = await mk('Socio'), altro = await mk('Altro');
+  const { type } = await boss('/api/card-types', { name: 'Bilancio', price: 7000, expires: d });
+  await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 7000, end: d }); assert.deepEqual(await delta(), { tessere: [0, 7000] });
+  await desk('/api/credits', { key: crypto.randomUUID(), person: altro.id, paid: 600, bonus: 0 }); assert.deepEqual(await delta(), { ricariche: [600, 0] });
+  const { article: a } = await boss('/api/articles', { name: 'Polsino bilancio', price: 500 }), items = [{ id: a.id, q: 1, price: 500 }];
+  await desk('/api/sales', { key: crypto.randomUUID(), items }); assert.deepEqual(await delta(), { articoli: [500, 0] });
+
+  let b; const go = async (path, body) => { const r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...body }); assert.equal(r.status, 200); b = r.b; };
+  const book = async o => { b = (await desk('/api/bookings', form({ date: d, ...o }))).b[0]; return R.shares(b)[0]; }, tennis = { court: 't1', sport: 'tennis', dur: 60, np: 2 };
+  // Quota e articolo pagati insieme si dividono; un articolo aggiunto dopo è solo un articolo; tolto, torna indietro da lì.
+  let q = await book({ ...tennis, person: altro.id }); await go('/sell', { i: 0, items }); await go('/pay', { i: 0, paid: true }); assert.deepEqual(await delta(), { tennis: [q, 0], articoli: [500, 0] });
+  await go('/sell', { i: 0, items }); await go('/pay', { i: 0, paid: true }); assert.deepEqual(await delta(), { articoli: [500, 0] });
+  await go('/unsell', { i: 0, k: 0 }); await go('/pay', { i: 0, paid: true }); assert.deepEqual(await delta(), { articoli: [-500, 0] });
+  // Cambiando chi paga la quota passa all'altra azienda, l'articolo no.
+  const q2 = R.shares(b)[0] - 500; await go('/player', { i: 0, person: socio.id }); const moved = await delta();
+  assert.deepEqual(Object.keys(moved), ['tennis']); assert.equal(moved.tennis[0], -q2); assert.ok(moved.tennis[1] > 0);
+  await go('/player', { i: 0, person: altro.id }); await go('/pay', { i: 0, paid: true }); await delta();
+  // Annullata: si rende la quota, l'articolo resta venduto.
+  await desk(`/api/bookings/${b.id}/cancel`, { rev: b.rev }); b = (await state(d, d)).b.find(x => x.id === b.id);
+  const back = R.refund(b); assert.equal((await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true })).status, 200); assert.deepEqual(await delta(), { tennis: [-back, 0] });
+
+  // Il socio paga la quota alla sua azienda e l'articolo a quella fiscale. Il credito speso non è un altro ricavo.
+  q = await book({ person: socio.id }); await go('/sell', { i: 0, items }); await go('/pay', { i: 0, paid: true }); assert.deepEqual(await delta(), { padel: [0, q], articoli: [500, 0] });
+  await go('/pay', { i: 0, paid: false }); assert.deepEqual(await delta(), { padel: [0, -q], articoli: [-500, 0] });
+  q = await book({ ...tennis, start: 720, person: altro.id }); await go('/sell', { i: 0, items }); await go('/pay', { i: 0, credit: true }); assert.deepEqual(await delta(), {});
+  await go('/pay', { i: 0, paid: true }); assert.deepEqual(await delta(), { ...(q > 600 ? { tennis: [q - 600, 0] } : {}), articoli: [Math.min(500, q + 500 - 600), 0] });
+
+  // Gli incassi fatti prima dell'aggiornamento si dividono allo stesso modo.
+  const arts = async () => (await pool.query("SELECT id, art FROM payments WHERE booking_id = $1 ORDER BY id", [b.id])).rows, was = await arts();
+  assert.ok(was.some(r => r.art > 0));
+  const v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
+  await pool.query('ALTER TABLE payments DROP COLUMN art'); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v]);
+  await migrate(pool); assert.deepEqual(await arts(), was);
+});
+
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
   await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id, DROP COLUMN receipt_id, DROP COLUMN fisc; DROP TABLE receipts, credit_moves, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');

@@ -286,6 +286,22 @@ ALTER TABLE payments
 CREATE INDEX IF NOT EXISTS payments_todo ON payments (booking_id, player) WHERE fisc AND receipt_id IS NULL;
 CREATE INDEX IF NOT EXISTS payments_receipt ON payments (receipt_id) WHERE receipt_id IS NOT NULL;
 UPDATE config SET data = '{"doc":{"on":false,"ip":"","tls":false,"serial":"","dep":{"campo":0,"lezioni":0,"articoli":0,"ricariche":0}}}' || data;
+`, `
+-- Bilancio: quanta parte dell'incasso di una prenotazione è per gli articoli. Il resto è del campo o della lezione.
+-- Negli incassi già fatti si ricava da come sta ora il posto: prima la quota, poi gli articoli.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS art int NOT NULL DEFAULT 0;
+WITH seat AS (
+  SELECT b.id, (t.i - 1)::int AS i, (t.p->>'paid')::int AS paid,
+    (SELECT coalesce(sum((x->>'c')::int * (x->>'q')::int), 0)::int FROM jsonb_array_elements(coalesce(t.p->'art', '[]')) x) AS art,
+    CASE WHEN b.st = 'annullata' THEN 0 WHEN b.type = 'lezione' THEN coalesce((t.p->>'c')::int, 0)
+      ELSE b.price / jsonb_array_length(b.pl) + (t.i - 1 < b.price % jsonb_array_length(b.pl))::int END AS quota
+  FROM bookings b, jsonb_array_elements(b.pl) WITH ORDINALITY AS t(p, i) WHERE b.pl::text LIKE '%"art"%'
+), run AS (
+  SELECT y.id, y.amount, sum(y.amount) OVER w AS upto, sum(y.amount) OVER (PARTITION BY y.booking_id, y.player) - least(sum(y.amount) OVER (PARTITION BY y.booking_id, y.player), greatest(0, least(s.art, s.paid - s.quota))) AS court
+  FROM payments y JOIN seat s ON s.id = y.booking_id AND s.i = y.player WHERE y.company = 'fiscale'
+  WINDOW w AS (PARTITION BY y.booking_id, y.player ORDER BY y.id)
+)
+UPDATE payments y SET art = r.amount - (least(r.upto, r.court) - least(r.upto - r.amount, r.court)) FROM run r WHERE r.id = y.id;
 `];
 
 export function connect(url) {
