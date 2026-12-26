@@ -63,8 +63,6 @@ export function courseReceipt({ co, logo, e, who, on }) {
   const sum = e.rates.reduce((s, r) => s + r.c, 0), got = e.rates.reduce((s, r) => s + r.paid, 0); y += 12;
   for (const [l, n, o] of [['Costo del corso', sum], ['Pagato', got], ['Resta da pagare', sum - got, { font: 'bold', size: 13 }]]) { put(l, LEFT + 260, y, { width: 130, ...o }); put(eur(n), RIGHT - 118, y, { width: 110, align: 'right', ...o }); y = doc.y + 4; }
 
-  // Accanto ai totali, così resta sopra il testo in fondo anche con dieci rate.
-  y += 6; doc.moveTo(LEFT, y).lineTo(LEFT + 190, y).lineWidth(0.7).strokeColor(MUT).stroke(); put('Timbro e firma', LEFT, y + 4, { width: 190, align: 'center', size: 9, color: MUT });
   if (co.foot) { const o = { size: 8.5, color: MUT, align: 'center' }, h = doc.font('text').fontSize(o.size).heightOfString(co.foot, { width: WIDTH }); line(BOTTOM - h - 8); put(co.foot, LEFT, BOTTOM - h, o); }
   doc.end();
   return out;
