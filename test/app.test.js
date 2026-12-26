@@ -1330,3 +1330,50 @@ test('corsi: iscrizioni dei soci e rate', async () => {
   e = (await enrol({ len: 2, pay: true, credit: true })).enrolment; const { person: now } = await desk('/api/people/' + socio.id); await desk(`/api/people/${socio.id}/delete`, { rev: now.rev });
   assert.equal((await desk(`/api/course-enrolments/${e.id}/cancel`, { refund: true })).lost, 3000);
 });
+
+test('pagina dei giocatori: mostra il nome del circolo, scritto in modo sicuro, anche senza accesso', async () => {
+  const old = (await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0].name;
+  const set = name => pool.query(`UPDATE config SET data = jsonb_set(data, '{name}', to_jsonb($1::text))`, [name]);
+  try {
+    await set('Tennis <b>Uno</b> & $& Padel');
+    const r = await fetch(base + '/giocatori'), page = await r.text();
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /text\/html/);
+    assert.ok(page.includes('id="club">Tennis &#60;b&#62;Uno&#60;/b&#62; &#38; $&#38; Padel</h1>'));
+    assert.ok(!page.includes('<b>Uno'));
+  } finally { await set(old); }
+});
+
+test('registrazione: crea scheda e accesso collegati, con gli stessi dati obbligatori di una tessera', async () => {
+  const c = client(), { places } = await c('/api/register/places', { q: 'bergamo', birth: '1990-05-10' });
+  const f = { surname: 'Nuovi', name: 'Carla', sex: 'F', birth: '1990-05-10', place: places[0], address: 'Via Roma 1', cap: '24100', city: 'Bergamo', prov: 'bg', phone: '+39 347 111 2233', email: 'Carla@Example.com', password: 'password-carla' };
+  for (const k of ['surname', 'name', 'sex', 'birth', 'place', 'address', 'cap', 'city', 'prov', 'phone', 'email']) assert.equal((await c('/api/register', { ...f, [k]: '' })).status, 400, k);
+  assert.equal((await c('/api/register', { ...f, password: 'corta' })).status, 400);
+  assert.equal((await pool.query(`SELECT 1 FROM people WHERE surname = 'Nuovi'`)).rows.length, 0);
+
+  const r = await c('/api/register', { ...f, cf: 'RSSMRA80A01H501U', role: 'gestore' });
+  assert.equal(r.status, 200); assert.equal(r.user.role, 'giocatore'); assert.equal(r.user.pass, undefined);
+  const { people: [p] } = await desk('/api/people/search', { q: 'nuovi carla' });
+  assert.equal(p.cf, CF.compute({ surname: 'Nuovi', name: 'Carla', sex: 'F', birth: '1990-05-10', code: 'A794' })); // non quello inviato
+  assert.deepEqual(R.missingData(p), []); assert.equal(p.prov, 'BG');
+  assert.equal((await desk('/api/users')).users.find(u => u.login === 'carla@example.com').person, p.id);
+  assert.equal((await c('/api/play')).who, 'Nuovi Carla'); // già dentro
+  assert.equal((await client()('/api/login', { login: 'carla@example.com', password: 'password-carla' })).status, 200);
+
+  // Stessa email, stesso codice, oppure stesso nome e telefono di chi è già in anagrafica senza codice.
+  const other = { ...f, email: 'altra@example.com' };
+  assert.equal((await c('/api/register', { ...f, surname: 'Diversa' })).status, 409);
+  const known = await c('/api/register', other);
+  assert.equal(known.status, 409); assert.ok(!/Nuovi|Carla/.test(known.error));
+  await desk('/api/people', { surname: 'Rapido', name: 'Ugo', phone: '347 999 8877' });
+  assert.equal((await c('/api/register', { ...other, surname: 'Rapido', name: 'Ugo', sex: 'M', phone: '+39 3479998877' })).status, 409);
+  assert.equal((await pool.query(`SELECT 1 FROM users WHERE login = 'altra@example.com'`)).rows.length, 0);
+});
+
+test('registrazione: due invii insieme creano una sola scheda', async () => {
+  const c = client(), { places } = await c('/api/register/places', { q: 'bergamo' });
+  const f = { surname: 'Doppi', name: 'Aldo', sex: 'M', birth: '1985-01-02', place: places[0], address: 'Via Roma 2', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '348 5556677', password: 'password-aldo' };
+  const rs = await Promise.all(['uno@example.com', 'due@example.com'].map(email => c('/api/register', { ...f, email })));
+  assert.deepEqual(rs.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await pool.query(`SELECT 1 FROM people WHERE surname = 'Doppi'`)).rows.length, 1);
+});

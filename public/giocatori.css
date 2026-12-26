@@ -1,0 +1,30 @@
+/* Pagina dei giocatori: a sinistra il campo con il nome del circolo, a destra l'accesso. Sul telefono uno sopra l'altro. */
+.gate{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(400px,1fr)}
+.gate header{position:relative;overflow:hidden;display:flex;align-items:flex-end;padding:clamp(24px,4vw,56px)}
+.gate header svg{position:absolute;inset:0;width:100%;height:100%}
+.gate header g{opacity:.38}
+.gate h1{position:relative;font-size:clamp(32px,4.6vw,64px);line-height:1.02;max-width:12em;overflow-wrap:anywhere;text-wrap:balance}
+.gate main{display:grid;align-items:center;padding:32px clamp(20px,5vw,72px)}
+.gate form{display:grid;gap:18px;width:100%;max-width:380px;margin:auto}
+.gate h2{font-size:30px}
+.gate form p:empty{display:none}
+.gate input{min-height:50px}
+.gate .main{min-height:50px;font-size:17px}
+.gate header::after{content:"";position:absolute;inset:auto 0 0;height:45%;background:linear-gradient(transparent,var(--blue) 85%)}.gate h1{z-index:1}
+.new{border-top:1px solid var(--line);margin-top:6px;padding-top:20px;display:grid;gap:10px}.new button{min-height:50px}
+/* La registrazione è lunga: il campo resta fermo mentre il modulo scorre. */
+.gate form.reg{max-width:520px;gap:22px}
+.long header{position:sticky;top:0;height:100dvh}
+fieldset{border:0;margin:0;padding:0}legend{padding:0;font-size:18px;font-weight:700}
+.reg .f{gap:14px 12px;margin:10px 0 0}.gate select{min-height:50px}
+.tax{background:var(--pan);border-radius:8px;padding:10px 14px}.tax output{display:block;font-size:18px;min-height:1.45em}
+.pass input{margin-top:4px}
+.pass{position:relative}.pass input{padding-right:92px}
+.pass button{position:absolute;right:4px;bottom:3px;border-color:transparent;background:none;color:var(--act);padding:8px 12px;font-size:14px}
+@media(max-width:800px){
+.gate{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+.gate header{min-height:clamp(150px,30dvh,260px);padding:20px}
+
+.long header{position:relative;height:auto;min-height:96px}
+.gate main{align-items:start;padding:28px 20px 32px}
+}

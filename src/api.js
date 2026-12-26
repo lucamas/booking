@@ -238,6 +238,7 @@ async function readLesson(c, cfg, b, q, old) {
 }
 
 // ---------- utenti ----------
+const LOGIN = /^[a-z0-9._@+-]{3,80}$/;
 const USER = `id, login, name, phone, role, must_change, active, person_id AS person,
   (SELECT p.surname || ' ' || p.name FROM people p WHERE p.id = users.person_id) AS who,
   (SELECT max(end_date) FROM memberships m WHERE m.person_id = users.person_id AND m.st = 'ok' AND (now() AT TIME ZONE '${R.TZ}')::date BETWEEN start_date AND end_date) AS card`;
@@ -303,6 +304,37 @@ async function lockPerson(c, id, rev) {
   if (p.rev !== rev) throw new Fail(409, 'Qualcun altro ha appena modificato questa persona. Chiudi e riaprila.');
   return p;
 }
+/** Cifre finali di un telefono, per riconoscere lo stesso numero scritto con o senza prefisso. */
+const TAIL = 9;
+/**
+ * Un giocatore si registra da solo: scheda completa come per una tessera, email compresa perché è il suo nome utente, e accesso collegato.
+ * Chi è già in anagrafica non si collega da solo: codice fiscale, nome e telefono li può conoscere anche qualcun altro.
+ */
+export async function register(pool, q) {
+  text(q.email, 80, 'Scrivi l’email.');
+  // Il codice fiscale è sempre quello calcolato dai dati.
+  const { cf, ...form } = q, p = readPerson(form), login = p.email.toLowerCase(), who = { ...p, place: p.birth_code };
+  if (!p.sex) throw bad('Scegli il sesso: serve per il codice fiscale.');
+  const miss = R.missingData(who).map(x => x[1]);
+  if (miss.length) throw bad(`Manca ancora: ${miss.join(', ')}.`);
+  if (!LOGIN.test(login)) throw bad('Questo indirizzo email non si può usare come nome utente: scrivine un altro.');
+  const pass = await A.hash(password(q.password));
+  return tx(pool, async c => {
+    // Una registrazione alla volta: due invii insieme non creano due schede.
+    await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
+    if ((await c.query('SELECT 1 FROM users WHERE login = $1', [login])).rows.length) throw new Fail(409, 'C’è già un accesso con questa email. Se hai dimenticato la password chiedine una nuova alla segreteria.');
+    const near = (await c.query(`SELECT surname, name, cf FROM people WHERE cf = $1 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL)])).rows;
+    const same = x => CF.words(x.surname + ' ' + x.name).join(' ');
+    if (near.some(x => x.cf === p.cf || same(x) === same(p))) throw new Fail(409, 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di attivare il tuo accesso.');
+    const ks = Object.keys(p), { id } = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING id`, Object.values(p))).rows[0];
+    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,false) ON CONFLICT (login) DO NOTHING RETURNING *`,
+      [login, `${p.name} ${p.surname}`.slice(0, 60), p.phone, id, pass])).rows[0];
+    if (!u) throw new Fail(409, 'C’è già un accesso con questa email.');
+    await logPerson(c, u, 'persona registrata da sola', id);
+    return { user: u, cookie: await A.openSession(c, u.id) };
+  });
+}
+export const places = q => ({ places: findPlaces(text(q.q, 80, ''), CF.isBirth(q.birth, R.today()) ? q.birth : '') });
 /** Modifica una scheda; q contiene tutti i dati e la revisione vista da chi scrive. */
 async function savePerson(c, me, id, q) {
   const old = await lockPerson(c, id, q.rev), p = readPerson(q);
@@ -819,7 +851,7 @@ export const routes = {
   'POST /api/users': [STAFF, async ({ pool, me, q }) => {
     const u = readUser(q), login = text(q.login, 80, 'Scrivi il nome utente.').toLowerCase(), temp = A.tempPassword();
     mayManage(me, u.role);
-    if (!/^[a-z0-9._@+-]{3,80}$/.test(login)) throw bad('Il nome utente deve avere almeno 3 caratteri: lettere, numeri, punto, trattino o un indirizzo email.');
+    if (!LOGIN.test(login)) throw bad('Il nome utente deve avere almeno 3 caratteri: lettere, numeri, punto, trattino o un indirizzo email.');
     const r = await pool.query(`INSERT INTO users (login, name, phone, role, person_id, pass) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (login) DO NOTHING RETURNING ${USER}`,
       [login, u.name, u.phone, u.role, u.person, await A.hash(temp)]);
     if (!r.rows[0]) throw new Fail(409, 'Questo nome utente è già in uso.');
@@ -856,7 +888,7 @@ export const routes = {
     if (!r) throw new Fail(404, 'Persona non trovata.');
     return { person: person(r) };
   }],
-  'POST /api/places': [STAFF, async ({ q }) => ({ places: findPlaces(text(q.q, 80, ''), CF.isBirth(q.birth, R.today()) ? q.birth : '') })],
+  'POST /api/places': [STAFF, async ({ q }) => places(q)],
   'POST /api/people': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     const p = readPerson(q), ks = Object.keys(p);
     await sameCf(c, p);
