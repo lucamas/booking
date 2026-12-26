@@ -234,7 +234,7 @@ export function setConfig(cfg, key, value) {
   return { cfg: next };
 }
 
-// ---------- corsi ----------
+// ---------- corsi: solo per i soci ----------
 /** Volte alla settimana, periodi in cui si può dividere un corso e numero di rate tra cui il gestore sceglie. */
 export const COURSE_FREQS = [1, 2, 3, 4, 5], COURSE_PARTS = [1, 2, 3, 4, 5, 6], COURSE_RATES = [1, 2, 3, 4, 5, 6, 8, 10];
 /** La stessa data n mesi dopo, oppure l'ultimo giorno del mese se più corto. */
@@ -256,10 +256,10 @@ export function courseParts(start, end, n) {
 /** Scadenze proposte per pagare in n rate: la prima si paga all'iscrizione e non ha data. */
 export const rateDates = (start, end, n) => cuts(start, end, n).slice(1);
 /** Ciò che si può comprare di un corso: le durate (lengths) con almeno un prezzo. */
-export const coursePrices = l => Object.values(l.pr).flatMap(p => [p.socio, p.esterno]).filter(c => c > 0);
+export const coursePrices = l => Object.values(l.pr).filter(c => c > 0);
 /**
  * Controlla un corso. lengths[0] è il corso intero, le altre sono i periodi in cui è diviso, in ordine.
- * pr = prezzi in centesimi per volte alla settimana e categoria, 0 = non si può scegliere. plans = [{n: rate, due: scadenze dopo la prima}].
+ * pr = prezzi in centesimi per volte alla settimana, 0 = non si può scegliere. plans = [{n: rate, due: scadenze dopo la prima}].
  * Restituisce { course } ripulito, oppure { error, at } con la casella da correggere.
  */
 export function checkCourse(q) {
@@ -284,12 +284,9 @@ export function checkCourse(q) {
     if (x.end <= x.start) return no(`${x.name}: la fine deve essere dopo l’inizio.`, at + '-end');
     const pr = {}, plans = [];
     for (const f of freqs) {
-      pr[f] = {};
-      for (const cat of Object.keys(CATS)) {
-        const c = l?.pr?.[f]?.[cat] ?? 0;
-        if (!Number.isInteger(c) || c < 0 || c > 1e6) return no(`${x.name}: scrivi un prezzo da 0 a 10.000 euro.`, `${at}-${f}-${cat}`);
-        pr[f][cat] = c;
-      }
+      const c = l?.pr?.[f] ?? 0;
+      if (!Number.isInteger(c) || c < 0 || c > 1e6) return no(`${x.name}: scrivi un prezzo da 0 a 10.000 euro.`, `${at}-${f}`);
+      pr[f] = c;
     }
     for (const n of COURSE_RATES) {
       const p = Array.isArray(l?.plans) && l.plans.find(p => p?.n === n); if (!p) continue;
