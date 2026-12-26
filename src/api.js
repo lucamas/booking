@@ -6,6 +6,7 @@ import * as A from './auth.js';
 import { findPlaces, getPlace } from './places.js';
 import { tx } from './db.js';
 import { courseReceipt } from './receipt.js';
+import { memberForm } from './member-form.js';
 
 export class Fail extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = m => new Fail(400, m);
@@ -489,6 +490,8 @@ async function creditBack(c, me, b, i, amount) {
   return lost;
 }
 const isKey = v => typeof v === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
+
+const pdfName = s => s.normalize('NFD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.pdf';
 
 // ---------- tessere ----------
 const CARD = `m.id, m.person_id AS person, m.name, m.price, m.start_date AS start, m.end_date AS end, m.st`;
@@ -975,8 +978,7 @@ export const routes = {
       pool.query(`SELECT rate_id AS id, (max(at) AT TIME ZONE '${R.TZ}')::date AS "on" FROM (SELECT rate_id, at FROM payments WHERE amount > 0 UNION ALL SELECT rate_id, at FROM credit_moves WHERE amount < 0) m WHERE rate_id = ANY($1) GROUP BY 1`, [e.rates.map(r => r.id)]),
     ]);
     const on = Object.fromEntries(days.map(d => [d.id, d.on])), rates = e.rates.map(r => ({ ...r, on: on[r.id] }));
-    const name = ('ricevuta-corso-' + (e.who ?? e.id)).normalize('NFD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.pdf';
-    return { file: { type: 'application/pdf', name, body: await courseReceipt({ co: data, logo, e: { ...e, sport: more.sport, day: more.day, rates }, who, on: more.today }) } };
+    return { file: { type: 'application/pdf', name: pdfName('ricevuta-corso-' + (e.who ?? e.id)), body: await courseReceipt({ co: data, logo, e: { ...e, sport: more.sport, day: more.day, rates }, who, on: more.today }) } };
   }],
   // Una rata per volta: paid = false la segna come non pagata e restituisce.
   'POST /api/course-enrolments/:id/pay': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
@@ -1234,6 +1236,17 @@ export const routes = {
     await logCard(c, me, 'tessera venduta', m);
     return { card: m };
   })],
+  /** Il modulo da firmare: i dati della persona sono quelli di adesso, la tessera è quella venduta. */
+  'GET /api/memberships/:id/form.pdf': [STAFF, async ({ pool, id }) => {
+    const m = (await pool.query(`SELECT ${CARD} FROM memberships m WHERE id = $1`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!m) throw new Fail(404, 'Tessera non trovata.');
+    if (m.st !== 'ok') throw new Fail(409, 'Questa tessera è stata annullata.');
+    const [{ rows: [who] }, { rows: [{ data, logo }] }] = await Promise.all([
+      pool.query('SELECT surname, name, birth, birth_place, cf, address, cap, city, prov, phone, email FROM people WHERE id = $1', [m.person]),
+      pool.query("SELECT data, logo FROM companies WHERE id = 'soci'")]);
+    if (!who) throw new Fail(409, 'Questa persona non è più in anagrafica.');
+    return { file: { type: 'application/pdf', name: pdfName('tesseramento-' + fullName(who)), body: await memberForm({ co: data, logo, m, who }) } };
+  }],
   'POST /api/memberships/:id/cancel': [STAFF, async ({ pool, me, id }) => tx(pool, async c => {
     const m = (await c.query(`UPDATE memberships m SET st = 'annullata' WHERE id = $1 AND st = 'ok' RETURNING ${CARD}`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
     if (!m) throw new Fail(409, 'Questa tessera è già stata annullata.');

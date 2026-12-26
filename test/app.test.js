@@ -535,10 +535,16 @@ test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna f
   assert.equal(next.status, 200); assert.equal((await get(p.id)).card, end); assert.equal((await get(p.id)).card_last, next.card.end);
   const list = (await desk('/api/memberships/search', { q: 'tesserato uno' })).cards;
   assert.deepEqual(list.map(x => x.price), [15000, 12000]);
+  // Modulo da firmare: solo per il personale, anche con la scheda incompleta.
+  const pdf = (id, who = desk) => fetch(`${base}/api/memberships/${id}/form.pdf`, { headers: { cookie: who.cookie() } });
+  assert.equal((await pdf(m.id, anna)).status, 403); assert.equal((await pdf(999999)).status, 404);
+  const f = await pdf(m.id), body = Buffer.from(await f.arrayBuffer()); assert.deepEqual([f.status, f.headers.get('content-type')], [200, 'application/pdf']);
+  assert.match(f.headers.get('content-disposition'), /tesseramento-tesserato-uno\.pdf/); assert.equal(body.subarray(0, 5).toString(), '%PDF-');
   // Annullate: denaro restituito una volta sola, di nuovo frequentatore.
   for (const x of [m, next.card]) assert.equal((await desk(`/api/memberships/${x.id}/cancel`, {})).status, 200);
   assert.equal((await desk(`/api/memberships/${m.id}/cancel`, {})).status, 409);
   assert.equal(await cash(), c0); assert.equal((await get(p.id)).card, null);
+  assert.equal((await pdf(m.id)).status, 409, 'tessera annullata');
   // Scaduta ieri: di nuovo frequentatore, senza che nessuno faccia nulla.
   const q = await add('Due'); await desk('/api/memberships', sale({ person: q.id, price: 15000, end: end2 }));
   await pool.query('UPDATE memberships SET start_date = start_date - 400, end_date = $2 WHERE person_id = $1', [q.id, R.add(t0, -1)]);
@@ -546,6 +552,7 @@ test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna f
   // Eliminata la persona, la vendita resta senza nome. Fuori vendita: non si vende più.
   assert.equal((await desk(`/api/people/${q.id}/delete`, { rev: q.rev })).status, 200);
   assert.ok((await desk('/api/memberships/search', { q: '' })).cards.some(x => x.person === null && x.who === null));
+  assert.equal((await pdf((await pool.query('SELECT max(id) AS id FROM memberships WHERE person_id IS NULL')).rows[0].id)).status, 409, 'persona eliminata');
   assert.equal(await cash() - c0, 15000);
   await pool.query('UPDATE card_types SET expires = $1 WHERE id = $2', [R.add(t0, -1), type.id]);
   assert.equal((await desk('/api/memberships', sale({ price: 15000, end: R.add(t0, -1) }))).status, 409, 'tipo scaduto');
