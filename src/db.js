@@ -339,6 +339,18 @@ ALTER TABLE credit_moves ADD CONSTRAINT credit_moves_reason CHECK (CASE kind WHE
 CREATE INDEX IF NOT EXISTS credit_moves_enrolment ON credit_moves (enrolment_id) WHERE enrolment_id IS NOT NULL;
 -- Il reparto delle iscrizioni va scritto dal gestore: l'aliquota può essere diversa da quella dei campi.
 UPDATE config SET data = jsonb_set(data, '{doc,dep}', '{"attivita":0}' || (data#>'{doc,dep}'));
+`, `
+-- Corsi configurati dal gestore. lengths = ciò che si può scegliere: il corso intero e gli eventuali periodi, ognuno con prezzi e rate (checkCourse in rules.js).
+CREATE TABLE IF NOT EXISTS courses (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  sport text NOT NULL,
+  start_date date NOT NULL,
+  end_date date NOT NULL,
+  freqs int[] NOT NULL CHECK (cardinality(freqs) > 0), -- volte alla settimana
+  lengths jsonb NOT NULL,
+  CHECK (end_date > start_date)
+);
 `];
 
 export function connect(url) {

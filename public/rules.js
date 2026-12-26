@@ -182,7 +182,7 @@ export const docNo = r => [r.z, r.n].map(x => String(x).padStart(4, '0')).join('
 
 /** Applica una modifica alle impostazioni. Restituisce {cfg} oppure {error}. */
 export function setConfig(cfg, key, value) {
-  const [a, b] = String(key).split('.'), next = structuredClone(cfg), own = (o, k) => Object.hasOwn(o, k);
+  const [a, b] = String(key).split('.'), next = structuredClone(cfg);
   const text = v => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 40;
   const num = v => typeof v === 'number' && Number.isFinite(v) && v >= 0;
   if (key === 'name' || (a === 'courts' && court(b))) {
@@ -232,4 +232,78 @@ export function setConfig(cfg, key, value) {
     next.sp[b][k] = value;
   } else return { error: 'Impostazione sconosciuta.' };
   return { cfg: next };
+}
+
+// ---------- corsi: solo per i soci ----------
+/** Volte alla settimana, periodi in cui si può dividere un corso e numero di rate tra cui il gestore sceglie. */
+export const COURSE_FREQS = [1, 2, 3, 4, 5], COURSE_PARTS = [1, 2, 3, 4, 5, 6], COURSE_RATES = [1, 2, 3, 4, 5, 6, 8, 10];
+/** La stessa data n mesi dopo, oppure l'ultimo giorno del mese se più corto. */
+export function addMonths(k, n) {
+  const [y, m, d] = k.split('-').map(Number), last = new Date(Date.UTC(y, m + n, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
+}
+const own = (o, k) => Object.hasOwn(o, k), DAY = 864e5, daysIn = (a, z) => Math.round((day(z) - day(a)) / DAY) + 1, monthsIn = (a, z) => Math.round(daysIn(a, z) / 30.44);
+/** Le n date che dividono un periodo in parti uguali, compresa la prima: a mesi interi se bastano, altrimenti a giorni. */
+export function cuts(start, end, n) {
+  const m = monthsIn(start, end), len = daysIn(start, end);
+  return Array.from({ length: n }, (_, i) => m >= n ? addMonths(start, Math.round(m * i / n)) : add(start, Math.floor(len * i / n)));
+}
+/** Divide un corso in n periodi, chiamati secondo la loro durata: 1° quadrimestre, 2° quadrimestre... */
+export function courseParts(start, end, n) {
+  const at = cuts(start, end, n), what = { 1: 'mese', 2: 'bimestre', 3: 'trimestre', 4: 'quadrimestre', 6: 'semestre' }[Math.round(monthsIn(start, end) / n)] ?? 'periodo';
+  return at.map((s, i) => ({ name: `${i + 1}° ${what}`, start: s, end: i + 1 < n ? add(at[i + 1], -1) : end }));
+}
+/** Scadenze proposte per pagare in n rate: la prima si paga all'iscrizione e non ha data. */
+export const rateDates = (start, end, n) => cuts(start, end, n).slice(1);
+/** I prezzi di una durata (lengths) che si possono scegliere. */
+export const coursePrices = l => Object.values(l.pr).filter(c => c > 0);
+/**
+ * Controlla un corso. lengths[0] è il corso intero, le altre sono i periodi in cui è diviso, in ordine.
+ * pr = prezzi in centesimi per volte alla settimana, 0 = non si può scegliere. pay = in quante rate si può pagare ogni frequenza (1 = pagamento unico).
+ * due = scadenze dopo la prima per ogni numero di rate, uguali per tutte le frequenze che lo ammettono.
+ * Restituisce { course } ripulito, oppure { error, at } con la casella da correggere.
+ */
+export function checkCourse(q) {
+  const no = (error, at) => ({ error, at }), line = v => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '', name = line(q.name);
+  if (!name) return no('Scrivi il nome del corso.', 'name');
+  if (name.length > 60) return no('Nome troppo lungo: al massimo 60 caratteri.', 'name');
+  if (!own(SPORTS, q.sport)) return no('Scegli la disciplina.', 'sport');
+  if (!isDate(q.start)) return no('Scegli il giorno di inizio.', 'start');
+  if (!isDate(q.end)) return no('Scegli il giorno di fine.', 'end');
+  if (q.end <= q.start) return no('La fine del corso deve essere dopo l’inizio.', 'end');
+  if (q.end > addMonths(q.start, 24)) return no('Un corso può durare al massimo due anni.', 'end');
+  const freqs = COURSE_FREQS.filter(n => Array.isArray(q.freqs) && q.freqs.includes(n)), ls = q.lengths;
+  if (!freqs.length) return no('Scegli almeno una frequenza.', 'freq-1');
+  if (!Array.isArray(ls) || !ls.length || ls.length === 2 || ls.length > 1 + COURSE_PARTS.at(-1)) return no('Periodi non validi.', 'part-1');
+  const lengths = [];
+  for (const [i, l] of ls.entries()) {
+    const at = 'l' + i, prev = lengths[i - 1], x = i ? { name: line(l?.name), start: l?.start, end: l?.end } : { name: 'Corso intero', start: q.start, end: q.end };
+    if (!x.name || x.name.length > 40) return no(x.name ? 'Nome del periodo troppo lungo: al massimo 40 caratteri.' : 'Scrivi il nome del periodo.', at + '-name');
+    if (!isDate(x.start) || x.start < q.start) return no(`${x.name}: l’inizio deve essere dentro il corso.`, at + '-start');
+    if (i > 1 && x.start <= prev.end) return no(`${x.name}: deve iniziare dopo la fine del periodo precedente.`, at + '-start');
+    if (!isDate(x.end) || x.end > q.end) return no(`${x.name}: la fine deve essere dentro il corso.`, at + '-end');
+    if (x.end <= x.start) return no(`${x.name}: la fine deve essere dopo l’inizio.`, at + '-end');
+    const pr = {}, pay = {}, due = {};
+    for (const f of freqs) {
+      const c = l?.pr?.[f] ?? 0;
+      if (!Number.isInteger(c) || c < 0 || c > 1e6) return no(`${x.name}: scrivi un prezzo da 0 a 10.000 euro.`, `${at}-${f}`);
+      pr[f] = c;
+      const ns = l?.pay?.[f] ?? []; pay[f] = COURSE_RATES.filter(n => Array.isArray(ns) && ns.includes(n));
+      if (c && !pay[f].length) return no(`${x.name}: scegli almeno un modo di pagare per ${f === 1 ? '1 volta' : f + ' volte'} a settimana.`, `${at}-rate-${f}-1`);
+    }
+    for (const n of COURSE_RATES) {
+      if (n === 1 || !freqs.some(f => pay[f].includes(n))) continue;
+      const ds = l?.due?.[n];
+      if (!Array.isArray(ds) || ds.length !== n - 1) return no(`${x.name}: scadenze delle rate non valide.`);
+      for (const [j, d] of ds.entries()) {
+        const box = `${at}-due-${n}-${j}`, which = `${x.name}, pagamento in ${n} rate: la scadenza della ${j + 2}ª rata`;
+        if (!isDate(d)) return no(`${which} è da scegliere.`, box);
+        if (j && d <= ds[j - 1]) return no(`${which} deve essere dopo quella precedente.`, box);
+        if (d > x.end) return no(`${which} è dopo la fine.`, box);
+      }
+      due[n] = ds;
+    }
+    lengths.push({ ...x, pr, pay, due });
+  }
+  return { course: { name, sport: q.sport, start: q.start, end: q.end, freqs, lengths } };
 }
