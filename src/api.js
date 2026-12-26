@@ -358,9 +358,55 @@ async function seatLines(c, cfg, b, sums) {
 }
 
 // ---------- corsi ----------
-const COURSE = 'id, name, sport, start_date AS start, end_date AS "end", freqs, lengths';
-const readCourse = q => { const r = R.checkCourse(q); if (r.error) throw bad(r.error); const c = r.course; return [c.name, c.sport, c.start, c.end, c.freqs, JSON.stringify(c.lengths)]; };
+const COURSE = 'k.id, k.name, k.sport, k.start_date AS start, k.end_date AS "end", k.freqs, k.lengths, k.active';
+const readCourse = q => { const r = R.checkCourse(q); if (r.error) throw bad(r.error); const c = r.course; return [c.name, c.sport, c.start, c.end, c.freqs, JSON.stringify(c.lengths), c.active]; };
 const logCourse = (c, me, action, before, after) => c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, action, before && { course: before }, after && { course: after }]);
+/** Una rata r: quanto è pagato in tutto e quanto di questo con il credito. */
+const RATE_CREDIT = '(SELECT coalesce(-sum(amount), 0)::int FROM credit_moves m WHERE m.rate_id = r.id)';
+const RATE_PAID = `((SELECT coalesce(sum(amount), 0)::int FROM payments y WHERE y.rate_id = r.id) + ${RATE_CREDIT})`;
+/** Iscritti (n), quanto è stato incassato (cash, anche da chi si è ritirato), quanto manca (due) e quanto di questo è scaduto (late). ever = ha mai avuto iscrizioni. */
+const COURSES = `SELECT ${COURSE}, t.* FROM courses k LEFT JOIN LATERAL (SELECT count(DISTINCT e.id) FILTER (WHERE e.st = 'ok') AS n, count(e.id) > 0 AS ever, coalesce(sum(p.paid), 0)::int AS cash,
+  coalesce(sum(r.amount - p.paid) FILTER (WHERE e.st = 'ok'), 0)::int AS due, coalesce(sum(r.amount - p.paid) FILTER (WHERE e.st = 'ok' AND r.due < ${TODAY}), 0)::int AS late
+  FROM course_enrolments e LEFT JOIN course_rates r ON r.enrolment_id = e.id LEFT JOIN LATERAL (SELECT ${RATE_PAID} AS paid) p ON true WHERE e.course_id = k.id) t ON true`;
+/** Iscrizioni con le loro rate, in ordine: rates = [{id, due, c, paid, credit}]. */
+const PUPILS = `SELECT e.id, e.course_id AS course, k.name AS title, e.person_id AS person, e.name, e.start_date AS start, e.end_date AS "end", e.freq, e.st, e.created_at AS at,
+  people.surname || ' ' || people.name AS who, people.phone, ${cardUntil(`${TODAY} BETWEEN start_date AND end_date`)} AS card,
+  (SELECT jsonb_agg(jsonb_build_object('id', r.id, 'due', r.due, 'c', r.amount, 'paid', ${RATE_PAID}, 'credit', ${RATE_CREDIT}) ORDER BY r.id) FROM course_rates r WHERE r.enrolment_id = e.id) AS rates
+  FROM course_enrolments e JOIN courses k ON k.id = e.course_id LEFT JOIN people ON people.id = e.person_id`;
+const pupil = async (c, id) => {
+  const e = (await c.query(`${PUPILS} WHERE e.id = $1`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+  if (!e) throw new Fail(404, 'Iscrizione non trovata.');
+  return e;
+};
+/** Come lockEnrol: due incassi insieme non possono contare due volte. */
+async function lockPupil(c, id) {
+  await c.query('SELECT 1 FROM course_enrolments WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')]);
+  const e = await pupil(c, id);
+  if (e.st !== 'ok') throw new Fail(409, 'Questa iscrizione è già stata annullata.');
+  return e;
+}
+const logPupil = (c, me, action, e) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { course: e.course, enrolment: e.id, person: e.person }]);
+/** Incassa ciò che manca delle rate indicate, sempre per l'azienda dei soci. Con il credito si paga fin dove basta. */
+async function payRates(c, me, e, rates, credit) {
+  let purse = credit && e.person ? (await lockPurse(c, [e.person]))[e.person] ?? 0 : 0;
+  if (credit && purse <= 0) throw new Fail(409, 'Sul conto non c’è credito da usare per questo corso.');
+  for (const r of rates) {
+    const n = credit ? Math.min(purse, r.c - r.paid) : r.c - r.paid;
+    if (n <= 0) continue;
+    if (credit) { await moveCredit(c, me, e.person, -n, { rate: r.id }); purse -= n; }
+    else await c.query("INSERT INTO payments (rate_id, amount, user_id, company) VALUES ($1,$2,$3,'soci')", [r.id, n, me.id]);
+  }
+}
+/** Restituisce le rate indicate com'erano state pagate. lost = credito che non torna a nessuno, perché la persona è stata eliminata. */
+async function refundRates(c, me, e, rates) {
+  let back = 0, credit = 0;
+  for (const r of rates) {
+    const cash = r.paid - r.credit; back += cash; credit += r.credit;
+    if (r.credit) await moveCredit(c, me, e.person, r.credit, { rate: r.id });
+    if (cash) await c.query("INSERT INTO payments (rate_id, amount, user_id, company) VALUES ($1,$2,$3,'soci')", [r.id, -cash, me.id]);
+  }
+  return { back, credit, lost: e.person ? 0 : credit };
+}
 
 // ---------- attività sociali ----------
 const ACTIVITY = 'a.id, a.name, a.start_date AS start, a.end_date AS "end", a.price, a.members, a.active';
@@ -417,7 +463,7 @@ const paySale = (c, me, s, amount, how, fisc) => amount && c.query('INSERT INTO 
 const logSale = (c, me, action, s) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { sale: s.id, person: s.person }]);
 
 // ---------- conto crediti ----------
-const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.company, k.at, k.booking_id AS booking, k.sale_id AS sale, k.enrolment_id AS enrol, ${DOC('credit_id', 'k.id')}`;
+const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.company, k.at, k.booking_id AS booking, k.sale_id AS sale, k.enrolment_id AS enrol, k.rate_id AS rate, ${DOC('credit_id', 'k.id')}`;
 /** Saldo delle persone indicate, che restano bloccate fino alla fine: due pagamenti insieme non possono spendere lo stesso credito. */
 async function lockPurse(c, ids) {
   await c.query('SELECT id FROM people WHERE id = ANY ($1) ORDER BY id FOR UPDATE', [ids]);
@@ -427,9 +473,9 @@ const purseOf = async (c, ids) => Object.fromEntries((await c.query('SELECT pers
 /** Chi paga i posti indicati, se è in anagrafica. */
 const payers = (b, seats) => seats.map(i => R.payer(b, i).person).filter(Boolean);
 /** Movimento in uscita (amount negativo) o restituzione, per un posto di una prenotazione o una vendita del Proshop. */
-const moveCredit = (c, me, person, amount, { booking = null, player = null, sale = null, enrol = null }) => c.query(
-  'INSERT INTO credit_moves (key, person_id, kind, amount, booking_id, player, sale_id, enrolment_id, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-  [randomUUID(), person, amount < 0 ? 'uso' : 'storno', amount, booking, player, sale, enrol, me.id]);
+const moveCredit = (c, me, person, amount, { booking = null, player = null, sale = null, enrol = null, rate = null }) => c.query(
+  'INSERT INTO credit_moves (key, person_id, kind, amount, booking_id, player, sale_id, enrolment_id, rate_id, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+  [randomUUID(), person, amount < 0 ? 'uso' : 'storno', amount, booking, player, sale, enrol, rate, me.id]);
 /** Rimette il credito speso per il posto i sul conto da cui era uscito, anche se il posto ha cambiato nome. Restituisce quanto va perso perché la persona è stata eliminata. */
 async function creditBack(c, me, b, i, amount) {
   let lost = 0;
@@ -498,7 +544,7 @@ export const routes = {
   'GET /api/balance': [STAFF, async ({ pool, q }) => {
     const d = date(q.date), rows = {};
     const add = (k, company, n) => { if (n) { rows[k] ??= {}; rows[k][company] = (rows[k][company] ?? 0) + n; } };
-    for (const r of (await pool.query(`SELECT CASE WHEN y.membership_id IS NOT NULL THEN 'tessere' WHEN y.credit_id IS NOT NULL THEN 'ricariche' WHEN y.sale_id IS NOT NULL THEN 'articoli' WHEN y.enrolment_id IS NOT NULL THEN 'attivita'
+    for (const r of (await pool.query(`SELECT CASE WHEN y.membership_id IS NOT NULL THEN 'tessere' WHEN y.credit_id IS NOT NULL THEN 'ricariche' WHEN y.sale_id IS NOT NULL THEN 'articoli' WHEN y.enrolment_id IS NOT NULL THEN 'attivita' WHEN y.rate_id IS NOT NULL THEN 'corsi'
         WHEN b.type = 'lezione' THEN 'lezioni' ELSE b.sport END AS k, y.company, sum(y.amount - y.art) AS n, sum(y.art) AS art
       FROM payments y LEFT JOIN bookings b ON b.id = y.booking_id WHERE (y.at AT TIME ZONE '${R.TZ}')::date = $1 GROUP BY 1, 2`, [d])).rows) {
       add(r.k, r.company, r.n); add('articoli', r.company, r.art);
@@ -863,24 +909,79 @@ export const routes = {
   })],
 
   // --- corsi: periodi, frequenze, prezzi e rate li decide il gestore ---
-  'GET /api/courses': [STAFF, async ({ pool }) => ({ courses: (await pool.query(`SELECT ${COURSE} FROM courses ORDER BY start_date DESC, lower(name), id`)).rows })],
+  // late = rate scadute e non pagate di tutti i corsi, dalla più vecchia.
+  'GET /api/courses': [STAFF, async ({ pool }) => {
+    const [courses, late] = await Promise.all([pool.query(`${COURSES} ORDER BY k.start_date DESC, lower(k.name), k.id`),
+      pool.query(`SELECT * FROM (SELECT r.id, r.due, r.amount - ${RATE_PAID} AS left, e.id AS enrolment, e.person_id AS person, e.name, k.name AS title, people.surname || ' ' || people.name AS who, people.phone
+        FROM course_rates r JOIN course_enrolments e ON e.id = r.enrolment_id JOIN courses k ON k.id = e.course_id LEFT JOIN people ON people.id = e.person_id WHERE e.st = 'ok' AND r.due < ${TODAY}) t WHERE t.left > 0 ORDER BY due, lower(who), id`)]);
+    return { courses: courses.rows, late: late.rows };
+  }],
+  'GET /api/courses/:id': [STAFF, async ({ pool, id }) => {
+    const course = (await pool.query(`${COURSES} WHERE k.id = $1`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!course) throw new Fail(404, 'Corso non trovato.');
+    return { course, pupils: (await pool.query(`${PUPILS} WHERE e.course_id = $1 AND e.st = 'ok' ORDER BY lower(people.surname), lower(people.name), e.start_date, e.id`, [course.id])).rows };
+  }],
   'POST /api/courses': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
-    const course = (await c.query(`INSERT INTO courses (name, sport, start_date, end_date, freqs, lengths) VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${COURSE}`, readCourse(q))).rows[0];
+    const course = (await c.query(`INSERT INTO courses AS k (name, sport, start_date, end_date, freqs, lengths, active) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${COURSE}`, readCourse(q))).rows[0];
     await logCourse(c, me, 'corso inserito', null, course);
     return { course };
   })],
   'POST /api/courses/:id': [['gestore'], async ({ pool, me, q, id }) => tx(pool, async c => {
-    const v = readCourse(q), old = (await c.query(`SELECT ${COURSE} FROM courses WHERE id = $1 FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    const v = readCourse(q), old = (await c.query(`SELECT ${COURSE} FROM courses k WHERE id = $1 FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
     if (!old) throw new Fail(404, 'Corso non trovato.');
-    const course = (await c.query(`UPDATE courses SET name = $2, sport = $3, start_date = $4, end_date = $5, freqs = $6, lengths = $7 WHERE id = $1 RETURNING ${COURSE}`, [old.id, ...v])).rows[0];
+    const course = (await c.query(`UPDATE courses k SET name = $2, sport = $3, start_date = $4, end_date = $5, freqs = $6, lengths = $7, active = $8 WHERE id = $1 RETURNING ${COURSE}`, [old.id, ...v])).rows[0];
     await logCourse(c, me, 'corso modificato', old, course);
     return { course };
   })],
   'POST /api/courses/:id/delete': [['gestore'], async ({ pool, me, id }) => tx(pool, async c => {
-    const old = (await c.query(`DELETE FROM courses WHERE id = $1 RETURNING ${COURSE}`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    const old = (await c.query(`SELECT ${COURSE} FROM courses k WHERE id = $1 FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
     if (!old) throw new Fail(404, 'Corso non trovato.');
+    if ((await c.query('SELECT 1 FROM course_enrolments WHERE course_id = $1 LIMIT 1', [old.id])).rows.length) throw new Fail(409, 'Ha già avuto delle iscrizioni, quindi non si può eliminare. Puoi chiudere le iscrizioni.');
+    await c.query('DELETE FROM courses WHERE id = $1', [old.id]);
     await logCourse(c, me, 'corso eliminato', old, null);
     return {};
+  })],
+
+  // --- iscrizioni ai corsi, solo per i soci ---
+  // len = quale durata in lengths, n = in quante rate. pay = si paga subito ciò che scade oggi, in denaro o con il credito.
+  'POST /api/course-enrolments': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
+    const p = (await c.query('SELECT id, surname, name FROM people WHERE id = $1 FOR UPDATE', [int(q.person, 1, 2 ** 31 - 1, 'Persona')])).rows[0];
+    if (!p) throw new Fail(409, 'La persona scelta non è più in anagrafica.');
+    const k = (await c.query(`SELECT ${COURSE} FROM courses k WHERE id = $1 FOR SHARE`, [int(q.course, 1, 2 ** 31 - 1, 'Corso')])).rows[0];
+    if (!k) throw new Fail(409, 'Questo corso non c’è più.');
+    const l = R.openLengths(k).find(l => l.i === q.len);
+    if (!R.openLengths(k).length) throw new Fail(409, 'Le iscrizioni a questo corso sono chiuse.');
+    if (!l || !l.pr[q.freq] || !l.pay[q.freq].includes(q.n)) throw new Fail(409, 'Questa scelta non è più disponibile: ricontrolla e riprova.');
+    if (R.catOn(await cardsOf(c, p.id), R.today()) !== 'socio') throw new Fail(409, `I corsi sono riservati ai soci: ${fullName(p)} oggi non ha una tessera valida.`);
+    // Chi ha visto altre date o altri importi deve ricontrollare prima di incassare.
+    const rates = R.courseRates(l, q.freq, q.n), seen = Array.isArray(q.rates) ? q.rates : [];
+    if (q.start !== l.start || seen.length !== rates.length || rates.some((r, i) => r.c !== seen[i]?.c || r.due !== seen[i]?.due)) throw new Fail(409, 'Prezzo o scadenze sono appena cambiati: ricontrolla e riprova.');
+    const { id } = (await c.query('INSERT INTO course_enrolments (course_id, person_id, name, start_date, end_date, freq, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [k.id, p.id, l.name, l.start, l.end, q.freq, me.id])).rows[0];
+    for (const r of rates) await c.query('INSERT INTO course_rates (enrolment_id, due, amount) VALUES ($1,$2,$3)', [id, r.due, r.c]);
+    const e = await pupil(c, id);
+    if (q.pay === true) await payRates(c, me, e, e.rates.filter(r => r.due <= R.today()), q.credit === true);
+    await logPupil(c, me, 'iscrizione a un corso', e);
+    return { enrolment: await pupil(c, id) };
+  })],
+  'GET /api/course-enrolments/:id': [STAFF, async ({ pool, id }) => ({ enrolment: await pupil(pool, id) })],
+  // Una rata per volta: paid = false la segna come non pagata e restituisce.
+  'POST /api/course-enrolments/:id/pay': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const e = await lockPupil(c, id), r = e.rates.find(r => r.id === q.rate), yes = q.paid === true;
+    if (!r) throw new Fail(404, 'Rata non trovata.');
+    let out = { back: 0, credit: 0, lost: 0 };
+    if (yes ? r.paid < r.c : r.paid) {
+      if (yes) await payRates(c, me, e, [r], q.credit === true); else out = await refundRates(c, me, e, [r]);
+      await logPupil(c, me, !yes ? 'rata di un corso non pagata' : q.credit === true ? 'rata di un corso pagata con il conto crediti' : 'rata di un corso pagata', e);
+    }
+    return { enrolment: await pupil(c, id), ...out };
+  })],
+  // refund = si restituisce tutto ciò che è stato pagato. Altrimenti resta al circolo. Le rate non pagate non sono più dovute.
+  'POST /api/course-enrolments/:id/cancel': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
+    if (typeof q.refund !== 'boolean') throw bad('Scegli se restituire ciò che è stato pagato.');
+    const e = await lockPupil(c, id), out = q.refund ? await refundRates(c, me, e, e.rates) : { back: 0, credit: 0, lost: 0 };
+    await c.query("UPDATE course_enrolments SET st = 'annullata' WHERE id = $1", [e.id]);
+    await logPupil(c, me, 'iscrizione a un corso annullata', e);
+    return out;
   })],
 
   // --- attività sociali: l'elenco lo decide il gestore, le iscrizioni le prende anche la segreteria ---
@@ -1052,7 +1153,7 @@ export const routes = {
   // --- conto crediti: si spende nelle prenotazioni e nel Proshop. Si ricarica pagando subito, e il gestore può regalare una percentuale in più. Una ricarica registrata non si annulla ---
   'POST /api/credits/search': [STAFF, async ({ pool, q }) => {
     // Il saldo dopo ogni movimento si calcola prima di cercare, su tutti i movimenti della persona.
-    const r = (await pool.query(`SELECT k.*, p.surname || ' ' || p.name AS who, b.court, b.date, b.start_min AS start, a.name AS activity, count(*) OVER () AS n
+    const r = (await pool.query(`SELECT k.*, p.surname || ' ' || p.name AS who, b.court, b.date, b.start_min AS start, a.name AS activity, (SELECT s.name FROM course_rates r JOIN course_enrolments x ON x.id = r.enrolment_id JOIN courses s ON s.id = x.course_id WHERE r.id = k.rate) AS course, count(*) OVER () AS n
       FROM (SELECT ${CREDIT}, sum(k.amount) OVER (PARTITION BY k.person_id ORDER BY k.id) AS balance FROM credit_moves k) k LEFT JOIN people p ON p.id = k.person LEFT JOIN bookings b ON b.id = k.booking LEFT JOIN enrolments e ON e.id = k.enrol LEFT JOIN activities a ON a.id = e.activity_id
       WHERE p.search LIKE ALL ($1::text[]) ORDER BY k.id DESC LIMIT 200`, [likes(q.q)])).rows;
     return { total: r[0]?.n ?? 0, credits: r.map(({ n, ...k }) => k) };

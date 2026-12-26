@@ -166,7 +166,7 @@ export const canEnrol = a => a.active && !isOver(a);
 
 // ---------- bilancio ----------
 /** Voci dei ricavi, nell'ordine in cui si leggono. */
-export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', attivita: 'Attività sociali', ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
+export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', attivita: 'Attività sociali', corsi: 'Corsi', ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
 
 // ---------- scontrini ----------
 /** Ciò che finisce sullo scontrino. Ogni voce ha un reparto del registratore. */
@@ -305,5 +305,9 @@ export function checkCourse(q) {
     }
     lengths.push({ ...x, pr, pay, due });
   }
-  return { course: { name, sport: q.sport, start: q.start, end: q.end, freqs, lengths } };
+  return { course: { name, active: q.active !== false, sport: q.sport, start: q.start, end: q.end, freqs, lengths } };
 }
+/** Durate a cui ci si può ancora iscrivere: con un prezzo e non finite. L'indice è quello in lengths. */
+export const openLengths = (c, on = today()) => !c.active ? [] : c.lengths.map((l, i) => ({ ...l, i })).filter(l => coursePrices(l).length && l.end >= on);
+/** Rate di chi si iscrive il giorno on: [{due, c}]. La prima si paga subito, e così quelle la cui scadenza è già passata. */
+export const courseRates = (l, freq, n, on = today()) => split(l.pr[freq], n).map((c, i) => ({ due: i && l.due[n][i - 1] > on ? l.due[n][i - 1] : on, c }));
