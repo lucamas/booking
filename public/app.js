@@ -1,6 +1,7 @@
 import * as R from './rules.js';
 import * as CF from './cf.js';
 import * as CO from './company.js';
+import * as P from './printer.js';
 const { COURTS, SPORTS, TYPES, ROLES, court, hm, day, add, today, split, shares, due, refund, isPaid, live, clash } = R;
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -20,7 +21,7 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, mycards: [], companies: [], coaches: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], companies: [], coaches: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
@@ -62,6 +63,7 @@ async function load() {
     if (U.tab === 'cards') { const r = await post('/api/memberships/search', { q: U.card }); next.cards = r.cards; next.cardTotal = r.total; }
     if (U.tab === 'shop') { const r = await post('/api/sales/search', { q: U.sale }); next.sales = r.sales; next.saleTotal = r.total; }
     if (U.tab === 'credit') { const r = await post('/api/credits/search', { q: U.credit }); next.credits = r.credits; next.creditTotal = r.total; }
+    if (U.tab === 'docs') next.slips = await post('/api/receipts/search');
     if (U.tab === 'people') Object.assign(next, await post('/api/people/search', { q: U.who }));
   } else next = await read('/api/play');
   if (n !== loadN || me !== ME) return false; // superata da una lettura più recente
@@ -82,6 +84,7 @@ function pic(sp){
 // ---------- segreteria ----------
 const GEAR = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.1l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.27-2.9l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 const ico = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const SLIP = ico('<path d="M5 2.5h14v19l-2.8-1.8-2.1 1.8-2.1-1.8-2.1 1.8-2.1-1.8L5 21.5z"/><path d="M9 7.5h6M9 11.5h6M9 15.5h3"/>');
 /** Le funzioni della segreteria, una per icona nella banda blu: [sezione, nome, icona, azione se non apre una sezione]. Le prossime si aggiungono qui. */
 const FUNCS = [
   ['cal', 'Calendario', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/>')],
@@ -90,17 +93,19 @@ const FUNCS = [
   ['cards', 'Tessere', ico('<rect x="2" y="5" width="20" height="14" rx="2.5"/><circle cx="8" cy="10.6" r="2"/><path d="M4.8 16c.4-1.6 1.6-2.4 3.2-2.4s2.8.8 3.2 2.4M14.5 10h4.5M14.5 14h4.5"/>')],
   ['shop', 'Proshop', ico('<path d="M5 8h14l1.2 12.5H3.8z"/><path d="M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11"/>')],
   ['credit', 'Conto crediti', ico('<path d="M19 7.5V5.5a2 2 0 0 0-2-2H5a2.5 2.5 0 0 0 0 5h14.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2.5 2.5 0 0 1-2.5-2.5V6"/><path d="M21.5 12.5h-4a2 2 0 0 0 0 4h4"/>')],
+  ['docs', 'Scontrini', SLIP],
   ['conf', 'Configurazione', GEAR],
 ];
 const func = k => FUNCS.find(f => f[0] === k)[2];
 function nav() {
   if (!staff() || ME.must_change || !S.cfg) return '';
-  return FUNCS.map(([k, l, i, a = 'tab']) => {
-    const todo = k === 'conf' && boss() && !S.cfg.checked, t = l + (todo ? ': tariffe da controllare' : '');
+  const { todo: open, done } = S.docs, slips = S.cfg.doc.on || open.length || done.length; // l'icona compare solo se il registratore si usa
+  return FUNCS.filter(([k]) => k !== 'docs' || slips || U.tab === k).map(([k, l, i, a = 'tab']) => {
+    const why = k === 'conf' ? boss() && !S.cfg.checked && 'tariffe da controllare' : k === 'docs' && (done.some(r => r.st !== 'emesso') ? 'uno da controllare' : open.some(t => t.n < 0) ? 'uno da annullare' : open.length > 0 && 'da stampare'), todo = !!why, t = l + (why ? ': ' + why : '');
     return `<button class="ic${todo ? ' todo' : ''}" id="nav-${k}" data-a="${a}" data-v="${k}"${U.tab === k ? ' aria-current="page"' : ''} aria-label="${t}" title="${t}">${i}</button>`;
   }).join('');
 }
-const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, shop: vShop, credit: vCredits, conf: vConf })[U.tab]();
+const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, shop: vShop, credit: vCredits, docs: vDocs, conf: vConf })[U.tab]();
 /** Il menu della configurazione, a gruppi: [titolo del gruppo, [sezione, nome, icona, contenuto]...]. Un gruppo senza titolo è solo staccato dagli altri. */
 const CONF = [
   ['', ['sum', 'Riepilogo', ico('<path d="M3.5 20.5h17M6.5 16.5v-5M12 16.5v-12M17.5 16.5v-8"/>'), () => vSum()]],
@@ -114,7 +119,8 @@ const CONF = [
   ['Vendite',
     ['cards', 'Tessere', func('cards'), () => vTypes()],
     ['art', 'Articoli', func('shop'), () => vArticles()],
-    ['credit', 'Conto crediti', func('credit'), () => vCreditSet()]],
+    ['credit', 'Conto crediti', func('credit'), () => vCreditSet()],
+    ['doc', 'Scontrini', SLIP, () => vDocSet()]],
   ['', ['users', 'Accessi', ico('<rect x="4.5" y="10.5" width="15" height="10.5" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5M12 14.8v2"/>'), () => vUsers()]],
 ];
 /** Su schermo largo il menu sta a sinistra della sezione; su quello stretto si vede il menu (`U.menu`) oppure la sezione. */
@@ -123,7 +129,7 @@ function vConf() {
   const [, title, , view] = mine.flatMap(g => g[1]).find(x => x[0] === k);
   const item = ([v, l, i]) => { const todo = v === 'set' && !S.cfg.checked; return `<button id="sec-${v}" data-a="conf" data-v="${v}"${k === v ? ' aria-current="page"' : ''}>${i}<span>${l}${todo ? ' <small>Da controllare</small>' : ''}</span></button>`; };
   return `<div class="conf${U.menu ? ' menu' : ''}"><nav class="side" aria-label="Sezioni della configurazione"><h2>Configurazione</h2>${mine.map(([t, xs]) => `<div class="grp"${t ? ` role="group" aria-label="${t}"` : ''}>${t ? `<p>${t}</p>` : ''}${xs.map(item).join('')}</div>`).join('')}</nav>
- <div class="sec"><button class="link up-to" id="conf-back" data-a="conf-menu">‹ Configurazione</button>${['set', 'names', 'co', 'les', 'credit'].includes(k) ? `<div class="bar"><h2>${title}</h2></div>` : ''}${view()}</div></div>`;
+ <div class="sec"><button class="link up-to" id="conf-back" data-a="conf-menu">‹ Configurazione</button>${['set', 'names', 'co', 'les', 'credit', 'doc'].includes(k) ? `<div class="bar"><h2>${title}</h2></div>` : ''}${view()}</div></div>`;
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno"><div class="end">${x}</div></div>`;
 /** Sport mostrato toccando il nome di un campo: per i campi doppi il secondo, perché il primo si sceglie già dagli altri campi. */
@@ -290,9 +296,9 @@ const itemsText = xs => xs.map(x => `${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}`)
 const when = t => new Date(t).toLocaleString('it-IT', { timeZone: R.TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const firm = k => S.firms[k] || CO.COMPANIES[k].n;
 function vShop() {
-  const { sales: xs, saleTotal: n } = S, q = U.sale.trim();
+  const { sales: xs, saleTotal: n } = S, q = U.sale.trim(), slips = xs.some(s => s.todo || s.doc);
   return `<div class="bar"><h2>Proshop</h2><input class="find" id="sfind" type="search" placeholder="Cerca una persona" aria-label="Cerca le vendite a una persona" value="${esc(U.sale)}"><button class="main" id="till" data-a="till">Nuova vendita</button></div>
- ${xs.length ? `<div class="users sales"><table><thead><tr><th>Quando</th><th>Articoli</th><th>Chi ha comprato</th><th>Totale</th></tr></thead><tbody>${xs.map(s => `<tr class="${s.st === 'ok' ? '' : 'off'}"><td>${when(s.at)}</td><td>${itemsText(s.items)}</td><td>${s.who ? `<button class="link" data-a="card" data-id="${s.person}">${esc(s.who)}</button>` : '<span class="mut">Senza nome</span>'}</td><td>${s.st === 'ok' ? eur(s.total) + (s.credit ? `<br><span class="mut small">${s.credit < s.total ? eur(s.credit) + ' ' : ''}con il conto crediti</span>` : '') : 'Annullata'}</td></tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
+ ${xs.length ? `<div class="users sales"><table><thead><tr><th>Quando</th><th>Articoli</th><th>Chi ha comprato</th><th>Totale</th>${slips ? '<th>Scontrino</th>' : ''}</tr></thead><tbody>${xs.map(s => `<tr class="${s.st === 'ok' ? '' : 'off'}"><td>${when(s.at)}</td><td>${itemsText(s.items)}</td><td>${s.who ? `<button class="link" data-a="card" data-id="${s.person}">${esc(s.who)}</button>` : '<span class="mut">Senza nome</span>'}</td><td>${s.st === 'ok' ? eur(s.total) + (s.credit ? `<br><span class="mut small">${s.credit < s.total ? eur(s.credit) + ' ' : ''}con il conto crediti</span>` : '') : 'Annullata'}</td>${slips ? `<td>${docCell('sale', s)}</td>` : ''}</tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${q ? 'Nessuna vendita trovata' : 'Nessuna vendita'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Qui compaiono gli articoli venduti senza prenotazione.'}</p></div>`}`;
 }
 const buyerText = p => D.credit && p ? 'Il credito usato è già stato incassato con la ricarica.' : 'L’incasso va all’azienda fiscale.';
@@ -316,8 +322,54 @@ const shopText = () => {
 };
 /** Credito usato nella vendita del Proshop: quello che c'è, fino al totale. */
 const tillUse = () => D.k === 'till' && D.credit && D.f.person ? Math.min(D.f.person.credit, shopSum()) : 0;
-/** Scelta tra denaro e conto crediti nel Proshop, solo per chi ha del credito. */
-const tillPay = () => D.f.person?.credit > 0 ? `<div class="how" role="group" aria-label="Come paga"><button data-a="till-how" id="t-cash" data-v="" ${on(!D.credit)}>${CASH}<span>Contanti o carta</span></button><button data-a="till-how" id="t-credit" data-v="1" ${on(D.credit)}>${PURSE}<span>Conto crediti<small>Saldo ${eur(D.f.person.credit)}</small></span></button></div>` : '';
+/** Come paga nel Proshop: contanti o carta se serve lo scontrino, che lo deve riportare; il conto crediti solo per chi ne ha. */
+const tillPay = () => D.f.person?.credit > 0 || S.cfg.doc.on ? `<div class="how${D.f.person?.credit > 0 && S.cfg.doc.on ? ' three' : ''}" role="group" aria-label="Come paga">${S.cfg.doc.on ? howButtons('till-how', !D.credit) : `<button data-a="till-how" id="t-cash" data-v="" ${on(!D.credit)}>${CASH}<span>Contanti o carta</span></button>`}${D.f.person?.credit > 0 ? `<button data-a="till-how" id="t-credit" data-v="1" ${on(D.credit)}>${PURSE}<span>Conto crediti<small>Saldo ${eur(D.f.person.credit)}</small></span></button>` : ''}</div>` : '';
+// ---------- scontrini ----------
+const howButtons = (a, free = true) => [['contanti', CASH, 'Contanti'], ['carta', CARD, 'Carta']].map(([v, i, l]) => `<button data-a="${a}" id="how-${v}" data-v="${v}" ${on(free && (D.how ?? 'contanti') === v)}>${i}<span>${l}</span></button>`).join('');
+/** Pulsante di stampa, o numero dello scontrino già stampato, per una vendita o una ricarica. */
+const docCell = (k, x) => x.todo > 0 ? `<button data-a="print" data-k="${k}" data-id="${x.id}" data-n="${x.todo}" aria-label="Stampa lo scontrino di ${eur(x.todo)}">Stampa</button>` : x.doc ? (x.doc.st === 'emesso' ? R.docNo(x.doc) : 'Da controllare') : '';
+/** Per il posto i di una prenotazione, o per tutti insieme (i = 'all'): quanto resta da mettere su uno scontrino. */
+const docTodo = (b, i) => S.docs.todo.filter(t => t.b === b.id && t.n > 0 && (i === 'all' || t.i === i));
+function vSlip(b, i) {
+  const xs = docTodo(b, i), n = xs.reduce((s, t) => s + t.n, 0);
+  if (i === 'all') return xs.length > 1 ? `<button data-a="print" data-k="booking" data-i="all" id="slip-all" class="slip all">${SLIP}<span>Scontrino unico, ${eur(n)}</span></button>` : '';
+  const wrong = S.docs.todo.some(t => t.b === b.id && t.i === i && t.n < 0), done = S.docs.done.filter(r => r.b === b.id && r.seats.includes(i)), who = esc(R.playerName(b, i));
+  return (n ? `<button data-a="print" data-k="booking" data-i="${i}" id="slip-${i}" class="slip" aria-label="Stampa lo scontrino di ${who}, posto ${i + 1}, ${eur(n)}" title="Stampa lo scontrino, ${eur(n)}">${SLIP}<span>Scontrino</span></button>` : '')
+    + (done.length ? `<p class="small mut slipno">${done.map(r => r.st === 'emesso' ? `Scontrino ${R.docNo(r)}` : '').filter(Boolean).join(', ')}${done.some(r => r.st !== 'emesso') || wrong ? ` <button class="link" data-a="tab" data-v="docs">${wrong ? 'Da annullare' : 'Scontrino da controllare'}</button>` : ''}</p>` : '');
+}
+const docWhat = x => x.booking ? `${cn(x.court)}, ${itD(x.day ?? x.date)} ore ${hm(x.start)}` : x.sale ? 'Proshop' : 'Ricarica del conto crediti';
+const docWho = x => x.who ? esc(x.who) : '<span class="mut">Senza nome</span>';
+function vDocs() {
+  const { todo, done } = S.slips, bad = done.filter(r => ['stampa', 'annullo'].includes(r.st)), ok = done.filter(r => !bad.includes(r));
+  const head = last => `<thead><tr><th>Quando</th><th>Cliente</th><th>Per</th><th>Importo</th><th>${last}</th></tr></thead>`;
+  return `<div class="bar"><h2>Scontrini</h2></div>${S.cfg.doc.on ? '' : '<div class="note"><b>Il registratore non è attivo.</b> Lo attiva il gestore in Configurazione, Scontrini.</div>'}
+ ${bad.length ? `<h3>Da controllare</h3><p class="mut">Il registratore non ha confermato. Guarda se la carta è uscita, poi rispondi.</p><div class="users slips"><table>${head('È uscito?')}<tbody>${bad.map(r => `<tr><td>${when(r.at)}</td><td>${docWho(r)}</td><td>${docWhat(r)}</td><td>${eur(r.total)}</td><td><button data-a="slip-check" data-id="${r.id}">${r.st === 'stampa' ? 'Controlla lo scontrino' : 'Controlla l’annullo'}</button></td></tr>`).join('')}</tbody></table></div><br>` : ''}
+ <h3>Da stampare</h3>${todo.length ? `<div class="users slips"><table>${head('')}<tbody>${todo.map(t => `<tr><td>${when(t.at)}</td><td>${docWho(t)}</td><td>${docWhat(t)}</td><td>${eur(t.total)}</td><td><button data-a="print" data-k="${t.booking ? 'booking' : t.sale ? 'sale' : 'credit'}" data-id="${t.booking ?? t.sale ?? t.credit}"${t.booking ? ` data-i="${t.i}"` : ''} data-n="${t.total}" aria-label="Stampa lo scontrino di ${eur(t.total)}">Stampa</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Nessuno: ogni incasso dell’azienda fiscale ha il suo scontrino.</p>'}
+ ${ok.length ? `<br><h3>Stampati</h3><div class="users"><table>${head('Scontrino')}<tbody>${ok.map(r => `<tr class="${r.st === 'emesso' ? '' : 'off'}"><td>${when(r.at)}</td><td>${docWho(r)}</td><td>${docWhat(r)}</td><td>${eur(r.total)}<br><span class="mut small">${!r.card ? 'contanti' : r.card === r.total ? 'carta' : `${eur(r.card)} con carta`}</span></td><td>${R.docNo(r)} ${r.st === 'annullato' ? 'annullato' : `<button data-a="slip-void" data-id="${r.id}" aria-label="Annulla lo scontrino ${R.docNo(r)}">Annulla</button>${r.back ? ' <span class="tag">Quota restituita: va annullato</span>' : ''}`}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+function vDocSet() {
+  const d = S.cfg.doc, t = (k, l, v, a) => `<label>${l}<input id="c-doc-${k}" data-cfg="doc.${k}" autocomplete="off" spellcheck="false" value="${esc(v)}" ${a}></label>`, yes = [['false', 'No'], ['true', 'Sì']];
+  return `<p class="mut">Per il registratore telematico Epson FP-81II RT. Lo scontrino si stampa solo per gli incassi dell’azienda fiscale, con il pulsante accanto a ogni pagamento. Ogni dato si salva appena esci dalla casella.</p>
+ <h3 style="margin-top:20px">Collegamento</h3><div class="set credit">${t('ip', 'Indirizzo IP del registratore', d.ip, 'inputmode="decimal" placeholder="192.168.1.50" maxlength="15"')}${t('serial', 'Matricola', d.serial, 'placeholder="11 caratteri" maxlength="14" autocapitalize="characters"')}
+ <label>Connessione protetta (https)<select id="c-doc-tls" data-cfg="doc.tls">${opts(yes, d.tls)}</select></label></div>
+ <div class="row"><button data-a="doc-test" id="doc-test" ${d.ip ? '' : 'disabled'}>Prova il collegamento</button><span id="doc-res" class="mut" role="status"></span></div><p class="mut small" style="margin:10px 0 24px">La prova non stampa nulla. La prima volta il browser chiede il permesso di accedere alla rete locale: va accettato su ogni computer della segreteria, che deve essere nella stessa rete del registratore.</p>
+ <h3>Reparti</h3><p class="mut">Il reparto decide l’aliquota IVA. Scrivi per ogni voce il numero del reparto programmato nel registratore: chiedilo a chi lo ha installato, le aliquote al commercialista.</p>
+ <div class="set credit">${Object.entries(R.DEPS).map(([k, l]) => `<label>${l}<input type="number" min="1" max="99" step="1" inputmode="numeric" id="c-doc-dep-${k}" data-cfg="doc.dep.${k}" value="${d.dep[k] || ''}"></label>`).join('')}</div>
+ <h3>Attivazione</h3><div class="set credit"><label>Stampa gli scontrini<select id="c-doc-on" data-cfg="doc.on">${opts(yes, d.on)}</select></label></div><p class="mut">${d.on ? 'Attivo: per ogni pagamento si sceglie contanti o carta, e compare il pulsante per lo scontrino.' : R.docMissing(d) || 'Tutto pronto: scegli Sì per iniziare. Vale per gli incassi da quel momento in poi.'}</p>`;
+}
+/** Il browser lascia parlare questa pagina solo con il registratore che era in Configurazione quando si è aperta. */
+const samePrinter = () => (document.documentElement.dataset.printer ?? '') === R.printerUrl(S.cfg.doc);
+/** Manda al registratore uno scontrino già riservato, o il suo annullo, e registra l'esito. */
+async function deliver(r, st) {
+  const res = await P.print(S.cfg.doc, st === 'stampa' ? P.saleXml(r) : P.voidXml(r));
+  if (res && !res.ok) { await post(`/api/receipts/${r.id}/fail`, { st }); throw new Error(`Il registratore ha rifiutato il documento${res.code ? `: ${res.code}` : ''}. Non è stato registrato nulla, puoi riprovare.`); }
+  if (st === 'stampa' && res?.z && res.n) {
+    try { await post(`/api/receipts/${r.id}/done`, { st, z: res.z, n: res.n, date: res.date || today() }); return R.docNo(res); } catch { /* è uscito ma non è registrato: lo si conferma a mano */ }
+  }
+  // Esito sconosciuto, o annullo, di cui il registratore non garantisce l'esito: risponde chi vede la carta.
+  D = { k: 'slip', r, st, back: D?.k === 'det' ? D : null, f: { z: res?.z || '', n: res?.n || '', date: res?.date || today() }, sure: false }; show();
+  return '';
+}
 // ---------- conto crediti ----------
 const pctText = n => n.toLocaleString('it-IT', { maximumFractionDigits: 2 }) + '%';
 function vCreditSet() {
@@ -331,9 +383,9 @@ function vCreditSet() {
 const moveText = k => k.kind === 'ricarica' ? `Ricarica<br><span class="mut small">${eur(k.paid)} pagati${k.bonus ? ` + ${eur(k.bonus)} di sconto (${pctText(k.pct)})` : ''}</span>`
   : `${k.kind === 'uso' ? 'Pagamento' : 'Restituzione'}<br><span class="mut small">${k.sale ? 'Proshop' : `${cn(k.court)}, ${itD(k.date)} ore ${hm(k.start)}`}</span>`;
 function vCredits() {
-  const { credits: xs, creditTotal: n } = S, q = U.credit.trim();
+  const { credits: xs, creditTotal: n } = S, q = U.credit.trim(), slips = xs.some(k => k.todo || k.doc);
   return `<div class="bar"><h2>Conto crediti</h2><input class="find" id="rfind" type="search" placeholder="Cerca una persona" aria-label="Cerca i movimenti di una persona" value="${esc(U.credit)}"><button class="main" id="topup" data-a="topup">Nuova ricarica</button></div>
- ${xs.length ? `<div class="users"><table><thead><tr><th>Quando</th><th>Persona</th><th>Movimento</th><th>Importo</th><th>Saldo dopo</th></tr></thead><tbody>${xs.map(k => `<tr class="${k.person ? '' : 'off'}"><td>${when(k.at)}</td><td>${k.person ? `<button class="link" data-a="card" data-id="${k.person}">${esc(k.who)}</button>` : 'Persona eliminata'}</td><td>${moveText(k)}</td><td class="${k.amount > 0 ? 'in' : ''}">${k.amount > 0 ? '+' : '−'} ${eur(Math.abs(k.amount))}</td><td>${k.person ? `<b>${eur(k.balance)}</b>` : ''}</td></tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
+ ${xs.length ? `<div class="users"><table><thead><tr><th>Quando</th><th>Persona</th><th>Movimento</th><th>Importo</th><th>Saldo dopo</th>${slips ? '<th>Scontrino</th>' : ''}</tr></thead><tbody>${xs.map(k => `<tr class="${k.person ? '' : 'off'}"><td>${when(k.at)}</td><td>${k.person ? `<button class="link" data-a="card" data-id="${k.person}">${esc(k.who)}</button>` : 'Persona eliminata'}</td><td>${moveText(k)}</td><td class="${k.amount > 0 ? 'in' : ''}">${k.amount > 0 ? '+' : '−'} ${eur(Math.abs(k.amount))}</td><td>${k.person ? `<b>${eur(k.balance)}</b>` : ''}</td>${slips ? `<td>${docCell('credit', k)}</td>` : ''}</tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${q ? 'Nessun movimento trovato' : 'Nessun movimento'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Qui compaiono le ricariche e i pagamenti fatti con il credito, con il saldo di ogni persona.'}</p></div>`}`;
 }
 const catOf = p => p.card ? 'socio' : 'esterno';
@@ -494,12 +546,13 @@ const BIN = ico('<path d="M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 14h10l1-14M10 10.5v6M1
 const CART = ico('<path d="M2.5 3.5h3l2.4 11.2h10.4l2.2-8H6.4"/><circle cx="9" cy="19" r="1.6"/><circle cx="17" cy="19" r="1.6"/>');
 const CROSS = ico('<path d="M6 6l12 12M18 6 6 18"/>');
 const CASH = ico('<rect x="1.5" y="6" width="21" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M5.5 12h.01M18.5 12h.01"/>');
+const CARD = ico('<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20M6 15h4"/>');
 const PURSE = func('credit');
-/** Pulsanti per pagare un posto, o tutte le quote (i = 'all'): la banconota sempre, il conto crediti solo se c'è credito, con quanto se ne può usare. */
+/** Pulsanti per pagare un posto, o tutte le quote (i = 'all'): la banconota sempre, la carta a parte se si stampano gli scontrini, che la distinguono, il conto crediti solo se c'è credito, con quanto se ne può usare. */
 function vPay(b, i, who) {
   const all = i === 'all', seats = all ? b.pl.map((_, k) => k) : [i], q = shares(b), left = seats.reduce((s, k) => s + Math.max(0, q[k] - b.pl[k].paid), 0), use = R.creditUse(b, seats, S.purse).reduce((s, x) => s + x.n, 0);
   const btn = (v, icon, n, t) => `<button data-a="pay" data-i="${i}" data-v="${v}" id="${v}-${i}" aria-label="${who}: paga ${eur(n)} ${t}" title="Paga ${eur(n)} ${t}">${icon}<span>${eur(n)}${all ? '<small>per tutti</small>' : ''}</span></button>`;
-  return btn('cash', CASH, left, 'in contanti o con carta') + (use ? btn('credit', PURSE, use, 'con il conto crediti') : '');
+  return (S.cfg.doc.on ? btn('cash', CASH, left, 'in contanti') + btn('card', CARD, left, 'con carta') : btn('cash', CASH, left, 'in contanti o con carta')) + (use ? btn('credit', PURSE, use, 'con il conto crediti') : '');
 }
 /** Luce della prenotazione: se è nel prezzo, se è pagata, e il pulsante per aggiungerla o toglierla. */
 function vLight(b) {
@@ -560,8 +613,8 @@ function vDlg() {
     const q = shares(b), wide = b.series && S.b.some(x => x.series === b.series && x.court !== b.court && live(x));
     const les = b.type === 'lezione', coach = coachName(b.coach);
     return `<h2 id="dt">${coach ? 'Lezione con ' + esc(coach) : esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono ${les && q.length ? 'di ' + esc(b.name) + ' ' : ''}<a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione continuativa' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: resta' + (refund(b) ? 'no quote da restituire' : 'no articoli da pagare') + '.</span>' })[b.st] || ''}</p>
-  ${q.length ? `<div class="pl sum"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) + (due(b) < R.total(b) ? ` <span class="mut">su ${eur(R.total(b))}</span>` : '') : refund(b) ? 'Da restituire ' + eur(refund(b)) : R.freeSeats(b) ? 'Allievi da inserire' : 'Pagato, ' + eur(R.total(b))}</h3>${due(b) ? `<div class="cash">${vPay(b, 'all', 'Tutte le quote')}</div>` : ''}</div>${b.pl.map((p, i) => { const none = les && !p.n, who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i], sum = eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid); return `<div class="pl"><div class="combo addp"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${les ? `Persona ${i + 1}, cerca in anagrafica` : (i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato') + ', cerca in anagrafica o scrivi un nome'}" ${none ? 'placeholder="Aggiungi un allievo" ' : ''}value="${who}">${live(b) && !none ? `<button type="button" data-a="shop" data-i="${i}" id="shop-${i}" aria-label="Vendi articoli a ${who}, posto ${i + 1}" title="Vendi articoli">${CART}</button>` : ''}</div><div class="cash">${none ? '' : !ok && !over ? vPay(b, i, `${who}, posto ${i + 1}`) + (p.cr ? `<button class="back" data-a="pay" data-i="${i}" data-v="off" aria-label="Rimetti ${eur(p.cr)} sul conto crediti, posto ${i + 1}" title="Rimetti sul conto crediti">già ${eur(p.cr)} dal conto <span aria-hidden="true">×</span></button>` : '')
-      : `<button data-a="pay" data-i="${i}" data-v="off" id="pay-${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? `da rendere ${sum}, segna come restituito` : `pagato ${sum}, segna come non pagato`}"><span>${over ? 'Da rendere ' + sum : q[i] || b.st !== 'annullata' ? 'Pagato ' + sum : 'A posto'}${p.cr ? `<small>${p.cr < p.paid ? eur(p.cr) + ' ' : ''}con il conto crediti</small>` : ''}</span></button>`}</div>${p.art ? `<div class="art">${p.art.map((x, k) => `<button data-a="unsell" data-i="${i}" data-k="${k}" aria-label="Togli ${x.q > 1 ? 'uno: ' : ''}${esc(x.n)} dal conto di ${who}" title="Togli dal conto">${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}, ${eur(x.c * x.q)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : ''}</div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
+  ${q.length ? `<div class="pl sum"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) + (due(b) < R.total(b) ? ` <span class="mut">su ${eur(R.total(b))}</span>` : '') : refund(b) ? 'Da restituire ' + eur(refund(b)) : R.freeSeats(b) ? 'Allievi da inserire' : 'Pagato, ' + eur(R.total(b))}</h3>${due(b) ? `<div class="cash">${vPay(b, 'all', 'Tutte le quote')}</div>` : ''}${vSlip(b, 'all')}</div>${b.pl.map((p, i) => { const none = les && !p.n, who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i], sum = eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid); return `<div class="pl"><div class="combo addp"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${les ? `Persona ${i + 1}, cerca in anagrafica` : (i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato') + ', cerca in anagrafica o scrivi un nome'}" ${none ? 'placeholder="Aggiungi un allievo" ' : ''}value="${who}">${live(b) && !none ? `<button type="button" data-a="shop" data-i="${i}" id="shop-${i}" aria-label="Vendi articoli a ${who}, posto ${i + 1}" title="Vendi articoli">${CART}</button>` : ''}</div><div class="cash">${none ? '' : !ok && !over ? vPay(b, i, `${who}, posto ${i + 1}`) + (p.cr ? `<button class="back" data-a="pay" data-i="${i}" data-v="off" aria-label="Rimetti ${eur(p.cr)} sul conto crediti, posto ${i + 1}" title="Rimetti sul conto crediti">già ${eur(p.cr)} dal conto <span aria-hidden="true">×</span></button>` : '')
+      : `<button data-a="pay" data-i="${i}" data-v="off" id="pay-${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? `da rendere ${sum}, segna come restituito` : `pagato ${sum}, segna come non pagato`}"><span>${over ? 'Da rendere ' + sum : q[i] || b.st !== 'annullata' ? 'Pagato ' + sum : 'A posto'}${p.cr ? `<small>${p.cr < p.paid ? eur(p.cr) + ' ' : ''}con il conto crediti</small>` : ''}</span></button>`}${vSlip(b, i)}</div>${p.art ? `<div class="art">${p.art.map((x, k) => `<button data-a="unsell" data-i="${i}" data-k="${k}" aria-label="Togli ${x.q > 1 ? 'uno: ' : ''}${esc(x.n)} dal conto di ${who}" title="Togli dal conto">${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}, ${eur(x.c * x.q)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : ''}</div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
   ${b.type === 'gioco' && b.st !== 'annullata' ? vLight(b) : ''}
   ${R.isOldLesson(b) ? `<div class="row lesson"><h3>Pagamento della lezione</h3><button data-a="lesson" ${on(b.paid)} aria-label="${b.paid ? 'Pagata, segna come non pagata' : 'Da pagare, segna come pagata'}">${b.paid ? 'Pagata' : 'Da pagare'}</button></div>` : ''}
   <div class="acts">${live(b) ? `<button class="main" data-a="edit">${MOVE}Modifica o sposta</button><button class="danger" data-a="del">${BIN}Annulla ${b.series ? 'solo questa' : 'prenotazione'}</button>` : b.st === 'tardiva' ? `<button class="danger" data-a="del">${BIN}Non far pagare la quota</button>` : ''}<button data-a="x">${CROSS}Chiudi</button></div>
@@ -615,6 +668,15 @@ function vDlg() {
   <p id="qerr" class="err" role="alert">${x ? `In anagrafica c’è già ${esc(x.surname + ' ' + x.name)}${x.phone ? ', telefono ' + esc(x.phone) : ', senza telefono'}.` : ''}</p>
   <div class="row" style="margin-top:14px">${x ? '<button class="main" data-a="quick-use">Usa questa persona</button><button data-a="quick-save">Inserisci comunque</button>' : '<button class="main" data-a="quick-save">Salva e scegli</button>'}<button data-a="quick-back">Indietro</button></div>`;
   }
+  if (D.k === 'paid') return `<h2 id="dt">${D.title}</h2><p class="tot" style="margin-top:14px">Incassati <b>${eur(D.n)}</b></p><div class="row"><button class="main" id="slip-go" data-a="print" data-k="${D.kind}" data-id="${D.id}" data-n="${D.n}">Stampa lo scontrino</button>${close}</div>`;
+  if (D.k === 'slip') {
+    const { r, st, f } = D;
+    if (st === 'annullo') return `<h2 id="dt">È uscito il documento di annullo?</h2><p style="margin:10px 0 16px">Scontrino ${R.docNo(r)} da ${eur(r.total)}. Controlla la carta del registratore.</p><div class="row"><button class="main" data-a="slip-yes">Sì, è uscito</button><button data-a="slip-no">No, non è uscito</button></div>`;
+    return `<h2 id="dt">Lo scontrino è uscito?</h2><p style="margin:10px 0">Da ${eur(r.total)}. Il registratore non ha confermato: controlla la carta. Se è uscito, scrivi il numero che riporta, per esempio 0012-0034.</p>
+  <div class="f"><label>Prime quattro cifre<input id="v-z" type="number" min="1" max="9999" inputmode="numeric" value="${f.z}"></label><label>Ultime quattro cifre<input id="v-n" type="number" min="1" max="9999" inputmode="numeric" value="${f.n}"></label><label class="w">Data<input id="v-date" type="date" value="${f.date}"></label></div>
+  <p id="verr" class="err" role="alert"></p><div class="row"><button class="main" data-a="slip-yes">Sì, è uscito</button><button data-a="slip-no">No, non è uscito</button></div>`;
+  }
+  if (D.k === 'svoid') return `<h2 id="dt">Annullare lo scontrino?</h2><p style="margin:10px 0 16px">${R.docNo(D.r)} del ${itD(D.r.date)}, ${eur(D.r.total)}. Il registratore stampa un documento di annullo. L’incasso resta registrato: se non è stato restituito, si potrà stampare un nuovo scontrino.</p><div class="row"><button class="main" data-a="slip-void-ok">Annulla lo scontrino</button><button data-a="x">Tieni lo scontrino</button></div>`;
   if (D.k === 'shop' || D.k === 'till') {
     const till = D.k === 'till', b = till ? null : cur(); if (!till && (!b || !live(b) || !b.pl[D.i])) return null;
     const who = till ? '<h2 id="dt">Proshop</h2>' : `<h2 id="dt">Vendi articoli</h2><p>Sul conto di <b>${esc(R.playerName(b, D.i))}</b></p>`;
@@ -631,7 +693,7 @@ function vDlg() {
   <div class="combo buyer"><label for="r-name">Persona</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="r-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="r-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="r-who" class="mut small">${topWho(f.person)}</p>
   <div class="cuts" role="group" aria-label="Importo della ricarica">${R.TOPUPS.map(n => `<button id="r-cut-${n}" data-a="cut" data-v="${n}" ${on(n === paid)}>${cutText(n)}</button>`).join('')}</div>
   <label class="other">Oppure scrivi l’importo €<input id="r-amount" type="number" min="0.01" max="10000" step="0.01" inputmode="decimal" autocomplete="off" value="${esc(D.amount)}"></label>
-  <p class="tot" id="r-sum" aria-live="polite">${topSum()}</p><p id="rerr" class="err" role="alert"></p>
+  ${S.cfg.doc.on ? `<div class="how" role="group" aria-label="Come paga">${howButtons('top-how')}</div>` : ''}<p class="tot" id="r-sum" aria-live="polite">${topSum()}</p><p id="rerr" class="err" role="alert"></p>
   <div class="row"><button class="main" id="r-ok" data-a="topup-ok" ${f.person && paid ? '' : 'disabled'}>${topText()}</button>${close}</div>`;
   }
   if (D.k === 'article') {
@@ -776,7 +838,7 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'shop', 'credit'].includes(U.tab) || ['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
+  async tab(e) { if (D) hide(); U.tab = e.v; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'shop', 'credit', 'docs'].includes(U.tab) || ['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
   async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
   'conf-menu'() { U.menu = true; draw(); scrollTo(0, 0); $('#sec-' + conf()).focus({ preventScroll: true }); },
   filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
@@ -828,11 +890,11 @@ const ACT = {
   /** i = posto, o 'all'. v = cash, credit, oppure off per togliere il pagamento o rendere ciò che è di troppo. */
   async pay(e) {
     const old = cur(), all = e.i === 'all', cr = b => b.pl.reduce((s, p) => s + (p.cr ?? 0), 0);
-    const r = await post(at(old) + '/pay', { rev: old.rev, ...(all ? { all } : { i: +e.i, paid: e.v !== 'off' || old.pl[e.i].paid > shares(old)[e.i] }), credit: e.v === 'credit' }), n = cr(r.b) - cr(old);
-    Object.assign(S.purse, r.purse); put(r.b); $(`#pay-${e.i}, #cash-${e.i}`)?.focus();
+    const r = await post(at(old) + '/pay', { rev: old.rev, ...(all ? { all } : { i: +e.i, paid: e.v !== 'off' || old.pl[e.i].paid > shares(old)[e.i] }), credit: e.v === 'credit', how: e.v === 'card' ? 'carta' : 'contanti' }), n = cr(r.b) - cr(old);
+    Object.assign(S.purse, r.purse); put(r.b); $(`#pay-${e.i}, #cash-${e.i}`)?.focus(); const d = D;
     if (n > 0) toast(`${eur(n)} pagati con il conto crediti.${due(r.b) ? ` Restano da pagare ${eur(due(r.b))}.` : ''}`);
     if (n < 0) toast(r.lost ? `${eur(r.lost)} di credito non tornano a nessuno: la persona è stata eliminata.` : `${eur(-n)} restituiti sul conto crediti.`);
-    await refresh();
+    await refresh(); if (D && D === d) show(); // ora si sa se serve lo scontrino
   },
   async lesson() { const b = cur(); put((await post(at(b) + '/lesson-paid', { rev: b.rev, paid: !b.paid })).b); await refresh(); },
   async light() {
@@ -861,11 +923,12 @@ const ACT = {
     toast(`${sum} sul conto di ${R.playerName(b, d.i)}.`);
   },
   async till() { const { articles } = await get('/api/articles'); if (U.tab !== 'shop' || D) return; D = { k: 'till', at: 'art', arts: articles, n: {}, list: [], sel: -1, f: { person: null, name: '', phone: '' } }; show(); if (matchMedia('(pointer:fine)').matches) $('#a-find')?.focus(); },
-  'till-how'(e) { D.credit = !!e.v; show(); },
+  'till-how'(e) { D.credit = e.v === '1'; if (e.v.length > 1) D.how = e.v; show(); },
+  'top-how'(e) { D.how = e.v; show(); },
   async 'till-ok'() {
     const d = D, f = d.f; $('#aerr').textContent = '';
     if (!f.person && f.name.trim()) { $('#aerr').textContent = 'Scegli la persona dall’elenco, oppure svuota la casella.'; $('#b-name').focus(); return; }
-    const q = { person: f.person?.id ?? null, items: d.arts.filter(a => d.n[a.id]).map(a => ({ id: a.id, q: d.n[a.id], price: a.price })), credit: tillUse() }, sig = JSON.stringify(q);
+    const q = { person: f.person?.id ?? null, items: d.arts.filter(a => d.n[a.id]).map(a => ({ id: a.id, q: d.n[a.id], price: a.price })), credit: tillUse(), how: D.how ?? 'contanti' }, sig = JSON.stringify(q);
     if (d.sig !== sig) { d.sig = sig; d.key = crypto.randomUUID(); } // riprovando la stessa vendita non se ne registra un'altra
     let r; try { r = await post('/api/sales', { ...q, key: d.key }); }
     catch (e) {
@@ -877,10 +940,45 @@ const ACT = {
       if (D !== d || !$('#aerr')) throw e;
       $('#aerr').textContent = e.message; return;
     }
-    if (D === d) hide();
-    const { total, credit, company } = r.sale;
+    const { total, credit, company, todo } = r.sale;
+    if (D === d) { if (todo > 0) paidDlg('sale', r.sale.id, todo, 'Venduto'); else hide(); }
     toast('Venduto: ' + [credit && `${eur(credit)} dal conto crediti`, total > credit && `incassati ${eur(total - credit)}, ${firm(company)}`].filter(Boolean).join(', ') + '.');
-    await refresh(); $('#till')?.focus();
+    await refresh(); if (!D) $('#till')?.focus();
+  },
+  /** k = booking, sale o credit. Per una prenotazione i = posto, o 'all' per uno scontrino solo. */
+  async print(e) {
+    if (!samePrinter()) throw new Error('L’indirizzo del registratore è cambiato: ricarica la pagina e riprova.');
+    const b = e.k === 'booking' && !e.id ? cur() : null, xs = b ? docTodo(b, e.i === 'all' ? 'all' : +e.i) : [];
+    const q = e.k === 'booking' ? { booking: b?.id ?? +e.id, seats: b ? xs.map(t => t.i) : [+e.i], total: b ? xs.reduce((s, t) => s + t.n, 0) : +e.n } : { [e.k]: +e.id, total: +e.n };
+    toast('Invio al registratore…');
+    await P.check(S.cfg.doc);
+    let no; try { no = await deliver((await post('/api/receipts', q)).receipt, 'stampa'); } finally { await refresh().catch(() => {}); if (D?.k === 'det') show(); }
+    if (!no) return;
+    if (D?.k === 'paid') hide();
+    toast(`Scontrino ${no} stampato.`);
+  },
+  'slip-check'(e) { const r = S.slips.done.find(r => r.id === +e.id); D = { k: 'slip', r, st: r.st, back: null, f: { z: '', n: '', date: r.at.slice(0, 10) } }; show(); },
+  async 'slip-yes'() {
+    const { r, st, back } = D, v = k => $('#v-' + k).value;
+    if (st === 'stampa') {
+      if (![v('z'), v('n')].every(x => /^\d{1,4}$/.test(x) && +x > 0) || !R.isDate(v('date'))) { $('#verr').textContent = 'Scrivi numero e data come sono sullo scontrino.'; return; }
+      try { await post(`/api/receipts/${r.id}/done`, { st, z: +v('z'), n: +v('n'), date: v('date') }); } catch (x) { if ($('#verr')) { $('#verr').textContent = x.message; return; } throw x; }
+    } else await post(`/api/receipts/${r.id}/done`, { st });
+    D = back; await refresh(); if (D) show(); else hide(); toast(st === 'stampa' ? 'Scontrino registrato.' : 'Scontrino annullato.');
+  },
+  async 'slip-no'() { const { r, st, back } = D; await post(`/api/receipts/${r.id}/fail`, { st }); D = back; await refresh(); if (D) show(); else hide(); toast(st === 'stampa' ? 'Lo scontrino resta da stampare.' : 'Lo scontrino resta valido.'); },
+  'slip-void'(e) { D = { k: 'svoid', r: S.slips.done.find(r => r.id === +e.id) }; show(); },
+  async 'slip-void-ok'() {
+    const { r } = D;
+    if (!samePrinter()) throw new Error('L’indirizzo del registratore è cambiato: ricarica la pagina e riprova.');
+    await P.check(S.cfg.doc);
+    try { await deliver((await post(`/api/receipts/${r.id}/void`)).receipt, 'annullo'); } finally { await refresh().catch(() => {}); }
+  },
+  /** Se l'indirizzo è appena cambiato la pagina si ricarica da sola e la prova riparte. */
+  async 'doc-test'() {
+    if (!samePrinter()) { try { sessionStorage.setItem('doc-test', '1'); } catch { /* si riprova a mano */ } return location.reload(); }
+    const p = $('#doc-res'); p.className = 'mut'; p.textContent = 'Provo…';
+    try { await P.check(S.cfg.doc); p.className = ''; p.textContent = 'Collegato: il registratore risponde.'; } catch (x) { p.className = 'err'; p.textContent = x.message; }
   },
   topup: () => openTop(),
   async 'person-topup'() {
@@ -894,7 +992,7 @@ const ACT = {
   },
   cut(e) { D.amount = String(e.v / 100); $('#r-amount').value = D.amount; showTop(); },
   async 'topup-ok'() {
-    const d = D, p = d.f.person, paid = topPaid(), q = { person: p.id, paid, bonus: R.creditBonus(S.cfg, catOf(p), paid) }, sig = JSON.stringify(q);
+    const d = D, p = d.f.person, paid = topPaid(), q = { person: p.id, paid, bonus: R.creditBonus(S.cfg, catOf(p), paid), how: D.how ?? 'contanti' }, sig = JSON.stringify(q);
     if (d.sig !== sig) { d.sig = sig; d.key = crypto.randomUUID(); } // riprovando la stessa ricarica non se ne registra un'altra
     let r; try { r = await post('/api/credits', { ...q, key: d.key }); }
     catch (e) {
@@ -903,9 +1001,9 @@ const ACT = {
       if (D !== d || !$('#rerr')) throw e;
       $('#rerr').textContent = e.message; return;
     }
-    if (D === d) hide();
+    if (D === d) { if (r.credit.todo > 0) paidDlg('credit', r.credit.id, r.credit.todo, 'Conto ricaricato'); else hide(); }
     toast(`Incassati ${eur(r.credit.paid)}, ${firm(r.credit.company)}. Conto di ${d.f.name}: ${eur(r.balance)}.`);
-    await refresh(); $('#topup')?.focus();
+    await refresh(); if (!D) $('#topup')?.focus();
   },
   async unsell(e) {
     const old = cur(), i = +e.i, k = +e.k, { b } = await post(at(old) + '/unsell', { rev: old.rev, i, k });
@@ -1064,6 +1162,8 @@ const ACT = {
   pw() { D = { k: 'pw' }; show(); },
   async logout() { await post('/api/logout'); ME = null; S = empty(); hide(); draw(); },
 };
+/** Dopo una vendita o una ricarica: l'incasso è fatto, si può stampare lo scontrino. */
+function paidDlg(kind, id, n, title) { D = { k: 'paid', kind, id, n, title }; show(); }
 /** Torna alla finestra di partenza con la persona scelta. */
 function quickDone(d, p) { D = d.back; show(); if (!D) return; box().focus(); chooseBooker(p); if (D.k === 'form') { show(); box().focus(); } }
 /** Assegna un posto: una persona dell'anagrafica, oppure un nome scritto a mano. */
@@ -1234,7 +1334,7 @@ document.addEventListener('change', e => {
   } else if (t.dataset.co) { const { co, k } = t.dataset, v = t.value; act(() => saveCompany(co, k, v)); }
   else if (t.dataset.logo) { const f = t.files[0]; t.value = ''; if (f) act(() => saveLogo(t.dataset.logo, f)); }
   else if (t.dataset.cfg) {
-    const k = t.dataset.cfg, v = /^(name|courts\.|credit\.who)/.test(k) ? t.value : k.endsWith('.ext') ? t.value === 'true' : t.value === '' ? NaN : +t.value;
+    const k = t.dataset.cfg, v = /^(name|courts\.|credit\.who|doc\.(ip|serial))/.test(k) ? t.value : /^doc\.(on|tls)$|\.ext$/.test(k) ? t.value === 'true' : t.value === '' ? NaN : +t.value;
     act(() => saveCfg(k, v).catch(x => { draw(); throw x; }));
   }
 });
@@ -1245,4 +1345,7 @@ async function poll() { if (!ME || ME.must_change || document.hidden || D || G |
 setInterval(poll, 15000);
 document.addEventListener('visibilitychange', poll);
 
-act(async () => { try { ME = (await get('/api/me')).user; await refresh(); } catch (e) { app.innerHTML = `<p class="err">${esc(e.message)}</p>`; } });
+act(async () => { try { ME = (await get('/api/me')).user; await refresh();
+  let again = false; try { again = boss() && sessionStorage.getItem('doc-test'); sessionStorage.removeItem('doc-test'); } catch { /* senza memoria non si riparte */ }
+  if (again) { U.tab = 'conf'; U.conf = 'doc'; draw(); await ACT['doc-test'](); }
+} catch (e) { app.innerHTML = `<p class="err">${esc(e.message)}</p>`; } });

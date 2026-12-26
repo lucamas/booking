@@ -5,6 +5,7 @@ import { createApp, firstUser } from '../src/server.js';
 import * as R from '../public/rules.js';
 import * as CF from '../public/cf.js';
 import * as CO from '../public/company.js';
+import * as P from '../public/printer.js';
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/test/.test(new URL(url).pathname)) throw new Error('Imposta TEST_DATABASE_URL su un database con "test" nel nome: i test lo svuotano.');
@@ -922,9 +923,114 @@ test('lezioni: prenotata con il solo maestro, gli allievi si aggiungono e si tol
   assert.equal((await desk('/api/bookings', { ...f, start: 900, pl: [{ p: null }] })).status, 409);
 });
 
+test('scontrini: impostazioni del registratore, solo per il gestore e mai ai giocatori', async () => {
+  const set = (key, value, who = boss) => who('/api/config', { key, value });
+  for (const ip of ['1.2.3.4', '192.168.1', '192.168.1.500', '192.168.1.5/x', 'http://192.168.1.5', '172.32.0.1', '010.0.0.1']) assert.equal((await set('doc.ip', ip)).status, 400, ip);
+  assert.equal((await set('doc.ip', '192.168.1.50', desk)).status, 403);
+  assert.equal((await set('doc.on', true)).status, 400, 'prima servono tutti i dati');
+  const html = async () => { const r = await fetch(base + '/'); return [r.headers.get('content-security-policy').includes("connect-src 'self' http://192.168.1.50"), (await r.text()).includes('data-printer="http://192.168.1.50"')]; };
+  assert.deepEqual(await html(), [false, false]);
+  assert.equal((await set('doc.ip', ' 192.168.1.50 ')).cfg.doc.ip, '192.168.1.50');
+  assert.deepEqual(await html(), [true, true]);
+  assert.equal((await set('doc.serial', '123')).status, 400);
+  assert.equal((await set('doc.serial', '99mex 012345')).cfg.doc.serial, '99MEX012345');
+  for (const v of [0, 100, 1.5, '1']) assert.equal((await set('doc.dep.campo', v)).status, 400);
+  assert.equal((await set('doc.dep.altro', 1)).status, 400);
+  for (const [i, k] of Object.keys(R.DEPS).entries()) assert.equal((await set('doc.dep.' + k, i + 1)).status, 200);
+  assert.equal((await set('doc.on', true)).cfg.doc.on, true);
+  assert.equal((await set('doc.ip', '')).status, 400, 'finché è attivo i dati servono');
+  assert.equal((await anna('/api/play')).cfg.doc, undefined);
+});
+
+test('scontrini: ogni incasso fiscale su un documento solo, annullo e ristampa', async () => {
+  const day = R.add(D, 20), mk = async o => (await desk('/api/bookings', form({ date: day, ...o }))).b[0];
+  const todo = async id => (await state(day, day)).docs.todo.filter(t => t.b === id).map(t => [t.i, t.n]);
+  const print = (q, who = desk) => who('/api/receipts', q), done = (id, o) => desk(`/api/receipts/${id}/done`, { st: 'stampa', z: 12, date: R.today(), ...o });
+  const { article } = await boss('/api/articles', { name: 'Fascia da scontrino', price: 300 });
+  let b = await mk({ name: 'Scontrino', start: 600 }); const q = R.shares(b)[0];
+  b = (await desk(`/api/bookings/${b.id}/sell`, { rev: b.rev, i: 0, items: [{ id: article.id, q: 2, price: 300 }] })).b;
+  assert.equal((await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true, how: 'assegno' })).status, 400);
+  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true, how: 'carta' })).b;
+  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 1, paid: true })).b;
+  assert.deepEqual((await todo(b.id)).sort(), [[0, q + 600], [1, q]]);
+  assert.equal((await print({ booking: b.id, seats: [0], total: q + 600 }, anna)).status, 403);
+  assert.equal((await print({ booking: b.id, seats: [0, 1], total: 1 })).status, 409);
+  // Due postazioni insieme: uno scontrino solo.
+  const two = await Promise.all([1, 2].map(() => print({ booking: b.id, seats: [0, 1], total: 2 * q + 600 })));
+  assert.deepEqual(two.map(r => r.status).sort(), [200, 409]);
+  const r = two.find(x => x.status === 200).receipt;
+  assert.deepEqual(r.lines.map(l => [l.i, l.k, l.q, l.c, l.rep]), [[0, 'campo', 1, q, 1], [0, 'articoli', 2, 300, 3], [1, 'campo', 1, q, 1]]);
+  assert.deepEqual([r.total, r.card, r.serial], [2 * q + 600, q + 600, '99MEX012345']);
+  assert.deepEqual(await todo(b.id), []);
+  // Non è uscito nulla: torna da stampare. Poi esce davvero.
+  assert.equal((await desk(`/api/receipts/${r.id}/fail`, { st: 'stampa' })).status, 200);
+  const s = (await print({ booking: b.id, seats: [0, 1], total: 2 * q + 600 })).receipt;
+  assert.equal((await done(s.id, { n: 0 })).status, 400);
+  assert.equal((await done(s.id, { n: 34 })).status, 200); assert.equal((await done(s.id, { n: 35 })).status, 409);
+  assert.equal((await desk(`/api/receipts/${s.id}/fail`, { st: 'stampa' })).status, 409, 'uno scontrino uscito non sparisce');
+  // Restituendo una quota lo scontrino va annullato, e l'altra quota si può ristampare.
+  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 1, paid: false })).b;
+  assert.deepEqual(await todo(b.id), [[1, -q]]);
+  const list = async () => (await desk('/api/receipts/search', {})).done.find(x => x.id === s.id);
+  assert.deepEqual([(await list()).back, (await list()).who], [true, 'Scontrino']);
+  const v = (await desk(`/api/receipts/${s.id}/void`, {})).receipt; assert.deepEqual([v.z, v.n], [12, 34]);
+  assert.equal((await desk(`/api/receipts/${s.id}/void`, {})).status, 409);
+  assert.equal((await desk(`/api/receipts/${s.id}/done`, { st: 'annullo' })).status, 200);
+  assert.deepEqual(await todo(b.id), [[0, q + 600]]);
+  const again = (await print({ booking: b.id, seats: [0], total: q + 600 })).receipt; assert.equal((await done(again.id, { n: 34 })).status, 409, 'numero già usato'); assert.equal((await done(again.id, { n: 36 })).status, 200);
+  // Un articolo aggiunto dopo va su un nuovo scontrino, da solo.
+  b = (await desk(`/api/bookings/${b.id}/sell`, { rev: b.rev, i: 0, items: [{ id: article.id, q: 1, price: 300 }] })).b;
+  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true })).b;
+  const extra = (await print({ booking: b.id, seats: [0], total: 300 })).receipt;
+  assert.deepEqual(extra.lines.map(l => [l.k, l.c, l.q]), [['articoli', 300, 1]]); assert.equal(extra.card, 0);
+  await done(extra.id, { n: 37 });
+});
+
+test('scontrini: quote dei soci e incassi di prima no, Proshop e ricariche sì', async () => {
+  const day = R.add(D, 21), t = R.today(), todo = async id => (await state(day, day)).docs.todo.filter(x => x.b === id).map(x => [x.i, x.n]);
+  const pay = async (b, o) => (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true, ...o })).b;
+  const p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Scontrino', name: 'Socio' })).person;
+  const { type } = await boss('/api/card-types', { name: 'Scontrini', price: 0, expires: R.add(t, 60) });
+  assert.equal((await desk('/api/memberships', { person: p.id, type: type.id, start: t, price: 0, end: type.expires })).status, 200);
+  let a = (await desk('/api/bookings', form({ date: day, person: p.id }))).b[0]; a = await pay(a);
+  assert.deepEqual(await todo(a.id), [], 'azienda dei soci');
+  await boss('/api/config', { key: 'doc.on', value: false });
+  let b = (await desk('/api/bookings', form({ date: day, start: 900, name: 'Prima' }))).b[0]; b = await pay(b);
+  assert.equal((await desk('/api/receipts', { booking: b.id, seats: [0], total: 1 })).status, 409);
+  await boss('/api/config', { key: 'doc.on', value: true });
+  assert.deepEqual(await todo(b.id), []);
+  b = await pay(b, { paid: false }); assert.deepEqual(await todo(b.id), [], 'restituito senza scontrino da annullare');
+  b = await pay(b); assert.deepEqual(await todo(b.id), [[0, R.shares(b)[0]]]);
+  const { article } = await boss('/api/articles', { name: 'Polsino', price: 500 });
+  const { sale } = await desk('/api/sales', { key: crypto.randomUUID(), person: null, items: [{ id: article.id, q: 2, price: 500 }], how: 'carta' });
+  assert.equal(sale.todo, 1000);
+  const r = (await desk('/api/receipts', { sale: sale.id, total: 1000 })).receipt; assert.deepEqual([r.card, r.lines[0].t, r.lines[0].q], [1000, 'Polsino', 2]);
+  await desk(`/api/receipts/${r.id}/done`, { st: 'stampa', z: 13, n: 1, date: t });
+  const row = (await desk('/api/sales/search', { q: '' })).sales.find(s => s.id === sale.id); assert.deepEqual([row.todo, row.doc.z, row.doc.n], [0, 13, 1]);
+  const f = (await desk('/api/people', { phone: '333 000 0000', surname: 'Scontrino', name: 'Esterno' })).person;
+  const top = async (who, bonus = 0) => (await desk('/api/credits', { key: crypto.randomUUID(), person: who.id, paid: 2000, bonus })).credit;
+  const k = await top(f, R.creditBonus((await state()).cfg, 'esterno', 2000)); assert.equal(k.todo, 2000);
+  assert.equal((await desk('/api/receipts', { credit: k.id, total: 2000 })).receipt.lines[0].k, 'ricariche');
+  assert.equal((await top(p, R.creditBonus((await state()).cfg, 'socio', 2000))).todo, 0);
+  await boss('/api/config', { key: 'doc.on', value: false });
+});
+
+test('registratore: documenti inviati e risposte', () => {
+  const r = { total: 2600, card: 600, z: 12, n: 34, date: '2026-12-26', serial: '99MEX012345', lines: [{ t: 'Tubo "palline" & grip, confezione da quattro pezzi', q: 2, c: 300, rep: 3 }, { t: 'Quota campo', q: 1, c: 2000, rep: 1 }] };
+  const x = P.saleXml(r);
+  assert.match(x, /^<printerFiscalReceipt><beginFiscalReceipt operator="1" \/><printRecItem operator="1" description="Tubo &#34;palline&#34; &#38; grip, confezione da q" quantity="2" unitPrice="3.00" department="3" justification="1" \/>/);
+  assert.match(x, /payment="20.00" paymentType="0" index="0".*payment="6.00" paymentType="2" index="1".*<endFiscalReceipt operator="1" \/><\/printerFiscalReceipt>$/);
+  assert.equal(P.saleXml({ ...r, card: 0 }).match(/printRecTotal/g).length, 1);
+  assert.match(P.voidXml(r), /messageType="4" message="VOID 0012 0034 26122026 99MEX012345"/);
+  const ok = '<soapenv:Body><response success="true" code="" status="2"><addInfo><elementList>x</elementList><lastCommand>74</lastCommand><fiscalReceiptNumber>34</fiscalReceiptNumber><fiscalReceiptDate>26/12/2026</fiscalReceiptDate><zRepNumber>0012</zRepNumber></addInfo></response></soapenv:Body>';
+  assert.deepEqual(P.parse(ok), { ok: true, code: '', z: 12, n: 34, date: '2026-12-26' });
+  assert.deepEqual(P.parse('<response success="false" code="INCOMPLETE FILE" status="0" />'), { ok: false, code: 'INCOMPLETE FILE', z: 0, n: 0, date: '' });
+  assert.equal(P.parse('<html>'), null);
+});
+
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
-  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id; DROP TABLE credit_moves, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
+  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id, DROP COLUMN receipt_id, DROP COLUMN fisc; DROP TABLE receipts, credit_moves, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);

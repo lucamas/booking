@@ -234,3 +234,13 @@ header nav:not(:empty){gap:4px;order:1;width:100%;justify-content:space-between}
 .side button{min-height:50px;padding:8px 14px;border-radius:0;font-size:17px}.side button+button{border-top:1px solid var(--line)}
 .side button::after{content:"›";color:var(--mut);font-size:22px;line-height:1}
 button.up-to{display:block;min-height:44px;margin:-10px 0 4px;padding:0;text-decoration:none}}
+/* scontrini */
+.how.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(min-width:601px){.pl:not(.sum) .slip{flex:0 0 52px}.pl:not(.sum) .slip span{display:none}}
+/* Con contanti, carta e conto crediti lo spazio è poco: l'icona sta sopra l'importo. */
+.cash button:nth-child(3):not(.slip,.back),.cash button:has(~button:nth-child(3):not(.slip,.back)){flex-direction:column;gap:0;font-size:14px}
+/* Il pulsante resta in vista anche quando l'elenco scorre di lato. */
+.slips tbody tr{background:var(--bg)}.slips td:last-child{position:sticky;right:0;background:inherit}
+.pl.sum .slip{grid-column:1/-1}.slip{display:flex;align-items:center;justify-content:center;gap:7px}
+.slipno{flex:1 0 100%;text-align:right}.slipno .link{color:var(--err);display:inline;min-height:24px;padding:0;font-size:inherit}
+#verr:not(:empty){margin-bottom:14px}

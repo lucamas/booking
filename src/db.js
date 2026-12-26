@@ -256,6 +256,36 @@ ALTER TABLE bookings ADD CONSTRAINT coach_busy EXCLUDE USING gist (
   coach_id WITH =, date WITH =, int4range(start_min, start_min + dur) WITH &&) WHERE (st IN ('ok','assente'));
 -- Nessuna lezione si può prenotare finché il gestore non scrive le tariffe.
 UPDATE config SET data = jsonb_build_object('les', (SELECT jsonb_object_agg(k, '{"socio":[0,0,0,0],"esterno":[0,0,0,0]}'::jsonb) FROM unnest(ARRAY['tennis','padel','calcio','squash']) k)) || data;
+`, `
+-- Scontrini del registratore telematico, solo per gli incassi dell'azienda fiscale. Una riga è un documento.
+-- stampa e annullo = mandato al registratore, esito non ancora noto: si chiarisce a mano, mai riprovando da soli.
+CREATE TABLE IF NOT EXISTS receipts (
+  id serial PRIMARY KEY,
+  booking_id int REFERENCES bookings,
+  sale_id int REFERENCES sales,
+  credit_id int REFERENCES credit_moves,
+  lines jsonb NOT NULL, -- [{k: voce, t: descrizione, q: quanti, c: prezzo di uno, rep: reparto, i: posto}]
+  total int NOT NULL CHECK (total > 0),
+  card int NOT NULL CHECK (card BETWEEN 0 AND total), -- parte pagata con carta
+  st text NOT NULL DEFAULT 'stampa' CHECK (st IN ('stampa','emesso','annullo','annullato')),
+  serial text NOT NULL, z int, n int, date date, -- matricola, chiusura, progressivo e giorno: servono per annullarlo
+  user_id int NOT NULL REFERENCES users,
+  at timestamptz NOT NULL DEFAULT now(),
+  CHECK (num_nonnulls(booking_id, sale_id, credit_id) = 1),
+  CHECK (st = 'stampa' OR num_nonnulls(z, n, date) = 3)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS receipts_number ON receipts (serial, date, z, n) WHERE z IS NOT NULL;
+CREATE INDEX IF NOT EXISTS receipts_booking ON receipts (booking_id) WHERE booking_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS receipts_sale ON receipts (sale_id) WHERE sale_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS receipts_credit ON receipts (credit_id) WHERE credit_id IS NOT NULL;
+-- fisc = incasso che vuole lo scontrino. Quelli fatti prima di attivare il registratore non lo chiedono.
+ALTER TABLE payments
+  ADD COLUMN IF NOT EXISTS method text CHECK (method IN ('contanti','carta')),
+  ADD COLUMN IF NOT EXISTS fisc boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS receipt_id int REFERENCES receipts;
+CREATE INDEX IF NOT EXISTS payments_todo ON payments (booking_id, player) WHERE fisc AND receipt_id IS NULL;
+CREATE INDEX IF NOT EXISTS payments_receipt ON payments (receipt_id) WHERE receipt_id IS NOT NULL;
+UPDATE config SET data = '{"doc":{"on":false,"ip":"","tls":false,"serial":"","dep":{"campo":0,"lezioni":0,"articoli":0,"ricariche":0}}}' || data;
 `];
 
 export function connect(url) {
