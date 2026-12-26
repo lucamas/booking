@@ -625,13 +625,28 @@ async function openSell(p) {
   show();
 }
 const userWho = u => !u.person ? 'Senza collegamento paga la tariffa esterno.' : u.card ? `Socio fino al ${itD(u.card)}: paga la tariffa socio.` : 'Frequentatore: paga la tariffa esterno finché non ha una tessera.';
-const sellType = () => D.types.find(t => t.id === D.f.type);
-const sellWho = p => !p ? 'Se non c’è, inseriscila prima in Persone.' : p.card_last ? `Ha già una tessera fino al ${itD(p.card_last)}: la nuova parte dal giorno dopo.` : 'Ora è Frequentatore: con la tessera diventa Socio.';
-const sellSum = () => { const t = sellType(), s = D.f.start; return `<b>${eur(t.price)}</b><br>${!R.isDate(s) ? 'Scegli da quando vale.' : s > t.expires ? `<span class="err">Questa tessera scade il ${itD(t.expires)}, prima dell’inizio.</span>` : `Valida dal ${itD(s)} al ${itD(t.expires)}`}`; };
+const sellType = (d = D) => d.types.find(t => t.id === d.f.type);
+/** Chi diventa socio controlla e completa la sua scheda; chi rinnova solo se manca qualcosa per il modulo. */
+const sellAsks = p => !p.card_last || R.missingData(p).length > 0;
+const sellWho = p => !p ? 'Se non c’è, inseriscila prima in Persone.' : p.card_last ? `Ha già una tessera fino al ${itD(p.card_last)}: la nuova parte dal giorno dopo.${sellAsks(p) ? ' Prima si completano i suoi dati.' : ''}` : 'Ora è Frequentatore: con la tessera diventa Socio. Prima si completano i suoi dati.';
+const sellSum = (d = D) => { const t = sellType(d), s = d.f.start; return `<b>${eur(t.price)}</b><br>${!R.isDate(s) ? 'Scegli da quando vale.' : s > t.expires ? `<span class="err">Questa tessera scade il ${itD(t.expires)}, prima dell’inizio.</span>` : `Valida dal ${itD(s)} al ${itD(t.expires)}`}`; };
 
-function openPerson(p) {
+/** Registra la vendita. details = scheda completata, salvata insieme alla tessera. */
+async function saveSale(d, details) {
+  const f = d.f, t = sellType(d), end = t.expires, { surname, name } = details ?? f.person;
+  const { card } = await post('/api/memberships', { person: f.person.id, type: t.id, start: f.start, price: t.price, end, details });
+  hide(); await refresh(); toast(`Tessera venduta: ${surname.trim()} ${name.trim()} è ${f.start > today() ? 'Socio dal ' + itD(f.start) + ' al ' : 'Socio fino al '}${itD(end)}.`, null, formUrl(card.id), 'Stampa modulo');
+}
+/** Costi e tessere possono essere cambiati nel frattempo: si prendono quelli di adesso. */
+async function freshTypes(d) {
+  const r = await get('/api/card-types').catch(() => null); if (!r) return;
+  d.types = r.types.filter(onSale); if (!sellType(d)) d.f.type = d.types[0]?.id;
+}
+
+/** sale = la vendita di una tessera in corso, che si conclude con questa scheda. */
+function openPerson(p, sale) {
   const auto = !p.cf || p.cf === CF.compute({ ...p, code: p.place?.code });
-  D = { k: 'person', title: p.id ? p.surname + ' ' + p.name : 'Nuova persona', p: { ...p, cf: auto ? '' : p.cf }, q: p.place?.label ?? '', list: [], sel: -1 };
+  D = { k: 'person', sale, title: p.id ? p.surname + ' ' + p.name : 'Nuova persona', p: { ...p, cf: auto ? '' : p.cf }, q: p.place?.label ?? '', list: [], sel: -1 };
   D.was = JSON.stringify(D.p); show(); showCf();
 }
 /** Codice da mostrare e messaggio: calcolato dai dati, oppure scritto a mano da chi ha la tessera davanti. */
@@ -693,7 +708,7 @@ function chooseBooker(p) {
     const u = D.u; D.f.name = p.surname + ' ' + p.name;
     Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
   } else if (['till', 'topup', 'enrol', 'pupil'].includes(D.k)) { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
-  else if (D.k === 'sell') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
+  else if (D.k === 'sell') D.form = null, Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
   else Object.assign(isLes() ? D.f.ls[D.at] : D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
   D.list = []; D.sel = -1;
   if (D.k === 'form') act(check); else show();
@@ -852,7 +867,8 @@ function vDlg() {
   }
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
-    return `<h2 id="dt">${esc(D.title)}</h2><div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>${p.id ? wallet(p, '<button data-a="person-moves">Movimenti</button><button class="go" data-a="person-topup">Ricarica</button>') : ''}<div class="f">
+    return `<h2 id="dt">${esc(D.title)}</h2>${D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono per il modulo di tesseramento. Solo l’email è facoltativa.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
+      : `<div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>`}${p.id && !D.sale ? wallet(p, '<button data-a="person-moves">Movimenti</button><button class="go" data-a="person-topup">Ricarica</button>') : ''}<div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
   ${t('birth', 'Data di nascita', `type="date" min="1900-01-01" max="${today()}"`)}
@@ -863,7 +879,7 @@ function vDlg() {
   <div class="w town">${t('cap', 'CAP', 'maxlength="12"')}${t('city', 'Comune', 'maxlength="80"')}${t('prov', 'Prov.', 'maxlength="2" autocapitalize="characters" class="up"')}</div>
   ${t('phone', 'Telefono', 'type="tel" maxlength="25"')}${t('email', 'Email', 'type="email" maxlength="120" autocapitalize="none" spellcheck="false"')}</div>
   ${D.sure ? '<p class="mut" style="margin-bottom:10px">Le sue prenotazioni restano nel calendario, con il nome.' + (p.card_last ? ` <b>Ha una tessera fino al ${itD(p.card_last)}</b>: l’incasso resta, ma non si saprà più di chi era.` : '') + (p.credit ? ` <b>Ha ${eur(p.credit)} sul conto crediti</b>: il credito va perso, gli incassi restano.` : '') + '</p>' : ''}<p id="perr" class="err" role="alert"></p>
-  <div class="row"><button class="main" data-a="person-save">Salva</button>${close}${p.id ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
+  <div class="row">${D.sale ? '<button class="main" data-a="person-save">Registra vendita e incasso</button><button data-a="sell-back">Indietro</button>' : '<button class="main" data-a="person-save">Salva</button>'}${close}${p.id && !D.sale ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
   }
   if (D.k === 'quick') {
     const x = D.dup, t = (k, l, a) => `<label class="w">${l}<input id="q-${k}" autocomplete="off" value="${esc(D.p[k])}" ${a}></label>`;
@@ -914,7 +930,7 @@ function vDlg() {
   <label>Tessera<select id="s-type">${opts(D.types.map(t => [t.id, t.name]), f.type)}</select></label>
   <label>Valida dal<input type="date" id="s-start" value="${f.start}"></label></div>
   <p class="tot" id="s-sum">${sellSum()}</p><p id="serr" class="err" role="alert"></p>
-  <div class="row"><button class="main" data-a="sell-ok">Registra vendita e incasso</button>${close}</div>`;
+  <div class="row"><button class="main" data-a="sell-ok">${f.person && sellAsks(f.person) ? 'Avanti' : 'Registra vendita e incasso'}</button>${close}</div>`;
   }
   if (D.k === 'enrol') {
     const { act: a, f } = D, ok = f.person && !enrolNo() ? '' : 'disabled';
@@ -1402,6 +1418,17 @@ const ACT = {
     if (!p.phone.trim()) return fail('Scrivi il telefono.', 'phone');
     if ($('#p-birth').validity.badInput) return fail('Completa la data di nascita.', 'birth');
     if (D.q.trim() && !p.place) return fail('Scegli il luogo di nascita dall’elenco, oppure svuota la casella.', 'place');
+    if (D.sale) {
+      const d = D, { sale } = d, [first, ...more] = R.missingData({ ...p, cf: cfInfo().v });
+      if (first) return fail(`Per la tessera ${more.length ? 'mancano' : 'manca'}: ${[first, ...more].map(x => x[1]).join(', ')}.`, first[0]);
+      try { await saveSale(sale, p); }
+      catch (e) {
+        if (D !== d) throw e;
+        if (e.status === 409) { await freshTypes(sale); if (D !== d) return; if (!sale.types.length) { D = sale; show(); return; } show(); showCf(); }
+        fail(e.message);
+      }
+      return;
+    }
     try { await post('/api/people' + (p.id ? '/' + p.id : ''), p); } catch (e) { if (D?.p === p) return fail(e.message); throw e; }
     hide(); await refresh(); toast(p.id ? 'Persona aggiornata.' : 'Persona inserita.');
   },
@@ -1457,16 +1484,20 @@ const ACT = {
     if (!R.isDate(f.start)) return fail('Scegli da quando vale.', '#s-start');
     const end = t.expires;
     if (f.start > end) return fail('L’inizio deve essere prima della scadenza.', '#s-start');
-    let card; try { ({ card } = await post('/api/memberships', { person: f.person.id, type: t.id, start: f.start, price: t.price, end })); }
-    catch (e) {
-      if (D !== d) throw e;
-      // Costi e tessere possono essere cambiati nel frattempo: si mostrano quelli di adesso.
-      if (e.status === 409) { const r = await get('/api/card-types').catch(() => null); if (r && D === d) { d.types = r.types.filter(onSale); if (!sellType()) f.type = d.types[0]?.id; show(); } }
-      if (D === d && $('#serr')) fail(e.message);
+    if (sellAsks(f.person)) {
+      clearTimeout(placeT); placeN++;
+      if (d.form) { D = d.form; show(); showCf(); } else openPerson(f.person, d);
       return;
     }
-    hide(); await refresh(); toast(`Tessera venduta: ${f.name} è ${f.start > today() ? 'Socio dal ' + itD(f.start) + ' al ' : 'Socio fino al '}${itD(end)}.`, null, formUrl(card.id), 'Stampa modulo');
+    try { await saveSale(d); }
+    catch (e) {
+      if (D !== d) throw e;
+      if (e.status === 409) { await freshTypes(d); if (D === d) show(); }
+      if (D === d && $('#serr')) fail(e.message);
+    }
   },
+  /** Torna alla scelta della tessera; ciò che si è scritto nella scheda resta. */
+  'sell-back'() { clearTimeout(placeT); placeN++; const form = D; form.list = []; form.sel = -1; D = form.sale; D.form = form; show(); },
   'card-del'(e) { D = { k: 'mdel', m: S.cards.find(m => m.id === +e.id) }; show(); },
   async 'card-del-ok'() { await post(`/api/memberships/${D.m.id}/cancel`); hide(); await refresh(); toast('Tessera annullata.'); },
   'type-new'() { D = { k: 'ctype', t: { name: '', price: '', expires: '', active: true } }; show(); },

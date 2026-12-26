@@ -11,9 +11,12 @@ const url = process.env.TEST_DATABASE_URL;
 if (!url || !/test/.test(new URL(url).pathname)) throw new Error('Imposta TEST_DATABASE_URL su un database con "test" nel nome: i test lo svuotano.');
 
 let pool, server, base, boss, desk, anna, marco;
+/** Una tessera si vende solo con la scheda completa: nelle prove che riguardano altro si completa qui. */
+const fill = id => pool.query(`UPDATE people SET birth = coalesce(birth, '1980-01-01'), birth_code = 'A794', birth_place = 'Bergamo (BG)', cf = CASE WHEN cf = '' THEN 'PROVA' || id ELSE cf END, address = 'Via Prova 1', cap = '24100', city = 'Bergamo', prov = 'BG' WHERE id = $1 AND address = ''`, [id]);
 const client = () => {
   let cookie = '';
   const c = async (path, body, headers = {}) => {
+    if (path === '/api/memberships' && body && !body.details && !body.asIs) await fill(body.person);
     const r = await fetch(base + path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { cookie, 'x-app': '1', ...headers } });
     const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
     return { status: r.status, ...await r.json() };
@@ -558,6 +561,22 @@ test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna f
   assert.equal((await desk('/api/memberships', sale({ price: 15000, end: R.add(t0, -1) }))).status, 409, 'tipo scaduto');
   assert.equal((await boss('/api/card-types/' + type.id, { ...type, expires: R.add(t0, -1), active: false })).status, 200);
   assert.equal((await desk('/api/memberships', sale())).status, 409);
+});
+
+test('tessere: la scheda completata durante la vendita si salva con la tessera, o niente', async () => {
+  const t0 = R.today(), end = R.add(t0, 90), { type } = await boss('/api/card-types', { name: 'Con scheda', price: 2000, expires: end });
+  const { person: p } = await desk('/api/people', { surname: 'Nuovosocio', name: 'Ada', phone: '333 000 0000' }), get = async () => (await desk('/api/people/' + p.id)).person;
+  const [place] = (await desk('/api/places', { q: 'Bergamo', birth: '1990-05-01' })).places;
+  const full = { ...p, sex: 'F', birth: '1990-05-01', place, address: 'Via Roma 1', cap: '24100', city: 'Bergamo', prov: 'BG' };
+  const sell = details => desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 2000, end, details });
+  for (const [o, m] of [[{ address: ' ' }, /manca: via/], [{ sex: '' }, /codice fiscale/], [{ cap: '', city: '' }, /mancano: CAP, comune/]]) { const r = await sell({ ...full, ...o }); assert.equal(r.status, 400); assert.match(r.error, m); }
+  assert.equal((await sell({ ...full, rev: p.rev + 1 })).status, 409);
+  const none = await desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 2000, end, asIs: true }); assert.equal(none.status, 400); assert.match(none.error, /mancano: data di nascita/);
+  let now = await get(); assert.deepEqual([now.address, now.card, now.rev], ['', null, p.rev], 'niente a metà');
+  assert.equal((await sell(full)).status, 200);
+  now = await get(); assert.deepEqual([now.city, now.card, now.place.label, now.cf.length, R.missingData(now)], ['Bergamo', end, place.label, 16, []]);
+  // Se la tessera non si può vendere, nemmeno la scheda cambia.
+  assert.equal((await sell({ ...now, city: 'Milano' })).status, 409); assert.equal((await get()).city, 'Bergamo');
 });
 
 test('tariffa: segue la tessera di chi prenota, data per data', async () => {

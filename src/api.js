@@ -303,6 +303,23 @@ async function lockPerson(c, id, rev) {
   if (p.rev !== rev) throw new Fail(409, 'Qualcun altro ha appena modificato questa persona. Chiudi e riaprila.');
   return p;
 }
+/** Modifica una scheda; q contiene tutti i dati e la revisione vista da chi scrive. */
+async function savePerson(c, me, id, q) {
+  const old = await lockPerson(c, id, q.rev), p = readPerson(q);
+  await sameCf(c, p, old.id);
+  const row = (await c.query(`UPDATE people SET ${Object.keys(p).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING ${PERSON}`, [old.id, ...Object.values(p)])).rows[0];
+  // Nome e telefono corretti valgono anche per le prenotazioni da oggi in poi; quelle passate restano com'erano.
+  const was = fullName(old), now = fullName(row);
+  if (was !== now || old.phone !== row.phone) {
+    const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE (person_id = $1 OR pl @> $3) AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today(), JSON.stringify([{ p: old.id }])])).rows;
+    for (const b of bs) {
+      const his = b.person === old.id, pl = b.pl.map((x, i) => (i ? x.p === old.id : his) ? { ...x, n: now } : x);
+      await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl } : b.type === 'lezione' ? { name: lessonName(pl, b.name), pl } : { pl });
+    }
+  }
+  await logPerson(c, me, 'persona modificata', row.id);
+  return row;
+}
 /** Parole cercate, da confrontare con people.search. */
 function likes(q) {
   const ws = text(q, 120, '').split(/\s+/).filter(Boolean).slice(0, 8);
@@ -847,22 +864,7 @@ export const routes = {
     await logPerson(c, me, 'persona inserita', row.id);
     return { person: person(row) };
   })],
-  'POST /api/people/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
-    const old = await lockPerson(c, id, q.rev), p = readPerson(q);
-    await sameCf(c, p, old.id);
-    const row = (await c.query(`UPDATE people SET ${Object.keys(p).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING ${PERSON}`, [old.id, ...Object.values(p)])).rows[0];
-    // Nome e telefono corretti valgono anche per le prenotazioni da oggi in poi; quelle passate restano com'erano.
-    const was = fullName(old), now = fullName(row);
-    if (was !== now || old.phone !== row.phone) {
-      const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE (person_id = $1 OR pl @> $3) AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today(), JSON.stringify([{ p: old.id }])])).rows;
-      for (const b of bs) {
-        const his = b.person === old.id, pl = b.pl.map((x, i) => (i ? x.p === old.id : his) ? { ...x, n: now } : x);
-        await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl } : b.type === 'lezione' ? { name: lessonName(pl, b.name), pl } : { pl });
-      }
-    }
-    await logPerson(c, me, 'persona modificata', row.id);
-    return { person: person(row) };
-  })],
+  'POST /api/people/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => ({ person: person(await savePerson(c, me, id, q)) }))],
   'POST /api/people/:id/delete': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const p = await lockPerson(c, id, q.rev);
     await c.query('DELETE FROM people WHERE id = $1', [p.id]);
@@ -1231,6 +1233,9 @@ export const routes = {
     if (start > R.add(now, 366)) throw bad('La tessera può iniziare al massimo tra un anno.');
     const x = (await c.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok' AND start_date <= $3 AND end_date >= $2 ORDER BY start_date LIMIT 1`, [p.id, start, end])).rows[0];
     if (x) throw new Fail(409, `Ha già una tessera valida dal ${itD(x.s)} al ${itD(x.e)}.`);
+    // La scheda completata durante la vendita si salva con la tessera: o tutte e due, o nessuna.
+    const who = q.details ? await savePerson(c, me, p.id, q.details) : (await c.query(`SELECT ${PERSON} FROM people WHERE id = $1`, [p.id])).rows[0], miss = R.missingData(person(who));
+    if (miss.length) throw bad(`Per la tessera ${miss.length > 1 ? 'mancano' : 'manca'}: ${miss.map(x => x[1]).join(', ')}.`);
     const m = (await c.query(`INSERT INTO memberships AS m (person_id, type_id, name, price, start_date, end_date, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${CARD}`, [p.id, t.id, t.name, t.price, start, end, me.id])).rows[0];
     await payCard(c, me, m, m.price);
     await logCard(c, me, 'tessera venduta', m);
