@@ -108,7 +108,9 @@ export const courtDue = b => missing(b, courtShares(b));
 export const artPaid = (b, i, paid = b.pl[i].paid) => Math.min(artSum(b.pl[i]), Math.max(0, paid - courtShares(b)[i]));
 export const total = b => shares(b).reduce((s, q) => s + q, 0);
 /** Nome nel posto i. Un posto non ancora assegnato (n vuoto) porta il nome di chi ha prenotato. */
-export const playerName = (b, i) => b.pl[i].n || b.name;
+export const playerName = (b, i) => b.pl[i].n || (b.type === 'lezione' ? '' : b.name);
+/** Posti di una lezione ancora senza allievo: non costano nulla finché non si sa chi è. */
+export const freeSeats = b => b.type === 'lezione' ? b.pl.filter(p => !p.n).length : 0;
 export const refund = b => shares(b).reduce((s, q, i) => s + Math.max(0, b.pl[i].paid - q), 0);
 
 // ---------- conto crediti ----------
@@ -131,8 +133,8 @@ export function creditUse(b, seats, purse) {
   return out;
 }
 
-/** Pagata per intero. */
-export const isPaid = b => isOldLesson(b) ? b.paid : b.pl.length > 0 && !due(b);
+/** Pagata per intero. Una lezione a cui mancano allievi non lo è ancora. */
+export const isPaid = b => isOldLesson(b) ? b.paid : b.pl.length > 0 && !due(b) && !freeSeats(b);
 
 /** Una prenotazione disdetta, in tempo o in ritardo, lascia libero il campo. */
 export const live = b => b.st === 'ok' || b.st === 'assente';
