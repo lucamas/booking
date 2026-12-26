@@ -24,7 +24,7 @@ const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
-const U = { tab: 'cal', conf: '', date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '', credit: '' };
+const U = { tab: 'cal', conf: '', menu: false, date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '', credit: '' };
 const staff = () => ME && ME.role !== 'giocatore';
 const boss = () => ME?.role === 'gestore';
 /** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
@@ -92,6 +92,7 @@ const FUNCS = [
   ['credit', 'Conto crediti', ico('<path d="M19 7.5V5.5a2 2 0 0 0-2-2H5a2.5 2.5 0 0 0 0 5h14.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2.5 2.5 0 0 1-2.5-2.5V6"/><path d="M21.5 12.5h-4a2 2 0 0 0 0 4h4"/>')],
   ['conf', 'Configurazione', GEAR],
 ];
+const func = k => FUNCS.find(f => f[0] === k)[2];
 function nav() {
   if (!staff() || ME.must_change || !S.cfg) return '';
   return FUNCS.map(([k, l, i, a = 'tab']) => {
@@ -100,9 +101,29 @@ function nav() {
   }).join('');
 }
 const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, shop: vShop, credit: vCredits, conf: vConf })[U.tab]();
+/** Il menu della configurazione, a gruppi: [titolo del gruppo, [sezione, nome, icona, contenuto]...]. Un gruppo senza titolo è solo staccato dagli altri. */
+const CONF = [
+  ['', ['sum', 'Riepilogo', ico('<path d="M3.5 20.5h17M6.5 16.5v-5M12 16.5v-12M17.5 16.5v-8"/>'), () => vSum()]],
+  ['Circolo',
+    ['names', 'Circolo e campi', ico('<rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="M12 5v14M2.5 9.5H6v5H2.5M21.5 9.5H18v5h3.5"/>'), () => vNames()],
+    ['set', 'Orari e tariffe', ico('<circle cx="12" cy="12" r="9"/><path d="M12 6.8V12l3.4 2.2"/>'), () => vSet()],
+    ['co', 'Aziende', ico('<path d="M4.5 21V4.5A1.5 1.5 0 0 1 6 3h7a1.5 1.5 0 0 1 1.5 1.5V21M14.5 9.5H18a1.5 1.5 0 0 1 1.5 1.5v10M2.5 21h19M8 7.5h3M8 12h3M8 16.5h3"/>'), () => vCompanies()]],
+  ['Lezioni',
+    ['coach', 'Maestri', ico('<circle cx="12" cy="7.5" r="4"/><path d="M4.5 21c0-4.2 3.3-6.8 7.5-6.8s7.5 2.6 7.5 6.8M12 14.2v3.3"/>'), () => vCoaches()],
+    ['les', 'Tariffe lezioni', ico('<path d="M12.6 3H20a1 1 0 0 1 1 1v7.4L11.9 20.5a1.6 1.6 0 0 1-2.3 0l-6.1-6.1a1.6 1.6 0 0 1 0-2.3z"/><circle cx="16.6" cy="7.4" r="1.2"/>'), () => vLessonSet()]],
+  ['Vendite',
+    ['cards', 'Tessere', func('cards'), () => vTypes()],
+    ['art', 'Articoli', func('shop'), () => vArticles()],
+    ['credit', 'Conto crediti', func('credit'), () => vCreditSet()]],
+  ['', ['users', 'Accessi', ico('<rect x="4.5" y="10.5" width="15" height="10.5" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5M12 14.8v2"/>'), () => vUsers()]],
+];
+/** Su schermo largo il menu sta a sinistra della sezione; su quello stretto si vede il menu (`U.menu`) oppure la sezione. */
 function vConf() {
-  const k = conf(), secs = [['sum', 'Riepilogo'], ...(boss() ? [['set', 'Orari e tariffe'], ['names', 'Circolo e campi'], ['co', 'Aziende'], ['coach', 'Maestri'], ['les', 'Tariffe lezioni'], ['cards', 'Tessere'], ['art', 'Articoli'], ['credit', 'Conto crediti']] : []), ['users', 'Accessi']];
-  return `<div class="bar"><h2>Configurazione</h2></div><div class="chips secs" role="group" aria-label="Sezioni della configurazione">${secs.map(([v, l]) => `<button id="sec-${v}" data-a="conf" data-v="${v}" ${on(k === v)}>${l}</button>`).join('')}</div>` + ({ sum: vSum, set: vSet, names: vNames, co: vCompanies, coach: vCoaches, les: vLessonSet, cards: vTypes, art: vArticles, credit: vCreditSet, users: vUsers })[k]();
+  const k = conf(), mine = CONF.map(([t, ...xs]) => [t, xs.filter(x => boss() || ['sum', 'users'].includes(x[0]))]).filter(g => g[1].length);
+  const [, title, , view] = mine.flatMap(g => g[1]).find(x => x[0] === k);
+  const item = ([v, l, i]) => { const todo = v === 'set' && !S.cfg.checked; return `<button id="sec-${v}" data-a="conf" data-v="${v}"${k === v ? ' aria-current="page"' : ''}>${i}<span>${l}${todo ? ' <small>Da controllare</small>' : ''}</span></button>`; };
+  return `<div class="conf${U.menu ? ' menu' : ''}"><nav class="side" aria-label="Sezioni della configurazione"><h2>Configurazione</h2>${mine.map(([t, xs]) => `<div class="grp"${t ? ` role="group" aria-label="${t}"` : ''}>${t ? `<p>${t}</p>` : ''}${xs.map(item).join('')}</div>`).join('')}</nav>
+ <div class="sec"><button class="link up-to" id="conf-back" data-a="conf-menu">‹ Configurazione</button>${['set', 'names', 'co', 'les', 'credit'].includes(k) ? `<div class="bar"><h2>${title}</h2></div>` : ''}${view()}</div></div>`;
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno"><div class="end">${x}</div></div>`;
 /** Sport mostrato toccando il nome di un campo: per i campi doppi il secondo, perché il primo si sceglie già dagli altri campi. */
@@ -173,7 +194,7 @@ function vNames() {
 let badCo = {};
 function vCoaches() {
   const ks = S.coaches.filter(k => k.active);
-  return `<div class="bar"><h3>Maestri</h3><button class="main" data-a="coach-new">Nuovo maestro</button></div><p class="mut">Prenotando una lezione si sceglie tra i maestri di quella disciplina.</p>
+  return `<div class="bar"><h2>Maestri</h2><button class="main" data-a="coach-new">Nuovo maestro</button></div><p class="mut">Prenotando una lezione si sceglie tra i maestri di quella disciplina.</p>
  ${ks.length ? `<div class="users"><table><thead><tr><th>Cognome e nome</th><th>Discipline</th></tr></thead><tbody>${ks.map(k => `<tr><td><button class="link" data-a="coach" data-id="${k.id}">${esc(k.surname)} ${esc(k.name)}</button></td><td>${k.sports.map(s => SPORTS[s].n).join(', ')}</td></tr>`).join('')}</tbody></table></div>`
     : '<div class="closed" style="margin-top:12px"><h3>Nessun maestro inserito</h3><p class="mut">Inizia con “Nuovo maestro”: senza maestri non si possono prenotare lezioni.</p></div>'}`;
 }
@@ -233,7 +254,7 @@ async function saveLogo(id, file) {
   putCompany(company); draw(); toast(file ? 'Logo caricato' : 'Logo tolto');
 }
 function vUsers() {
-  return `<div class="bar"><h3>Accessi</h3><button data-a="pw">Cambia la mia password</button><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
+  return `<div class="bar"><h2>Accessi</h2><button data-a="pw">Cambia la mia password</button><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
  <div class="users"><table><thead><tr><th>Nome</th><th>Nome utente</th><th>Ruolo</th><th>In anagrafica</th><th>Telefono</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr class="${u.active ? '' : 'off'}"><td>${esc(u.name)}</td><td>${esc(u.login)}</td><td>${ROLES[u.role]}${u.active ? '' : ', disattivato'}</td><td>${u.person ? `${esc(u.who)}, ${u.card ? 'Socio' : 'Frequentatore'}` : u.role === 'giocatore' ? '<span class="mut">Da collegare</span>' : ''}</td><td>${esc(u.phone)}</td><td><button data-a="user" data-id="${u.id}" aria-label="Modifica ${esc(u.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -257,11 +278,11 @@ function vCards() {
 }
 const onSale = t => t.active && t.expires >= today();
 function vTypes() {
-  return `<div class="bar"><h3>Tipi di tessera</h3><button class="main" data-a="type-new">Nuovo tipo</button></div><p class="mut">Le modifiche valgono per le prossime vendite: le tessere già vendute mantengono costo e scadenza. Tutte le tessere di un tipo scadono nella data indicata: per il nuovo anno basta cambiarla.</p>
+  return `<div class="bar"><h2>Tipi di tessera</h2><button class="main" data-a="type-new">Nuovo tipo</button></div><p class="mut">Le modifiche valgono per le prossime vendite: le tessere già vendute mantengono costo e scadenza. Tutte le tessere di un tipo scadono nella data indicata: per il nuovo anno basta cambiarla.</p>
  ${S.types.length ? `<div class="users"><table><thead><tr><th>Tessera</th><th>Costo</th><th>Scadenza</th><th>In vendita</th><th></th></tr></thead><tbody>${S.types.map(t => `<tr class="${onSale(t) ? '' : 'off'}"><td>${esc(t.name)}</td><td>${eur(t.price)}</td><td>${itD(t.expires)}</td><td>${onSale(t) ? 'Sì' : t.active ? 'No, scadenza passata' : 'No'}</td><td><button data-a="type" data-id="${t.id}" aria-label="Modifica ${esc(t.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun tipo di tessera</h3><p class="mut">Inserisci il primo con “Nuovo tipo”, per poter vendere le tessere.</p></div>'}`;
 }
 function vArticles() {
-  return `<div class="bar"><h3>Articoli in vendita</h3><button class="main" data-a="article-new">Nuovo articolo</button></div><p class="mut">Si vendono dal Proshop, nella banda blu, oppure dalla finestra della prenotazione, con il carrello accanto al nome del giocatore. Se cambi un prezzo o elimini un articolo, quelli già venduti restano com’erano.</p>
+  return `<div class="bar"><h2>Articoli in vendita</h2><button class="main" data-a="article-new">Nuovo articolo</button></div><p class="mut">Si vendono dal Proshop, nella banda blu, oppure dalla finestra della prenotazione, con il carrello accanto al nome del giocatore. Se cambi un prezzo o elimini un articolo, quelli già venduti restano com’erano.</p>
  ${S.articles.length ? `<div class="users"><table><thead><tr><th>Articolo</th><th>Prezzo</th><th></th></tr></thead><tbody>${S.articles.map(a => `<tr><td>${esc(a.name)}</td><td>${eur(a.price)}</td><td><button data-a="article" data-id="${a.id}" aria-label="Modifica ${esc(a.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun articolo</h3><p class="mut">Inserisci il primo con “Nuovo articolo”, per poterlo vendere.</p></div>'}`;
 }
 // ---------- Proshop ----------
@@ -473,7 +494,7 @@ const BIN = ico('<path d="M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 14h10l1-14M10 10.5v6M1
 const CART = ico('<path d="M2.5 3.5h3l2.4 11.2h10.4l2.2-8H6.4"/><circle cx="9" cy="19" r="1.6"/><circle cx="17" cy="19" r="1.6"/>');
 const CROSS = ico('<path d="M6 6l12 12M18 6 6 18"/>');
 const CASH = ico('<rect x="1.5" y="6" width="21" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M5.5 12h.01M18.5 12h.01"/>');
-const PURSE = FUNCS.find(f => f[0] === 'credit')[2];
+const PURSE = func('credit');
 /** Pulsanti per pagare un posto, o tutte le quote (i = 'all'): la banconota sempre, il conto crediti solo se c'è credito, con quanto se ne può usare. */
 function vPay(b, i, who) {
   const all = i === 'all', seats = all ? b.pl.map((_, k) => k) : [i], q = shares(b), left = seats.reduce((s, k) => s + Math.max(0, q[k] - b.pl[k].paid), 0), use = R.creditUse(b, seats, S.purse).reduce((s, x) => s + x.n, 0);
@@ -755,8 +776,10 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { U.tab = e.v; U.conf = conf() || U.conf; if (['people', 'cards', 'shop', 'credit'].includes(U.tab) || ['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
-  async conf(e) { U.conf = e.v; badCo = {}; if (['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); }, filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
+  async tab(e) { U.tab = e.v; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'shop', 'credit'].includes(U.tab) || ['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
+  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
+  'conf-menu'() { U.menu = true; draw(); scrollTo(0, 0); $('#sec-' + conf()).focus({ preventScroll: true }); },
+  filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
   new() { return openForm({ court: COURTS.find(c => U.filter === 'tutti' || c.sp.includes(U.filter)).id }); },
   slot: e => openForm({ court: e.c, start: +e.t }), open(e) { D = { k: 'det', id: e.id, list: [], sel: -1, at: 0, f: { name: '' } }; show(); }, x() { hide(); },
@@ -888,7 +911,7 @@ const ACT = {
     const old = cur(), i = +e.i, k = +e.k, { b } = await post(at(old) + '/unsell', { rev: old.rev, i, k });
     put(b); await refresh(); toast(`Tolto dal conto di ${R.playerName(b, i)}: ${old.pl[i].art[k].n}.`);
   },
-  async 'to-articles'() { hide(); U.tab = 'conf'; U.conf = 'art'; await refresh(); },
+  async 'to-articles'() { hide(); U.tab = 'conf'; U.conf = 'art'; U.menu = false; await refresh(); },
   'coach-new'() { D = { k: 'coach', t: { surname: '', name: '', sports: [] } }; show(); },
   coach(e) { const k = S.coaches.find(k => k.id === +e.id); D = { k: 'coach', title: k.surname + ' ' + k.name, t: structuredClone(k) }; show(); },
   'coach-sport'(e) { const t = D.t; t.sports = t.sports.includes(e.v) ? t.sports.filter(s => s !== e.v) : [...t.sports, e.v]; show(); },
@@ -995,7 +1018,7 @@ const ACT = {
     if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
     await openSell((await get('/api/people/' + D.p.id)).person);
   },
-  async 'to-types'() { hide(); U.tab = 'conf'; U.conf = 'cards'; await refresh(); },
+  async 'to-types'() { hide(); U.tab = 'conf'; U.conf = 'cards'; U.menu = false; await refresh(); },
   async 'sell-ok'() {
     const d = D, f = d.f, t = sellType(), fail = (m, id) => { $('#serr').textContent = m; if (id) $(id).focus(); };
     if (!f.person) return fail('Scegli la persona dall’elenco.', '#s-name');

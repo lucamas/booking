@@ -31,7 +31,6 @@ main{padding:18px max(16px,2.5vw) 40px}
 .bar h2,.bar h3{margin-right:auto}.bar input[type=date]{width:auto}.bar .find{width:210px}
 /* Larghezza del giorno più lungo: le frecce restano ferme mentre si cambia data. */
 .bar h2:has(~.end){margin-right:0;min-width:11em}.bar .end{flex:1 1 320px;display:flex;gap:10px;justify-content:flex-end}.bar .end button{flex:none}
-.chips.secs{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:18px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .chips button{padding:6px 14px;border-radius:22px}.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 /* calendario */
@@ -218,3 +217,20 @@ header nav:not(:empty){gap:4px;order:1;width:100%;justify-content:space-between}
 .lessons th{color:inherit;font-size:15px;font-weight:600;text-align:left}.lessons td{padding:4px 6px}
 .who{margin-bottom:6px}.seatq{margin:2px 0 10px;min-height:20px}
 .combo.addp{margin-top:0}.combo.addp input{margin:0}.combo.addp #p-list{margin-top:4px}
+/* configurazione: menu a sinistra, sezione a destra */
+.conf{display:grid;grid-template-columns:232px minmax(0,1fr);gap:32px;align-items:start}
+.side{position:sticky;top:18px;max-height:calc(100dvh - 36px);overflow:auto;padding:16px 10px 10px;background:var(--bg);border:1px solid var(--line);border-radius:12px}
+.side h2{font-size:20px;padding:0 10px 10px}.grp+.grp{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.grp p{padding:2px 10px 4px;font-size:14px;font-weight:600;color:var(--mut)}
+.side button{display:flex;align-items:center;gap:12px;width:100%;min-height:40px;padding:6px 10px;border:0;background:none;text-align:left;font-weight:500;line-height:1.2}
+.side button svg{flex:none;width:21px;height:21px;color:var(--act)}.side button span{flex:1}.side button:hover{background:var(--over)}
+.side small{display:table;margin-top:3px;padding:1px 8px;border-radius:10px;background:var(--ball);color:#151a24;font-size:12px;font-weight:600;white-space:nowrap}
+.side :focus-visible{outline-offset:-3px}button.up-to{display:none}
+@media(min-width:1000px){.side [aria-current]{background:var(--blue);color:#fff;font-weight:600}.side [aria-current]:hover{background:var(--blue)}.side [aria-current] svg{color:inherit}}
+/* Su schermo stretto si vede una cosa alla volta. */
+@media(max-width:999px){.conf{display:block}.conf.menu .sec,.conf:not(.menu) .side{display:none}
+.side{position:static;max-height:none;padding:0;border:0;background:none}.side h2{font-size:24px;padding:0 0 12px}
+.grp{background:var(--bg);border:1px solid var(--line);border-radius:12px;overflow:hidden}.grp+.grp{margin-top:12px;padding-top:0}.grp p{padding:10px 14px 2px}
+.side button{min-height:50px;padding:8px 14px;border-radius:0;font-size:17px}.side button+button{border-top:1px solid var(--line)}
+.side button::after{content:"›";color:var(--mut);font-size:22px;line-height:1}
+button.up-to{display:block;min-height:44px;margin:-10px 0 4px;padding:0;text-decoration:none}}
