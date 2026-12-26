@@ -14,20 +14,18 @@ export function mailer({ BREVO_API_KEY: key, MAIL_FROM: email, NODE_ENV }) {
 
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const FONT = "font-family:Barlow,'Segoe UI',Helvetica,Arial,sans-serif";
-/** Un campo da tennis visto dall'alto, disegnato con le celle di una tabella. Il codice sta nei riquadri di servizio, tre cifre per parte della rete. */
+/** Un campo da tennis visto dall'alto, disegnato con le celle di una tabella. Il codice sta al centro, tra le righe di servizio. */
 function tennisCourt(code) {
   const L = '2px solid #ffffff', FLAT = 'padding:0;font-size:0;line-height:0', H = 53; // H = da una riga di singolo a metà campo
-  const table = (rows, css = '') => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;${css}">${rows}</table>`;
+  const table = rows => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate">${rows}</table>`;
   const blue = (css, content = '&nbsp;', attrs = '') => `<td ${attrs} bgcolor="#174a9c" style="background:#174a9c;${css};${FLAT}">${content}</td>`;
-  const net = `<td width="4" bgcolor="#151a24" style="width:4px;background:#151a24;${FLAT}">&nbsp;</td>`;
-  const out = `<tr><td colspan="2" height="12" style="height:12px;${FLAT}">&nbsp;</td>${net}<td colspan="2" style="${FLAT}">&nbsp;</td></tr>`;
-  const lane = `<tr>${blue(`height:20px;border:${L};border-right:0`, '&nbsp;', 'colspan="2" height="20"')}${net}${blue(`border:${L};border-left:0`, '&nbsp;', 'colspan="2"')}</tr>`;
+  const lane = `<tr>${blue(`height:20px;border:${L}`, '&nbsp;', 'colspan="3" height="20"')}</tr>`;
   /** Il segno a metà della riga di fondo. */
   const mark = (align, top = '&nbsp;') => table(`<tr><td height="${H}" valign="top" style="height:${H}px;${FLAT}">${top}</td></tr><tr><td height="2" align="${align}" style="height:2px;${FLAT}"><div style="width:8px;height:2px;background:#ffffff;${FLAT}"></div></td></tr><tr><td height="${H}" style="height:${H}px;${FLAT}">&nbsp;</td></tr>`);
-  // Dietro le cifre la riga centrale non si disegna: sembrerebbe un trattino.
-  const box = (digits, edge) => `<td width="30%" align="center" bgcolor="#174a9c" style="width:30%;padding:0;background:#174a9c;border-${edge}:${L};${FONT};font-size:33px;line-height:1;font-weight:700;color:#ffffff;white-space:nowrap">${digits}</td>`;
+  // Rete e riga centrale non si disegnano: taglierebbero il codice.
+  const box = `<td width="60%" align="center" bgcolor="#174a9c" style="width:60%;padding:0;background:#174a9c;border-left:${L};border-right:${L};${FONT};font-size:38px;line-height:1;font-weight:700;letter-spacing:2px;text-indent:2px;color:#ffffff;white-space:nowrap">${code}</td>`;
   const ball = '<div style="width:12px;height:12px;margin:18px 0 0 40%;border-radius:6px;background:#e2ee4e;font-size:0;line-height:0"></div>';
-  return table(`${out}${lane}<tr>${blue(`width:20%;border-left:${L}`, mark('left'), 'width="20%"')}${box(code.slice(0, 3), 'left')}${net}${box(code.slice(3), 'right')}${blue(`width:20%;border-right:${L}`, mark('right', ball), 'width="20%"')}</tr>${lane}${out}`, 'table-layout:fixed');
+  return table(`${lane}<tr>${blue(`width:20%;border-left:${L}`, mark('left'), 'width="20%"')}${box}${blue(`width:20%;border-right:${L}`, mark('right', ball), 'width="20%"')}</tr>${lane}`);
 }
 
 /**
@@ -46,7 +44,7 @@ export function codeMail({ club, name, code, minutes }) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;background:#ffffff;border-radius:14px;overflow:hidden;${FONT};color:#151a24">
 <tr><td style="padding:30px 28px 0;font-size:16px;line-height:1.5"><p style="margin:0 0 18px;font-size:26px;line-height:1.15;font-weight:700;color:#174a9c">${esc(club)}</p>
 <p style="margin:0 0 6px">Ciao ${esc(name)},</p><p style="margin:0 0 22px">per completare la registrazione scrivi questo codice nella pagina.</p></td></tr>
-<tr><td bgcolor="#2b7539" style="background:#2b7539;padding:4px 12px">${tennisCourt(code)}</td></tr>
+<tr><td bgcolor="#2b7539" style="background:#2b7539;padding:16px 12px">${tennisCourt(code)}</td></tr>
 <tr><td align="center" style="padding:22px 28px 28px;font-size:15px;line-height:1.5;color:#555d6b">Il codice vale <b style="color:#151a24">${minutes} minuti</b>. Se non ti stai registrando, ignora questo messaggio.</td></tr>
 </table></td></tr></table></body></html>`,
   };

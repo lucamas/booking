@@ -1393,7 +1393,7 @@ test('registrazione: senza il codice arrivato per email non si crea nulla', asyn
 
   assert.deepEqual(await c('/api/register/code', f), { status: 200 });
   const first = last();
-  assert.ok(mails.at(-1).text.includes(first)); assert.equal(mails.at(-1).html.replace(/<[^>]*>|&nbsp;|\s/g, '').includes(first), true); // sul campo, metà per parte della rete
+  assert.ok(mails.at(-1).text.includes(first)); assert.ok(mails.at(-1).html.includes(`>${first}<`));
   assert.ok(codeMail({ club: 'A & B', name: '<img src=x>', code: '123456', minutes: 15 }).html.includes('Ciao &#60;img src=x&#62;,')); // il nome lo scrive chiunque
   // Il codice vale solo per l'indirizzo a cui è arrivato.
   assert.equal((await c('/api/register', { ...f, email: 'altrui@example.com', code: first })).status, 409);
