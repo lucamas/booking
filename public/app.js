@@ -122,6 +122,7 @@ const CONF = [
   ['Circolo',
     ['names', 'Circolo e campi', ico('<rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="M12 5v14M2.5 9.5H6v5H2.5M21.5 9.5H18v5h3.5"/>'), () => vNames()],
     ['set', 'Orari e tariffe', ico('<circle cx="12" cy="12" r="9"/><path d="M12 6.8V12l3.4 2.2"/>'), () => vSet()],
+    ['slots', 'Turni fissi', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/><path d="M7 13.7h10M7 17.3h10" stroke-width="2.6"/>'), () => vSlots()],
     ['co', 'Aziende', ico('<path d="M4.5 21V4.5A1.5 1.5 0 0 1 6 3h7a1.5 1.5 0 0 1 1.5 1.5V21M14.5 9.5H18a1.5 1.5 0 0 1 1.5 1.5v10M2.5 21h19M8 7.5h3M8 12h3M8 16.5h3"/>'), () => vCompanies()]],
   ['Lezioni e corsi',
     ['coach', 'Maestri', ico('<circle cx="12" cy="7.5" r="4"/><path d="M4.5 21c0-4.2 3.3-6.8 7.5-6.8s7.5 2.6 7.5 6.8M12 14.2v3.3"/>'), () => vCoaches()],
@@ -214,6 +215,17 @@ function vSet() {
  <h3>Regole e fasce</h3><div class="set">${t('sera', 'Tariffa serale dalle')}${t('luci', 'Luci dalle')}${n('adv', 'Giorni di anticipo', C.adv, 1)}${n('free', 'Disdetta gratuita (ore)', C.free, 1)}</div>
  ${Object.entries(SPORTS).map(([k, s]) => { const p = 'sp.' + k + '.', r = C.sp[k]; return `<div class="sh" style="--c:var(--${k})"><i></i><h3>${s.n}</h3></div><div class="set">${n(p + 'dur', 'Durata minima (minuti)', r.dur, 30)}<label>Il giocatore può allungare<select id="${id(p + 'ext')}" data-cfg="${p}ext">${opts([['true', 'Sì'], ['false', 'No']], r.ext)}</select></label>${s.dbl ? `${n(p + 'l', 'Luci €', r.l)}</div><h4>Singolo</h4><div class="set">${rates(p, r)}</div><h4>Doppio</h4><div class="set">${rates(p + 'd', r, 'd')}` : rates(p, r) + n(p + 'l', 'Luci €', r.l)}</div>`; }).join('')}
  <h3>Giorni di chiusura</h3><div class="row" style="margin:10px 0 26px">${C.closed.map(k => `<button data-a="cfg" data-k="close-del" data-v="${k}" aria-label="Togli la chiusura di ${longD(k)}">${fmt(k, { day: 'numeric', month: 'long', year: 'numeric' })} ×</button>`).join('')}<input type="date" id="newclose" style="width:auto" aria-label="Nuovo giorno di chiusura"><button data-a="close-add">Aggiungi</button></div>`;
+}
+const listDays = ds => DAYS.filter(([d]) => ds.includes(d)).map(([, l]) => l);
+/** I giorni di una regola, abbreviati quando sono la settimana intera o una delle sue due parti. */
+const daysText = ds => { const k = [...ds].sort().join(''); return k === '0123456' ? 'Tutti i giorni' : k === '12345' ? 'Dal lunedì al venerdì' : k === '06' ? 'Sabato e domenica' : cap(listDays(ds).join(', ')); };
+const cap = s => s[0].toUpperCase() + s.slice(1);
+/** Turni fissi: regole di prenotazione solo per i giocatori. */
+function vSlots() {
+  const C = S.cfg, rank = Object.keys(SPORTS), rs = [...C.slots].sort((a, b) => rank.indexOf(a.sport) - rank.indexOf(b.sport) || a.turns[0][0] - b.turns[0][0]);
+  return `<div class="bar"><h2>Turni fissi</h2><button class="main" data-a="slot-new">Nuova regola</button></div><p class="mut">Valgono solo per le prenotazioni fatte dai giocatori: un turno fisso si prenota per intero, senza iniziare prima o dopo. Gestore e segreteria prenotano come vogliono. Le prenotazioni già fatte restano come sono.</p>
+ ${rs.length ? `<div class="users turns"><table><thead><tr><th>Sport</th><th>Giorni</th><th>Turni</th></tr></thead><tbody>${rs.map(r => `<tr><td><button class="link" data-a="slot-edit" data-id="${r.id}" aria-label="${esc(`${SPORTS[r.sport].n}, ${daysText(r.days)}: modifica`)}">${SPORTS[r.sport].n}</button></td><td>${daysText(r.days)}</td><td>${r.turns.map(t => `<span class="turn" style="--c:var(--${r.sport})">${R.turnText(t)}</span>`).join('')}${R.offTurns(C, r).map(x => `<small class="err">${R.turnText(x.turn)} non vale di ${listDays(x.days).join(' e di ')}: è fuori dall’orario di apertura.</small>`).join('')}</td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="closed" style="margin-top:12px"><h3>Nessun turno fisso</h3><p class="mut">I giocatori scelgono liberamente ora di inizio e durata. Con “Nuova regola” fissi i turni di uno sport, per esempio quelli serali.</p></div>'}`;
 }
 function vNames() {
   const C = S.cfg, x = (k, l, v) => `<label>${l}<input maxlength="40" autocomplete="off" id="c-${k.replaceAll('.', '-')}" data-cfg="${k}" value="${esc(v)}"></label>`;
@@ -728,13 +740,15 @@ async function settlePlace() {
 }
 
 // ---------- giocatore ----------
-function freeAt(sport, date, dur = S.cfg.sp[sport].dur) {
+/** Ore libere con i campi (cs). Senza una durata vale la più breve che si può prenotare a quell'ora. */
+function freeAt(sport, date, want) {
   const C = S.cfg, { open, close: shutAt } = R.hours(C, date), o = [];
   if (C.closed.includes(date)) return o;
-  for (let t = open; t + dur <= shutAt; t += R.SLOT) {
-    if (R.instant(date, t) <= Date.now()) continue;
+  for (let t = open; t < shutAt; t += R.SLOT) {
+    const dur = want ?? R.playerDurations(C, sport, date, t)[0];
+    if (!dur || t + dur > shutAt || R.instant(date, t) <= Date.now()) continue;
     const cs = COURTS.filter(c => c.sp.includes(sport) && !clash(S.b, c.id, date, t, t + dur));
-    if (cs.length) o.push({ t, cs });
+    if (cs.length) o.push({ t, dur, cs });
   }
   return o;
 }
@@ -742,12 +756,12 @@ function vPlay() {
   const C = S.cfg, ds = Array.from({ length: C.adv + 1 }, (_, i) => add(today(), i)); if (!ds.includes(U.pday)) U.pday = ds[0];
   const fr = freeAt(U.sport, U.pday);
   // Dove singolo e doppio costano diverso si mostra il prezzo più basso: la scelta si fa nella finestra.
-  const from = t => { const ps = SPORTS[U.sport].pl.map(n => R.price(C, U.sport, R.catOn(S.mycards, U.pday), t, C.sp[U.sport].dur, n)), lo = Math.min(...ps); return (ps.some(p => p !== lo) ? 'da ' : '') + eur(lo); };
+  const fixed = R.turnsOn(C, U.sport, U.pday), from = ({ t, dur }) => { const ps = SPORTS[U.sport].pl.map(n => R.price(C, U.sport, R.catOn(S.mycards, U.pday), t, dur, n)), lo = Math.min(...ps); return (ps.some(p => p !== lo) ? 'da ' : '') + eur(lo); };
   const parts = [['Mattina', 0, 780], ['Pomeriggio', 780, 1080], ['Sera', 1080, 1440]].map(([l, a, z]) => [l, fr.filter(f => f.t >= a && f.t < z)]).filter(x => x[1].length);
   const mine = S.b.filter(b => b.mine && live(b) && R.instant(b.date, b.start + b.dur) > Date.now()), owed = S.b.filter(b => b.mine && b.st === 'tardiva' && due(b));
   return `<div class="play"><section><h2>Prenota un campo</h2><div class="sports" role="group" aria-label="Sport">${Object.entries(SPORTS).map(([k, s]) => { const q = COURTS.filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>
  <h3>${longD(U.pday)}</h3><div class="days" role="group" aria-label="Giorno">${ds.map(k => `<button data-a="pday" data-v="${k}" ${on(k === U.pday)} ${C.closed.includes(k) ? 'disabled' : ''} aria-label="${longD(k)}${C.closed.includes(k) ? ', chiuso' : ''}">${k === today() ? 'Oggi' : fmt(k, { weekday: 'short' })}<b>${day(k).getUTCDate()}</b>${C.closed.includes(k) ? 'chiuso' : fmt(k, { month: 'short' })}</button>`).join('')}</div>
- ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${from(f.t)}<br><span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
+ ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${from(f)}<br>${fixed.some(([a]) => a === f.t) ? `<span>fino alle ${hm(f.t + f.dur)}</span><br>` : ''}<span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
  <aside><h3 style="margin:0 0 8px">Le mie prenotazioni</h3>${mine.map(b => `<div class="mine"><b>${sn(b)}, ${cn(b.court)}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}, ${due(b) ? 'da pagare al circolo ' + eur(due(b)) : 'pagata'}<br>${b.st === 'ok' && R.instant(b.date, b.start) > Date.now() ? `<button data-a="pcancel" data-id="${b.id}" class="danger">Disdici</button>` : ''}</div>`).join('') || '<p class="mut">Nessuna prenotazione. Scegli un’ora libera per iniziare.</p>'}${owed.map(b => `<div class="mine"><b>Disdetta tardiva</b><br>${longD(b.date)}, ${hm(b.start)}<br>Resta da pagare ${eur(due(b))}</div>`).join('')}</aside></div>`;
 }
 
@@ -841,7 +855,7 @@ function vDlg() {
   <details data-log="${b.id}"><summary>Chi l’ha modificata</summary><ul class="log"><li>Caricamento…</li></ul></details>`;
   }
   if (D.k === 'play') {
-    const can = d => freeAt(D.sport, D.date, d).find(f => f.t === D.t), ds = R.playerDurations(C, D.sport).filter(can); if (!ds.includes(D.dur)) D.dur = ds[0];
+    const can = d => freeAt(D.sport, D.date, d).find(f => f.t === D.t), ds = R.playerDurations(C, D.sport, D.date, D.t).filter(can); if (!ds.includes(D.dur)) D.dur = ds[0];
     const dur = D.dur, f = ds.length ? can(dur) : null; if (!f) return `<h2 id="dt">Ora non più disponibile</h2><p style="margin:12px 0">Qualcuno l’ha appena prenotata. Scegli un’altra ora.</p><button class="main" data-a="x">Torna alle ore libere</button>`;
     if (!f.cs.some(c => c.id === D.court)) D.court = f.cs[0].id; const pr = R.price(C, D.sport, R.catOn(S.mycards, D.date), D.t, dur, D.np);
     return `<h2 id="dt">${SPORTS[D.sport].n}, ore ${hm(D.t)}</h2><p>${longD(D.date)}, fino alle ${hm(D.t + dur)}</p><h3 style="margin-top:16px">Scegli il campo</h3><div class="pick">${f.cs.map(c => `<button data-a="pc" data-v="${c.id}" ${on(c.id === D.court)}>${pic(c.sp)}<span>${cn(c.id)}</span>${c.sp[1] ? '<small>tennis e calcio a 5</small>' : ''}</button>`).join('')}</div>
@@ -968,6 +982,15 @@ function vDlg() {
   <h3 id="k-sp">Discipline</h3><div class="chips" role="group" aria-labelledby="k-sp">${Object.entries(SPORTS).map(([k, s]) => `<button id="k-${k}" data-a="coach-sport" data-v="${k}" ${on(t.sports.includes(k))}>${s.n}</button>`).join('')}</div>
   ${D.sure ? '<p class="mut" style="margin-bottom:10px">Non si potrà più scegliere per nuove lezioni. Quelle già prenotate restano con il suo nome.</p>' : ''}<p id="kerr" class="err" role="alert"></p>
   <div class="row"><button class="main" data-a="coach-save">Salva</button>${close}${t.id ? `<button class="danger" data-a="coach-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div>`;
+  }
+  if (D.k === 'slot') {
+    const t = D.t, times = (a, z, v) => opts(Array.from({ length: (z - a) / R.SLOT + 1 }, (_, i) => a + i * R.SLOT).map(m => [m, hm(m)]), v);
+    return `<h2 id="dt">${t.id ? 'Turni fissi, ' + esc(D.title) : 'Nuova regola'}</h2>
+  <label style="margin:16px 0">Sport<select id="n-sport">${opts(Object.entries(SPORTS).map(([k, s]) => [k, s.n]), t.sport)}</select></label>
+  <h3 id="n-days">Giorni della settimana</h3><div class="chips week" role="group" aria-labelledby="n-days">${DAYS.map(([v, l]) => `<button id="n-day-${v}" data-a="slot-day" data-v="${v}" ${on(t.days.includes(v))} aria-label="${l}">${l.slice(0, 3)}</button>`).join('')}</div>
+  <h3 id="n-turns">Turni</h3><div class="turnset" role="group" aria-labelledby="n-turns">${t.turns.map(([a, z], i) => `<div><label>Dalle<select id="n-from-${i}" data-turn="${i}" data-side="0">${times(0, 1440 - R.SLOT, a)}</select></label><label>Alle<select id="n-to-${i}" data-turn="${i}" data-side="1">${times(R.SLOT, 1440, z)}</select></label><button data-a="slot-less" data-i="${i}" aria-label="Togli il turno ${R.turnText([a, z])}" title="Togli il turno"${t.turns.length > 1 ? '' : ' disabled'}>${CROSS}</button></div>`).join('')}</div>
+  <button id="n-more" data-a="slot-more" style="margin-bottom:14px">Aggiungi un turno</button>
+  <p id="nerr" class="err" role="alert"></p><div class="row"><button class="main" data-a="slot-save">Salva</button>${close}${t.id ? `<button class="danger" data-a="slot-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div>`;
   }
   if (D.k === 'temp') return `<h2 id="dt">Password provvisoria</h2><p style="margin:10px 0">Per ${esc(D.user.name)}, nome utente <b>${esc(D.user.login)}</b>:</p><p class="tot temp">${esc(D.temp)}</p><p class="mut" style="margin-bottom:14px">Comunicala adesso: non si potrà rivedere. Al primo accesso ne sceglierà una sua.</p><button class="main" data-a="x">Fatto</button>`;
   if (D.k === 'pw') return `<h2 id="dt">Cambia password</h2>${pwForm()}`;
@@ -1500,6 +1523,18 @@ const ACT = {
   'sell-back'() { clearTimeout(placeT); placeN++; const form = D; form.list = []; form.sel = -1; D = form.sale; D.form = form; show(); },
   'card-del'(e) { D = { k: 'mdel', m: S.cards.find(m => m.id === +e.id) }; show(); },
   async 'card-del-ok'() { await post(`/api/memberships/${D.m.id}/cancel`); hide(); await refresh(); toast('Tessera annullata.'); },
+  'slot-new'() { const a = 1110; D = { k: 'slot', t: { sport: 'tennis', days: DAYS.map(([d]) => d), turns: [[a, a + S.cfg.sp.tennis.dur]] } }; show(); },
+  'slot-edit'(e) { const r = S.cfg.slots.find(r => r.id === +e.id); D = { k: 'slot', title: SPORTS[r.sport].n.toLowerCase(), t: structuredClone(r) }; show(); },
+  'slot-day'(e) { const t = D.t, v = +e.v; t.days = t.days.includes(v) ? t.days.filter(d => d !== v) : [...t.days, v]; show(); },
+  // Il turno nuovo segue l'ultimo, con la stessa durata: di solito basta aggiungerli uno dopo l'altro.
+  'slot-more'() { const ts = D.t.turns, [a, z] = ts.at(-1), n = Math.max(z - a, R.SLOT), s = Math.max(0, Math.min(z, 1440 - n)); ts.push([s, s + n]); show(); $('#n-from-' + (ts.length - 1)).focus(); },
+  'slot-less'(e) { D.t.turns.splice(+e.i, 1); show(); $('#n-more').focus(); },
+  async 'slot-save'() {
+    const t = D.t;
+    try { await saveCfg('slots', t); } catch (e) { if (D?.t === t) { $('#nerr').textContent = e.message; return; } throw e; }
+    hide();
+  },
+  async 'slot-del'() { if (!D.sure) { D.sure = true; show(); return; } await saveCfg('slots-del', D.t.id); hide(); toast('Regola eliminata'); },
   'type-new'() { D = { k: 'ctype', t: { name: '', price: '', expires: '', active: true } }; show(); },
   type(e) { const t = S.types.find(t => t.id === +e.id); D = { k: 'ctype', title: t.name, t: { ...t, price: t.price / 100 } }; show(); },
   async 'type-save'() {
@@ -1696,6 +1731,13 @@ document.addEventListener('change', e => {
   else if (id === 'h-sport') D.t.sport = t.value;
   else if (id === 'h-start' || id === 'h-end') { D.t[id.slice(2)] = t.value; tidyCourse(); syncCourse(); }
   else if (D?.k === 'course' && t.type === 'date') { const { l, k, n, j } = t.dataset, x = D.t.lengths[l]; if (n) x.due[n][j] = t.value; else { x[k] = t.value; tidyDue(x); syncCourse(); } }
+  else if (id === 'n-sport') { // in una regola nuova il primo turno prende la durata dello sport
+    const r = D.t; r.sport = t.value; if (!r.id && r.turns.length === 1) r.turns[0][1] = Math.min(1440, r.turns[0][0] + S.cfg.sp[r.sport].dur); show(); }
+  else if (t.dataset.turn) { // cambiando l'inizio la durata resta quella
+    const x = D.t.turns[t.dataset.turn], v = +t.value;
+    if (t.dataset.side === '0') { const n = Math.max(x[1] - x[0], R.SLOT); x[0] = v; x[1] = Math.min(1440, v + n); } else x[1] = v;
+    show();
+  }
   else if (id === 't-active') D.t.active = t.value === 'true';
   else if (t.dataset.pl !== undefined) { if (D?.k === 'det') { const { id } = D; clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); act(() => setPlayer(id, +t.dataset.pl, { n: t.value })); } }
   else if (/^g-(from|to|start|end|sport|np)$/.test(id)) {

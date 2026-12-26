@@ -29,6 +29,7 @@ export const defaultConfig = () => ({
   name: 'Circolo di prova', checked: false,
   open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
+  slots: [], // turni fissi per i giocatori: [{ id, sport, days: giorni della settimana (0 = domenica), turns: [[inizio, fine]...] }]
   doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0, attivita: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
   credit: { pct: 0, who: 'soci' }, // sconto sulle ricariche del conto: percentuale, e se spetta ai soli soci o a tutti
   sp: {
@@ -141,8 +142,48 @@ export const isPaid = b => isOldLesson(b) ? b.paid : b.pl.length > 0 && !due(b) 
 export const live = b => b.st === 'ok' || b.st === 'assente';
 export const clash = (bs, c, date, a, z, skip) => bs.find(b => b.id !== skip && live(b) && b.court === c && b.date === date && b.start < z && b.start + b.dur > a);
 
-/** Durate che il giocatore può scegliere da solo. */
-export const playerDurations = (cfg, sport) => (cfg.sp[sport].ext ? [0, 30, 60, 90] : [0]).map(x => cfg.sp[sport].dur + x);
+// ---------- turni fissi: valgono solo per i giocatori, la segreteria prenota come vuole ----------
+const TURNS_MAX = 20, RULES_MAX = 50;
+export const turnText = ([a, z]) => `${hm(a)}-${hm(z)}`;
+const inHours = (cfg, date, [a, z]) => { const h = hours(cfg, date); return a >= h.open && z <= h.close; };
+/** Turni fissi di uno sport in un giorno. Quelli che non stanno nell'orario di apertura di quel giorno non valgono. */
+export const turnsOn = (cfg, sport, date) => cfg.slots.filter(r => r.sport === sport && r.days.includes(day(date).getUTCDay()))
+  .flatMap(r => r.turns).filter(t => inHours(cfg, date, t)).sort((x, y) => x[0] - y[0]);
+/** Una prenotazione che tocca un turno fisso deve occuparlo per intero, e solo quello. Restituisce il motivo del rifiuto, oppure ''. */
+export function turnProblem(cfg, { sport, date, start, dur }) {
+  const hit = turnsOn(cfg, sport, date).filter(([a, z]) => a < start + dur && z > start);
+  if (!hit.length || hit.length === 1 && hit[0][0] === start && hit[0][1] === start + dur) return '';
+  return `${SPORTS[sport].n}: in quest’orario si prenota solo a turni interi, ${hit.map(turnText).join(', ')}.`;
+}
+/** Durate che il giocatore può scegliere da solo se inizia a quell'ora: all'inizio di un turno fisso solo la sua, altrove quelle che non ne toccano nessuno. */
+export function playerDurations(cfg, sport, date, start) {
+  const t = turnsOn(cfg, sport, date).find(([a]) => a === start), { dur, ext } = cfg.sp[sport];
+  return t ? [t[1] - t[0]] : (ext ? [0, 30, 60, 90] : [0]).map(x => dur + x).filter(d => !turnProblem(cfg, { sport, date, start, dur: d }));
+}
+/** Un giorno qualunque con quel giorno della settimana, per leggerne gli orari. */
+const sample = d => add('2026-01-04', d);
+/** Turni di una regola che in alcuni dei suoi giorni non valgono, perché fuori dall'orario di apertura: [{ turn, days }]. */
+export const offTurns = (cfg, r) => r.turns.map(turn => ({ turn, days: r.days.filter(d => !inHours(cfg, sample(d), turn)) })).filter(x => x.days.length);
+/** Controlla una regola nuova (senza id) o modificata. Restituisce { rule } oppure { error }. */
+function checkSlot(cfg, q) {
+  if (!q || !own(SPORTS, q.sport)) return { error: 'Scegli lo sport.' };
+  const { dur } = cfg.sp[q.sport], name = SPORTS[q.sport].n.toLowerCase();
+  const days = [1, 2, 3, 4, 5, 6, 0].filter(d => Array.isArray(q.days) && q.days.includes(d));
+  if (!days.length) return { error: 'Scegli almeno un giorno della settimana.' };
+  if (!Array.isArray(q.turns) || !q.turns.length) return { error: 'Aggiungi almeno un turno.' };
+  if (q.turns.length > TURNS_MAX) return { error: `Una regola può avere al massimo ${TURNS_MAX} turni.` };
+  if (!q.turns.every(t => Array.isArray(t) && t.length === 2 && t.every(m => Number.isInteger(m) && m >= 0 && m <= 1440 && m % SLOT === 0))) return { error: 'Gli orari vanno di 30 in 30 minuti.' };
+  const turns = q.turns.map(t => [...t]).sort((x, y) => x[0] - y[0]);
+  for (const [i, t] of turns.entries()) {
+    if (t[1] <= t[0]) return { error: `Turno ${turnText(t)}: la fine deve essere dopo l’inizio.` };
+    if (t[1] - t[0] < dur) return { error: `Turno ${turnText(t)}: la durata minima per ${name} è ${dur} minuti.` };
+    if (i && t[0] < turns[i - 1][1]) return { error: `I turni ${turnText(turns[i - 1])} e ${turnText(t)} si sovrappongono.` };
+    if (!days.some(d => inHours(cfg, sample(d), t))) return { error: `Turno ${turnText(t)}: nei giorni scelti il circolo è chiuso a quell’ora.` };
+  }
+  for (const r of cfg.slots) if (r.id !== q.id && r.sport === q.sport && r.days.some(d => days.includes(d)))
+    for (const t of r.turns) { const x = turns.find(([a, z]) => a < t[1] && z > t[0]); if (x) return { error: `Il turno ${turnText(x)} si sovrappone a ${turnText(t)}, già fissato per ${name} in un’altra regola degli stessi giorni.` }; }
+  return { rule: { id: q.id ?? Math.max(0, ...cfg.slots.map(r => r.id)) + 1, sport: q.sport, days, turns } };
+}
 
 /** Perché quell'orario non è ammesso, oppure ''. Non guarda le altre prenotazioni. */
 export function timeProblem(cfg, { type, sport, date, start, dur }) {
@@ -218,7 +259,14 @@ export function setConfig(cfg, key, value) {
     if (!isDate(value)) return { error: 'Scegli un giorno valido.' };
     next.closed = next.closed.filter(k => k !== value);
     if (key === 'close-add') next.closed = [...next.closed, value].sort();
-  } else if (a === 'les' && own(SPORTS, b)) {
+  } else if (key === 'slots') {
+    if (value?.id != null && !cfg.slots.some(r => r.id === value.id)) return { error: 'Questa regola è stata eliminata.' };
+    const { rule, error } = checkSlot(cfg, value);
+    if (error) return { error };
+    if (value.id == null && cfg.slots.length >= RULES_MAX) return { error: `Si possono fissare al massimo ${RULES_MAX} regole.` };
+    next.slots = [...next.slots.filter(r => r.id !== rule.id), rule].sort((x, y) => x.id - y.id);
+  } else if (key === 'slots-del') next.slots = next.slots.filter(r => r.id !== value);
+  else if (a === 'les' && own(SPORTS, b)) {
     const [, , cat, i] = key.split('.');
     if (!own(CATS, cat) || !/^[0-3]$/.test(i)) return { error: 'Impostazione sconosciuta.' };
     if (!num(value) || value > 10000) return { error: 'Inserisci un importo valido.' };
@@ -226,7 +274,8 @@ export function setConfig(cfg, key, value) {
   } else if (a === 'sp' && own(SPORTS, b)) {
     const k = key.split('.')[2];
     if (k === 'ext') { if (typeof value !== 'boolean') return { error: 'Valore non valido.' }; }
-    else if (k === 'dur') { if (!num(value) || value < SLOT || value % SLOT || value > 480) return { error: 'La durata deve essere un multiplo di 30 minuti.' }; }
+    else if (k === 'dur') { if (!num(value) || value < SLOT || value % SLOT || value > 480) return { error: 'La durata deve essere un multiplo di 30 minuti.' };
+      const t = next.slots.filter(r => r.sport === b).flatMap(r => r.turns).find(([x, y]) => y - x < value); if (t) return { error: `C’è un turno fisso più corto, ${turnText(t)}: cambialo prima in Turni fissi.` }; }
     else if (['gs', 'ge', 'ss', 'se', 'l'].includes(k) || (SPORTS[b].dbl && ['dgs', 'dge', 'dss', 'dse'].includes(k))) { if (!num(value) || value > 10000) return { error: 'Inserisci un importo valido.' }; value = Math.round(value * 100) / 100; }
     else return { error: 'Impostazione sconosciuta.' };
     next.sp[b][k] = value;

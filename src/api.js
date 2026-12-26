@@ -1273,10 +1273,12 @@ export const routes = {
   'POST /api/play': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
     const cfg = await config(c), f = readForm(cfg, { ...q, type: 'gioco' }, [date(q.date)]), t = R.today();
     f.date = date(q.date);
-    if (!R.playerDurations(cfg, f.sport).includes(f.dur)) throw bad('Durata non disponibile.');
     if (f.date > R.add(t, cfg.adv)) throw bad(`Puoi prenotare fino a ${cfg.adv} giorni prima.`);
     if (R.instant(f.date, f.start) <= Date.now()) throw bad('Quest’ora è già passata.');
     if (cfg.closed.includes(f.date)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
+    const fixed = R.turnProblem(cfg, f);
+    if (fixed) throw new Fail(409, fixed); // 409: la regola può essere cambiata mentre il giocatore sceglieva
+    if (!R.playerDurations(cfg, f.sport, f.date, f.start).includes(f.dur)) throw bad('Durata non disponibile.');
     const np = readNp(q, f.sport);
     if (await findClash(c, f)) throw new Fail(409, 'Qualcuno ha appena prenotato questo campo. Scegline un altro.');
     // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.

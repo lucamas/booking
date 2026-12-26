@@ -384,6 +384,9 @@ ALTER TABLE credit_moves ADD COLUMN IF NOT EXISTS rate_id int REFERENCES course_
 ALTER TABLE credit_moves ADD CONSTRAINT credit_moves_reason CHECK (CASE kind WHEN 'ricarica' THEN company IS NOT NULL AND num_nonnulls(booking_id, sale_id, enrolment_id, rate_id) = 0
   ELSE paid = 0 AND bonus = 0 AND num_nonnulls(booking_id, sale_id, enrolment_id, rate_id) = 1 AND num_nonnulls(booking_id, player) <> 1 AND (amount < 0) = (kind = 'uso') AND amount <> 0 END);
 CREATE INDEX IF NOT EXISTS credit_moves_rate ON credit_moves (rate_id) WHERE rate_id IS NOT NULL;
+`, `
+-- Turni fissi per le prenotazioni dei giocatori, decisi dal gestore.
+UPDATE config SET data = '{"slots":[]}' || data;
 `];
 
 export function connect(url) {

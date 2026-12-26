@@ -392,6 +392,46 @@ test('aggiornamento: gli orari del weekend partono uguali a quelli già in uso',
   await pool.query('UPDATE config SET data = $1', [data]);
 });
 
+test('turni fissi: vincolano i giocatori, non la segreteria', async () => {
+  const d = R.add(R.today(), 12), w = R.day(d).getUTCDay(), all = [0, 1, 2, 3, 4, 5, 6], cfgOf = async () => (await boss(`/api/state?from=${d}&to=${d}`)).cfg;
+  const save = (value, who = boss) => who('/api/config', { key: 'slots', value }), padel = { sport: 'padel', days: all, turns: [[1290, 1380], [1110, 1200], [1200, 1290]] };
+  assert.equal((await save(padel, desk)).status, 403); assert.equal((await save(padel, marco)).status, 403);
+  for (const o of [null, { ...padel, sport: 'boh' }, { ...padel, days: [] }, { ...padel, days: [7] }, { ...padel, turns: [] }, { ...padel, turns: [[1110, 1170]] }, { ...padel, turns: [[1115, 1205]] }, { ...padel, turns: [[1200, 1110]] },
+    { ...padel, turns: [[1110, 1200], [1170, 1260]] }, { ...padel, turns: [[1350, 1440]] }, { ...padel, turns: ['x'] }, { ...padel, id: 99 }]) assert.equal((await save(o)).status, 400, JSON.stringify(o));
+  const { cfg } = await save(padel); assert.deepEqual(cfg.slots[0].turns, [[1110, 1200], [1200, 1290], [1290, 1380]], 'in ordine');
+  assert.equal((await save({ sport: 'tennis', days: [w], turns: [[1290, 1380]] })).status, 200);
+  assert.match((await save({ ...padel, days: [w], turns: [[1170, 1260]] })).error, /un’altra regola/);
+  assert.match((await boss('/api/config', { key: 'sp.padel.dur', value: 120 })).error, /turno fisso più corto/);
+
+  const play = (court, sport, start, dur, date = d) => marco('/api/play', { court, sport, date, start, dur, np: R.SPORTS[sport].pl[0] });
+  // Padel: prima dei turni si è liberi, purché non se ne tocchi uno.
+  assert.match((await play('p1', 'padel', 1140, 90)).error, /turni interi, 18:30-20:00, 20:00-21:30/);
+  assert.equal((await play('p1', 'padel', 1050, 90)).status, 409); assert.equal((await play('p1', 'padel', 1020, 90)).status, 200);
+  for (const s of [1110, 1200, 1290]) assert.equal((await play('p1', 'padel', s, 90)).status, 200);
+  // Tennis: l'ultimo turno è solo intero, anche se di norma il tennis non si può allungare.
+  for (const [s, n] of [[1290, 60], [1320, 60], [1260, 60], [1230, 90], [1230, 150]]) assert.equal((await play('t1', 'tennis', s, n)).status, 409, `${s} ${n}`);
+  await boss('/api/config', { key: 'sp.tennis.ext', value: false });
+  assert.equal((await play('t1', 'tennis', 1290, 90)).status, 200); assert.equal((await play('t1', 'tennis', 1230, 60)).status, 200);
+  await boss('/api/config', { key: 'sp.tennis.ext', value: true });
+  assert.equal((await play('t2', 'tennis', 1290, 60, R.add(d, 1))).status, 200, 'altro giorno della settimana');
+  assert.equal((await play('m1', 'calcio', 1260, 90)).status, 200, 'altro sport');
+  // La segreteria fa come vuole.
+  assert.equal((await desk('/api/bookings', form({ dates: [d], court: 'p2', start: 1140 }))).status, 200);
+  assert.equal((await desk('/api/bookings', form({ dates: [d], court: 't2', sport: 'tennis', start: 1320, dur: 60, np: 2 }))).status, 200);
+
+  // Le stesse regole arrivano a chi mostra gli orari ai giocatori.
+  const c = (await marco('/api/play')).cfg; assert.deepEqual(c.slots, (await cfgOf()).slots);
+  assert.deepEqual([1230, 1260, 1290, 1320].map(s => R.playerDurations(c, 'tennis', d, s)), [[60], [], [90], []]);
+  // Un turno fuori dall'orario di quel giorno non vale; modificare e togliere.
+  const early = { ...c, close: 1320, wclose: 1320 }; assert.deepEqual(R.turnsOn(early, 'tennis', d), []); assert.equal(R.turnProblem(early, { sport: 'tennis', date: d, start: 1260, dur: 60 }), '');
+  assert.deepEqual(R.offTurns({ ...c, wclose: 1320 }, c.slots[0]), [{ turn: [1290, 1380], days: [6, 0] }]);
+  assert.deepEqual((await save({ ...c.slots[1], turns: [[1260, 1380]] })).cfg.slots.map(r => [r.id, r.turns.length]), [[1, 3], [2, 1]]);
+  for (const r of c.slots) await boss('/api/config', { key: 'slots-del', value: r.id });
+  assert.deepEqual((await cfgOf()).slots, []); assert.equal((await save(c.slots[0])).status, 400, 'già eliminata');
+  assert.equal((await play('p3', 'padel', 1140, 90)).status, 200);
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE date IN ($1, $2)", [d, R.add(d, 1)]); // i campi tornano liberi per le prove dopo
+});
+
 test('nomi di circolo e campi: li cambia solo il gestore e le prenotazioni restano al loro posto', async () => {
   const { b: [b] } = await desk('/api/bookings', form({ court: 'p2', start: 1260 }));
   assert.equal((await desk('/api/config', { key: 'courts.p2', value: 'Centrale' })).status, 403);
