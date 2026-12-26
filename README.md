@@ -7,7 +7,7 @@ Le prenotazioni stanno in un unico database, quindi tutti vedono lo stesso calen
 
 | Ruolo | Può |
 |---|---|
-| Gestore | Tutto, compresi orari, tariffe, dati delle due aziende, maestri, tariffe delle lezioni, corsi, tipi di tessera, articoli in vendita, attività sociali, registratore telematico, sconto sulle ricariche e accessi del personale |
+| Gestore | Tutto, compresi orari, tariffe, turni fissi, dati delle due aziende, maestri, tariffe delle lezioni, corsi, tipi di tessera, articoli in vendita, attività sociali, registratore telematico, sconto sulle ricariche e accessi del personale |
 | Segreteria | Prenotare, anche in modo continuativo, spostare, annullare, incassare, anche dal conto crediti, prenotare le lezioni con maestro e persone, vedere il riepilogo e il bilancio, tenere l'anagrafica delle persone e scegliere da lì chi prenota, vendere le tessere e gli articoli, prendere le iscrizioni alle attività sociali e ai corsi e incassarne le rate, ricaricare i conti crediti, creare gli accessi dei giocatori |
 | Giocatore | Vedere gli orari liberi, prenotare e disdire le proprie prenotazioni |
 
@@ -88,4 +88,5 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 - I posti di una prenotazione non ancora assegnati hanno il nome vuoto e mostrano quello di chi ha prenotato.
 - Il tennis ha tariffe separate per singolo (2 giocatori) e doppio (4); gli altri sport ne hanno una sola. Il formato si ricava dal numero di giocatori della prenotazione.
 - Gli orari di apertura sono due: dal lunedì al venerdì (`open`, `close`) e sabato e domenica (`wopen`, `wclose`). Si leggono sempre con `hours(cfg, data)`. I festivi infrasettimanali seguono l'orario del loro giorno.
+- I turni fissi (`cfg.slots`) sono regole per sport e giorni della settimana, che il gestore scrive in Configurazione. Valgono solo per i giocatori: una prenotazione che tocca un turno deve occuparlo per intero (`turnProblem` in `rules.js`), e all'inizio di un turno l'unica durata è la sua (`playerDurations`), anche se lo sport non si può allungare. Il controllo è in `POST /api/play`; `GET /api/play` dà le regole a chi mostra gli orari. Un turno fuori dall'orario di apertura di un giorno quel giorno non vale. Le prenotazioni della segreteria non passano da qui.
 - Ogni installazione serve un solo circolo.
