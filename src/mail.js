@@ -30,7 +30,7 @@ function tennisCourt(code) {
 
 /**
  * Email con il codice di conferma, in HTML e in solo testo. Niente immagini, che molti programmi di posta
- * non mostrano, e solo stili scritti nei tag.
+ * non mostrano, e solo stili scritti nei tag. Anche su computer è larga come su un telefono, così il campo resta in proporzione.
  */
 export function codeMail({ club, name, code, minutes }) {
   return {
@@ -41,7 +41,7 @@ export function codeMail({ club, name, code, minutes }) {
 <body style="margin:0;padding:0;background:#e8edf5">
 <div style="display:none;max-height:0;overflow:hidden">Scrivilo nella pagina di registrazione entro ${minutes} minuti.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#e8edf5"><tr><td align="center" style="padding:32px 12px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;background:#ffffff;border-radius:14px;overflow:hidden;${FONT};color:#151a24">
+<table role="presentation" width="366" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:366px;background:#ffffff;border-radius:14px;overflow:hidden;${FONT};color:#151a24">
 <tr><td style="padding:30px 28px 0;font-size:16px;line-height:1.5"><p style="margin:0 0 18px;font-size:26px;line-height:1.15;font-weight:700;color:#174a9c">${esc(club)}</p>
 <p style="margin:0 0 6px">Ciao ${esc(name)},</p><p style="margin:0 0 22px">per completare la registrazione scrivi questo codice nella pagina.</p></td></tr>
 <tr><td bgcolor="#2b7539" style="background:#2b7539;padding:16px 12px">${tennisCourt(code)}</td></tr>
