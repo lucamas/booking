@@ -216,5 +216,5 @@ header nav:not(:empty){gap:4px;order:1;width:100%;justify-content:space-between}
 /* lezioni */
 .lessons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:26px 40px;margin-top:22px;max-width:900px}.lessons table{table-layout:fixed}.lessons th:first-child{width:6.5em;white-space:nowrap}
 .lessons th{color:inherit;font-size:15px;font-weight:600;text-align:left}.lessons td{padding:4px 6px}
-.who{margin-bottom:6px}.seatq{margin:2px 0 10px;min-height:20px}
+.who{margin-bottom:6px}.who+p{margin:-4px 0 8px}.seatq{margin:2px 0 10px;min-height:20px}
 .combo.addp{margin-top:0}.combo.addp input{margin:0}.combo.addp #p-list{margin-top:4px}
