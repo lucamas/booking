@@ -2,6 +2,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect, migrate } from '../src/db.js';
 import { createApp, firstUser } from '../src/server.js';
+import { codeMail } from '../src/mail.js';
 import * as R from '../public/rules.js';
 import * as CF from '../public/cf.js';
 import * as CO from '../public/company.js';
@@ -1392,7 +1393,8 @@ test('registrazione: senza il codice arrivato per email non si crea nulla', asyn
 
   assert.deepEqual(await c('/api/register/code', f), { status: 200 });
   const first = last();
-  assert.ok(mails.at(-1).text.includes(first));
+  assert.ok(mails.at(-1).text.includes(first)); assert.ok(mails.at(-1).html.includes(first));
+  assert.ok(codeMail({ club: 'A & B', name: '<img src=x>', code: '123456', minutes: 15 }).html.includes('Ciao &#60;img src=x&#62;,')); // il nome lo scrive chiunque
   // Il codice vale solo per l'indirizzo a cui è arrivato.
   assert.equal((await c('/api/register', { ...f, email: 'altrui@example.com', code: first })).status, 409);
   for (let i = 0; i < 5; i++) assert.equal((await c('/api/register', { ...f, code: wrong() })).status, 400);
