@@ -95,6 +95,8 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
       if (e.constraint === 'users_person') return send(409, { error: 'Questa persona è già collegata a un altro accesso.' });
       if (e.constraint === 'users_person_fk') return send(409, { error: 'La persona scelta non è più in anagrafica.' });
       if (e.constraint === 'articles_name') return send(409, { error: 'C’è già un articolo con questo nome.' });
+      if (e.constraint === 'coaches_name') return send(409, { error: 'C’è già un maestro con questo nome.' });
+      if (e.constraint === 'coach_busy') return send(409, { error: 'Il maestro ha già un’altra lezione a quell’ora.' });
       if (e.constraint === 'one_card') return send(409, { error: 'Questa persona ha già una tessera valida in quel periodo.' });
       if (e.code === '23P01' || e.code === '40P01') return send(409, { error: 'Il campo è stato appena occupato da un’altra prenotazione.' });
       if (e.code === '23505' && e.constraint === 'people_cf') return send(409, { error: 'Esiste già una persona con questo codice fiscale.' });

@@ -18,6 +18,8 @@ export const TYPES = { gioco: 'Prenotazione', lezione: 'Lezione', torneo: 'Torne
 export const SERIES = { gioco: 'Normale', corso: 'Corso', chiusura: 'Chiusura' };
 /** Prenotazioni che si possono fare insieme, con una sola conferma. */
 export const SERIES_MAX = 500;
+/** Persone che possono prendere la stessa lezione. */
+export const LESSON_MAX = 4;
 /** Tipi in cui si gioca: il campo deve essere adatto allo sport. */
 export const isPlay = type => ['gioco', 'lezione', 'corso'].includes(type);
 export const ROLES = { gestore: 'Gestore', segreteria: 'Segreteria', giocatore: 'Giocatore' };
@@ -34,6 +36,8 @@ export const defaultConfig = () => ({
     calcio: { dur: 90, ext: true, gs: 70, ge: 80, ss: 85, se: 100, l: 8 },
     squash: { dur: 60, ext: false, gs: 10, ge: 14, ss: 12, se: 16, l: 0 },
   },
+  // Lezioni: euro a persona per un'ora, con 1, 2, 3 o 4 persone. 0 = non si può prenotare.
+  les: Object.fromEntries(Object.keys(SPORTS).map(k => [k, { socio: [0, 0, 0, 0], esterno: [0, 0, 0, 0] }])),
 });
 
 export const court = id => COURTS.find(c => c.id === id);
@@ -82,9 +86,16 @@ export function fee(cfg, sport, cat, start, dur, np) {
   return Math.round(e * 100 * dur / r.dur / 50) * 50;
 }
 export const price = (cfg, sport, cat, start, dur, np, set) => fee(cfg, sport, cat, start, dur, np) + light(cfg, sport, start, dur, set);
+/** Lezione: quanto paga una persona della categoria cat, se la prendono in np. 0 = senza tariffa, non si prenota. */
+export const lessonFee = (cfg, sport, cat, np, dur) => Math.round(cfg.les[sport][cat][np - 1] * 100 * dur / 60);
+/** Una lezione per np persone si può prenotare se almeno una categoria ha la tariffa. */
+export const hasLesson = (cfg, sport, np) => ['socio', 'esterno'].some(cat => cfg.les[sport][cat][np - 1] > 0);
+export const CATS = { socio: 'Socio', esterno: 'Frequentatore' };
 export const split = (tot, n) => { const q = Math.floor(tot / n); return Array.from({ length: n }, (_, i) => q + (i < tot - q * n ? 1 : 0)); };
-/** Quota del campo di ciascun giocatore. Una prenotazione annullata non costa nulla. */
-export const courtShares = b => b.type !== 'gioco' || !b.pl.length ? [] : split(b.st === 'annullata' ? 0 : b.price, b.pl.length);
+/** Le lezioni inserite prima delle tariffe non hanno persone né importi: si segna solo se sono pagate. */
+export const isOldLesson = b => b.type === 'lezione' && !b.pl.length;
+/** Quota del campo di ciascun giocatore, o tariffa di chi prende la lezione (c). Una prenotazione annullata non costa nulla. */
+export const courtShares = b => !b.pl.length ? [] : b.st === 'annullata' ? b.pl.map(() => 0) : b.type === 'lezione' ? b.pl.map(p => p.c) : split(b.price, b.pl.length);
 /** Articoli venduti a un giocatore: art = [{a: codice, n: nome, c: prezzo di uno, q: quanti}]. */
 export const artSum = p => (p.art ?? []).reduce((s, x) => s + x.c * x.q, 0);
 /** Quanto deve in tutto ciascun giocatore: la quota del campo e i suoi articoli, che restano dovuti anche se la prenotazione è annullata. */
@@ -120,8 +131,8 @@ export function creditUse(b, seats, purse) {
   return out;
 }
 
-/** Pagata per intero. Le lezioni non hanno quote: vale il segno messo dalla segreteria. */
-export const isPaid = b => b.type === 'lezione' ? b.paid : b.type === 'gioco' && !due(b);
+/** Pagata per intero. */
+export const isPaid = b => isOldLesson(b) ? b.paid : b.pl.length > 0 && !due(b);
 
 /** Una prenotazione disdetta, in tempo o in ritardo, lascia libero il campo. */
 export const live = b => b.st === 'ok' || b.st === 'assente';
@@ -174,6 +185,11 @@ export function setConfig(cfg, key, value) {
     if (!isDate(value)) return { error: 'Scegli un giorno valido.' };
     next.closed = next.closed.filter(k => k !== value);
     if (key === 'close-add') next.closed = [...next.closed, value].sort();
+  } else if (a === 'les' && own(SPORTS, b)) {
+    const [, , cat, i] = key.split('.');
+    if (!own(CATS, cat) || !/^[0-3]$/.test(i)) return { error: 'Impostazione sconosciuta.' };
+    if (!num(value) || value > 10000) return { error: 'Inserisci un importo valido.' };
+    next.les[b][cat][i] = Math.round(value * 100) / 100;
   } else if (a === 'sp' && own(SPORTS, b)) {
     const k = key.split('.')[2];
     if (k === 'ext') { if (typeof value !== 'boolean') return { error: 'Valore non valido.' }; }

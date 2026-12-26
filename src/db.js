@@ -239,6 +239,23 @@ CREATE INDEX IF NOT EXISTS credit_moves_at ON credit_moves (at);
 -- Prenotazioni continuative: anche corsi e chiusure, con il nome che si legge sul tabellone e senza importo.
 ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_type_check;
 ALTER TABLE bookings ADD CONSTRAINT bookings_type_check CHECK (type IN ('gioco','lezione','torneo','manutenzione','corso','chiusura'));
+`, `
+-- Maestri. Chi viene tolto dall'elenco resta qui, non attivo: le sue lezioni già prenotate mantengono il nome.
+CREATE TABLE IF NOT EXISTS coaches (
+  id serial PRIMARY KEY,
+  surname text NOT NULL,
+  name text NOT NULL,
+  sports text[] NOT NULL CHECK (cardinality(sports) > 0),
+  active boolean NOT NULL DEFAULT true
+);
+CREATE UNIQUE INDEX IF NOT EXISTS coaches_name ON coaches (lower(surname), lower(name)) WHERE active;
+-- Chi prende la lezione sta in pl, con la sua categoria (cat) e la sua tariffa (c). Un maestro non può tenere due lezioni insieme.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS coach_id int REFERENCES coaches;
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS coach_busy;
+ALTER TABLE bookings ADD CONSTRAINT coach_busy EXCLUDE USING gist (
+  coach_id WITH =, date WITH =, int4range(start_min, start_min + dur) WITH &&) WHERE (st IN ('ok','assente'));
+-- Nessuna lezione si può prenotare finché il gestore non scrive le tariffe.
+UPDATE config SET data = jsonb_build_object('les', (SELECT jsonb_object_agg(k, '{"socio":[0,0,0,0],"esterno":[0,0,0,0]}'::jsonb) FROM unnest(ARRAY['tennis','padel','calcio','squash']) k)) || data;
 `];
 
 export function connect(url) {
