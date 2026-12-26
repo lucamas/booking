@@ -302,6 +302,38 @@ WITH seat AS (
   WINDOW w AS (PARTITION BY y.booking_id, y.player ORDER BY y.id)
 )
 UPDATE payments y SET art = r.amount - (least(r.upto, r.court) - least(r.upto - r.amount, r.court)) FROM run r WHERE r.id = y.id;
+`, `
+-- Attività sociali (tornei, gite...) e iscrizioni. Il costo di un'iscrizione è quello del giorno in cui si fa; quanto è pagato è la somma dei suoi payments.
+CREATE TABLE IF NOT EXISTS activities (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  start_date date, -- le date sono facoltative; un'attività di un giorno solo non ha end_date
+  end_date date,
+  price int NOT NULL CHECK (price >= 0),
+  members boolean NOT NULL, -- riservata ai soci
+  active boolean NOT NULL DEFAULT true, -- iscrizioni aperte
+  CHECK (end_date IS NULL OR end_date > start_date AND start_date IS NOT NULL)
+);
+CREATE TABLE IF NOT EXISTS enrolments (
+  id serial PRIMARY KEY,
+  activity_id int NOT NULL REFERENCES activities,
+  person_id int REFERENCES people ON DELETE SET NULL,
+  price int NOT NULL CHECK (price >= 0),
+  st text NOT NULL DEFAULT 'ok' CHECK (st IN ('ok','annullata')),
+  user_id int NOT NULL REFERENCES users,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS enrolments_once ON enrolments (activity_id, person_id) WHERE st = 'ok';
+CREATE INDEX IF NOT EXISTS enrolments_person ON enrolments (person_id) WHERE person_id IS NOT NULL;
+-- Ogni incasso, e ogni scontrino, può riguardare anche un'iscrizione.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS enrolment_id int REFERENCES enrolments, DROP CONSTRAINT IF EXISTS one_reason;
+ALTER TABLE payments ADD CONSTRAINT one_reason CHECK (num_nonnulls(booking_id, membership_id, sale_id, credit_id, enrolment_id) = 1);
+CREATE INDEX IF NOT EXISTS payments_enrolment ON payments (enrolment_id) WHERE enrolment_id IS NOT NULL;
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS enrolment_id int REFERENCES enrolments, DROP CONSTRAINT IF EXISTS receipts_check1, DROP CONSTRAINT IF EXISTS receipts_reason;
+ALTER TABLE receipts ADD CONSTRAINT receipts_reason CHECK (num_nonnulls(booking_id, sale_id, credit_id, enrolment_id) = 1);
+CREATE INDEX IF NOT EXISTS receipts_enrolment ON receipts (enrolment_id) WHERE enrolment_id IS NOT NULL;
+-- Il reparto delle iscrizioni va scritto dal gestore: l'aliquota può essere diversa da quella dei campi.
+UPDATE config SET data = jsonb_set(data, '{doc,dep}', '{"attivita":0}' || (data#>'{doc,dep}'));
 `];
 
 export function connect(url) {

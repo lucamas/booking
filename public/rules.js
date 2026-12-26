@@ -29,7 +29,7 @@ export const defaultConfig = () => ({
   name: 'Circolo di prova', checked: false,
   open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
-  doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
+  doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0, attivita: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
   credit: { pct: 0, who: 'soci' }, // sconto sulle ricariche del conto: percentuale, e se spetta ai soli soci o a tutti
   sp: {
     tennis: { dur: 60, ext: true, gs: 14, ge: 20, ss: 18, se: 24, dgs: 20, dge: 28, dss: 24, dse: 32, l: 4 }, // d... = doppio
@@ -159,13 +159,18 @@ export function hoursProblem(cfg, { date, start, dur }) {
   return '';
 }
 
+// ---------- attività sociali ----------
+/** Attività finita: è passato il suo ultimo giorno. Senza date non finisce mai, si chiudono le iscrizioni a mano. */
+export const isOver = a => { const z = a.end ?? a.start; return !!z && z < today(); };
+export const canEnrol = a => a.active && !isOver(a);
+
 // ---------- bilancio ----------
 /** Voci dei ricavi, nell'ordine in cui si leggono. */
-export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
+export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', attivita: 'Attività sociali', ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
 
 // ---------- scontrini ----------
 /** Ciò che finisce sullo scontrino. Ogni voce ha un reparto del registratore. */
-export const DEPS = { campo: 'Campi', lezioni: 'Lezioni', articoli: 'Articoli', ricariche: 'Ricariche del conto crediti' };
+export const DEPS = { campo: 'Campi', lezioni: 'Lezioni', articoli: 'Articoli', ricariche: 'Ricariche del conto crediti', attivita: 'Attività sociali' };
 /** Solo indirizzi della rete del circolo: 10.x, 172.16-31.x, 192.168.x. */
 export const isLanIp = s => { const p = /^\d{1,3}(\.\d{1,3}){3}$/.test(s) ? s.split('.').map(Number) : null; return !!p && p.every((n, i) => n < 256 && String(n) === s.split('.')[i]) && (p[0] === 10 || p[0] === 172 && p[1] > 15 && p[1] < 32 || p[0] === 192 && p[1] === 168); };
 /** Cosa manca per poter stampare gli scontrini, oppure ''. */

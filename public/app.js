@@ -21,11 +21,11 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], bal: null, companies: [], coaches: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
-const U = { tab: 'cal', conf: '', menu: false, date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '', credit: '' };
+const U = { tab: 'cal', conf: '', menu: false, date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '', credit: '', act: 0 };
 const staff = () => ME && ME.role !== 'giocatore';
 const boss = () => ME?.role === 'gestore';
 /** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
@@ -64,6 +64,8 @@ async function load() {
     if (U.tab === 'cards') { const r = await post('/api/memberships/search', { q: U.card }); next.cards = r.cards; next.cardTotal = r.total; }
     if (U.tab === 'shop') { const r = await post('/api/sales/search', { q: U.sale }); next.sales = r.sales; next.saleTotal = r.total; }
     if (U.tab === 'credit') { const r = await post('/api/credits/search', { q: U.credit }); next.credits = r.credits; next.creditTotal = r.total; }
+    if (U.tab === 'acts' && U.act) { const r = await get('/api/activities/' + U.act); next.act = r.activity; next.enrols = r.enrolments; }
+    else if (U.tab === 'acts' || conf() === 'acts') next.acts = (await get('/api/activities')).activities;
     if (U.tab === 'docs') next.slips = await post('/api/receipts/search');
     if (U.tab === 'people') Object.assign(next, await post('/api/people/search', { q: U.who }));
   } else next = await read('/api/play');
@@ -92,6 +94,7 @@ const FUNCS = [
   ['series', 'Prenotazioni continuative', ico('<path d="M17 2.5l3.5 3.5L17 9.5"/><path d="M3.5 11.5V9a3 3 0 0 1 3-3h14M7 21.5L3.5 18 7 14.5"/><path d="M20.5 12.5V15a3 3 0 0 1-3 3h-14"/>'), 'series'],
   ['people', 'Persone', ico('<circle cx="9" cy="8" r="3.8"/><path d="M2 20.5c0-3.9 3.1-6.3 7-6.3s7 2.4 7 6.3M16 4.5a3.8 3.8 0 0 1 0 7M18.3 14.8c2.3.8 3.7 2.8 3.7 5.7"/>')],
   ['cards', 'Tessere', ico('<rect x="2" y="5" width="20" height="14" rx="2.5"/><circle cx="8" cy="10.6" r="2"/><path d="M4.8 16c.4-1.6 1.6-2.4 3.2-2.4s2.8.8 3.2 2.4M14.5 10h4.5M14.5 14h4.5"/>')],
+  ['acts', 'Attività sociali', ico('<path d="M7.5 3.5h9v6a4.5 4.5 0 0 1-9 0zM7.5 5.5H4v1.5a3.5 3.5 0 0 0 3.7 3.5M16.5 5.5H20v1.5a3.5 3.5 0 0 1-3.7 3.5M12 14v4M8 20.5h8M9.5 20.5c0-1.6 1-2.5 2.5-2.5s2.5.9 2.5 2.5"/>')],
   ['shop', 'Proshop', ico('<path d="M5 8h14l1.2 12.5H3.8z"/><path d="M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11"/>')],
   ['credit', 'Conto crediti', ico('<path d="M19 7.5V5.5a2 2 0 0 0-2-2H5a2.5 2.5 0 0 0 0 5h14.5a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2.5 2.5 0 0 1-2.5-2.5V6"/><path d="M21.5 12.5h-4a2 2 0 0 0 0 4h4"/>')],
   ['docs', 'Scontrini', SLIP],
@@ -106,7 +109,7 @@ function nav() {
     return `<button class="ic${todo ? ' todo' : ''}" id="nav-${k}" data-a="${a}" data-v="${k}"${U.tab === k ? ' aria-current="page"' : ''} aria-label="${t}" title="${t}">${i}</button>`;
   }).join('');
 }
-const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, shop: vShop, credit: vCredits, docs: vDocs, conf: vConf })[U.tab]();
+const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, acts: vActs, shop: vShop, credit: vCredits, docs: vDocs, conf: vConf })[U.tab]();
 /** Il menu della configurazione, a gruppi: [titolo del gruppo, [sezione, nome, icona, contenuto]...]. Un gruppo senza titolo è solo staccato dagli altri. */
 const CONF = [
   ['', ['sum', 'Riepilogo', ico('<path d="M3.5 20.5h17M6.5 16.5v-5M12 16.5v-12M17.5 16.5v-8"/>'), () => vSum()],
@@ -120,6 +123,7 @@ const CONF = [
     ['les', 'Tariffe lezioni', ico('<path d="M12.6 3H20a1 1 0 0 1 1 1v7.4L11.9 20.5a1.6 1.6 0 0 1-2.3 0l-6.1-6.1a1.6 1.6 0 0 1 0-2.3z"/><circle cx="16.6" cy="7.4" r="1.2"/>'), () => vLessonSet()]],
   ['Vendite',
     ['cards', 'Tessere', func('cards'), () => vTypes()],
+    ['acts', 'Attività sociali', func('acts'), () => vActSet()],
     ['art', 'Articoli', func('shop'), () => vArticles()],
     ['credit', 'Conto crediti', func('credit'), () => vCreditSet()],
     ['doc', 'Scontrini', SLIP, () => vDocSet()]],
@@ -175,9 +179,9 @@ function vSum() {
   const cell = (c, b) => { const v = occ(c, b); return v === null ? '<td>-</td>' : `<td class="h" style="--p:${v}">${v}%</td>`; };
   return dateBar(`<div class="chips" style="margin:0"><button data-a="range" data-v="1" ${on(U.range === 1)}>Un giorno</button><button data-a="range" data-v="7" ${on(U.range === 7)}>7 giorni</button></div>`) +
     `<div class="figs"><div><b>${all === null ? '-' : all + '%'}</b>campi occupati</div><div><b>${eur(tot)}</b>valore delle prenotazioni</div>${sold ? `<div><b>${eur(sold)}</b>articoli venduti</div>` : ''}<div><b>${eur(left)}</b>da incassare</div>${back ? `<div><b>${eur(back)}</b>da restituire</div>` : ''}<div><b>${eur(cash)}</b>${U.range === 1 ? 'incassati in questo giorno' : 'incassati in questi giorni'}</div>${used ? `<div><b>${eur(used)}</b>pagati con il conto crediti</div>` : ''}</div>
- <section class="firms" aria-labelledby="firms"><h3 id="firms">Incassi per azienda</h3><div class="figs">${firms.map(k => `<div><b>${eur(cashOf(k))}</b>${esc(S.firms[k] || CO.COMPANIES[k].n)}<br><span class="mut small">${k === 'soci' ? 'quote e ricariche dei soci, tessere' : 'quote e ricariche dei frequentatori, tutti gli articoli'}</span></div>`).join('')}</div>
- <p class="mut small">Quote e ricariche del conto crediti vanno all’azienda di chi paga: conta se è socio il giorno della partita o della ricarica. I posti senza nome seguono chi ha prenotato. Gli articoli vanno sempre all’azienda fiscale, anche se li compra un socio.</p></section>
- <p class="mut small" style="margin:0 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, le tessere e gli articoli del Proshop venduti quel giorno e le ricariche del conto crediti, senza lo sconto. Così si confrontano con la cassa. Quello che si paga con il conto crediti è a parte, perché è già stato incassato con la ricarica.</p>
+ <section class="firms" aria-labelledby="firms"><h3 id="firms">Incassi per azienda</h3><div class="figs">${firms.map(k => `<div><b>${eur(cashOf(k))}</b>${esc(S.firms[k] || CO.COMPANIES[k].n)}<br><span class="mut small">${k === 'soci' ? 'quote, iscrizioni e ricariche dei soci, tessere' : 'quote, iscrizioni e ricariche dei frequentatori, tutti gli articoli'}</span></div>`).join('')}</div>
+ <p class="mut small">Quote e ricariche del conto crediti vanno all’azienda di chi paga: conta se è socio il giorno della partita o della ricarica. I posti senza nome seguono chi ha prenotato. Le iscrizioni alle attività sociali seguono chi si iscrive: conta se è socio il giorno in cui paga. Gli articoli vanno sempre all’azienda fiscale, anche se li compra un socio.</p></section>
+ <p class="mut small" style="margin:0 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, le tessere e gli articoli del Proshop venduti quel giorno, le iscrizioni alle attività sociali e le ricariche del conto crediti, senza lo sconto. Così si confrontano con la cassa. Quello che si paga con il conto crediti è a parte, perché è già stato incassato con la ricarica.</p>
  <div class="two"><section><h3>Occupazione per campo e fascia oraria</h3><table><thead><tr><th>Campo</th><th>Fino alle 13</th><th>13-18</th><th>Dalle 18</th><th>Totale</th></tr></thead><tbody>${COURTS.map(c => `<tr><td>${cn(c.id)}</td>${bands.map(b => cell(c.id, b)).join('')}</tr>`).join('')}</tbody></table></section>
  <section>${rl.length ? `<h3>Da restituire</h3>${rl.map(row).join('')}<br>` : ''}<h3>Da incassare</h3>${dl.slice(0, U.all ? 999 : 10).map(row).join('') || '<p class="mut">Nulla da incassare.</p>'}${dl.length > 10 ? `<button data-a="all" style="margin-top:12px">${U.all ? 'Mostra meno' : `Mostra tutte (${dl.length})`}</button>` : ''}</section></div>`;
 }
@@ -305,6 +309,47 @@ function vArticles() {
   return `<div class="bar"><h2>Articoli in vendita</h2><button class="main" data-a="article-new">Nuovo articolo</button></div><p class="mut">Si vendono dal Proshop, nella banda blu, oppure dalla finestra della prenotazione, con il carrello accanto al nome del giocatore. Se cambi un prezzo o elimini un articolo, quelli già venduti restano com’erano.</p>
  ${S.articles.length ? `<div class="users"><table><thead><tr><th>Articolo</th><th>Prezzo</th><th></th></tr></thead><tbody>${S.articles.map(a => `<tr><td>${esc(a.name)}</td><td>${eur(a.price)}</td><td><button data-a="article" data-id="${a.id}" aria-label="Modifica ${esc(a.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun articolo</h3><p class="mut">Inserisci il primo con “Nuovo articolo”, per poterlo vendere.</p></div>'}`;
 }
+// ---------- attività sociali ----------
+const actWhen = a => !a.start ? '<span class="mut">Senza data</span>' : a.end ? `${itD(a.start)} - ${itD(a.end)}` : itD(a.start);
+const actFee = n => n ? eur(n) : 'Gratuita';
+const actSt = a => R.isOver(a) ? 'Finita' : a.active ? 'Aperte' : 'Chiuse';
+/** Prima quelle a cui ci si può iscrivere, dalla più vicina; poi le altre, dalla più recente. Senza data in fondo al loro gruppo. */
+const byDate = xs => { const k = a => a.start ?? '9999', open = xs.filter(R.canEnrol), rest = xs.filter(a => !R.canEnrol(a)); return [...open.sort((a, b) => k(a).localeCompare(k(b))), ...rest.sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''))]; };
+function vActSet() {
+  const xs = byDate(S.acts);
+  return `<div class="bar"><h2>Attività sociali</h2><button class="main" data-a="act-new">Nuova attività</button></div><p class="mut">Tornei, gite e tutto ciò che prevede un’iscrizione. Le iscrizioni si prendono dalla banda blu, con l’icona della coppa. Se cambi il costo, chi è già iscritto mantiene quello di prima.</p>
+ ${xs.length ? `<div class="users"><table><thead><tr><th>Attività</th><th>Quando</th><th>Costo</th><th>Per chi</th><th>Iscrizioni</th><th></th></tr></thead><tbody>${xs.map(a => `<tr class="${R.canEnrol(a) ? '' : 'off'}"><td>${esc(a.name)}</td><td>${actWhen(a)}</td><td>${actFee(a.price)}</td><td>${a.members ? 'Solo soci' : 'Tutti'}</td><td>${actSt(a)}</td><td><button data-a="act-edit" data-id="${a.id}" aria-label="Modifica ${esc(a.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="closed" style="margin-top:14px"><h3>Nessuna attività</h3><p class="mut">Inserisci la prima con “Nuova attività”, per poter prendere le iscrizioni.</p></div>'}`;
+}
+/** Elenco delle attività, oppure gli iscritti a quella scelta (U.act). */
+function vActs() {
+  if (U.act) return S.act?.id === U.act ? vEnrols(S.act) : '<p class="mut">Caricamento…</p>';
+  const xs = byDate(S.acts);
+  return `<div class="bar"><h2>Attività sociali</h2></div>
+ ${xs.length ? `<div class="users"><table><thead><tr><th>Attività</th><th>Quando</th><th>Costo</th><th>Per chi</th><th>Iscritti</th><th>Da incassare</th><th></th></tr></thead><tbody>${xs.map(a => `<tr class="${R.canEnrol(a) ? '' : 'off'}"><td><button class="link" data-a="act" data-id="${a.id}">${esc(a.name)}</button></td><td>${actWhen(a)}</td><td>${actFee(a.price)}</td><td>${a.members ? 'Solo soci' : 'Tutti'}</td><td>${a.n}</td><td>${a.due ? eur(a.due) : ''}</td><td>${R.canEnrol(a) ? `<button data-a="enrol" data-id="${a.id}" aria-label="Iscrivi una persona a ${esc(a.name)}">Iscrivi</button>` : R.isOver(a) ? 'Finita' : 'Iscrizioni chiuse'}</td></tr>`).join('')}</tbody></table></div>`
+    : `<div class="closed"><h3>Nessuna attività</h3><p class="mut">${boss() ? 'Inseriscile in Configurazione, con nome, date e costo.' : 'Le inserisce il gestore in Configurazione.'}</p>${boss() ? '<button class="main" data-a="to-acts" style="margin-top:14px">Vai alle attività</button>' : ''}</div>`}`;
+}
+function vEnrols(a) {
+  const xs = S.enrols, slips = xs.some(e => e.todo || e.doc), pay = xs.some(e => e.price);
+  const who = e => e.who ? `<button class="link" data-a="card" data-id="${e.person}">${esc(e.who)}</button>` : 'Persona eliminata';
+  const cash = (e, v, icon, t) => `<button data-a="enrol-pay" data-id="${e.id}" data-v="${v}" id="ep-${v}-${e.id}" aria-label="${esc(e.who || 'Persona eliminata')}: incassa ${eur(e.price)}${t}" title="Incassa ${eur(e.price)}${t}">${icon}<span>${eur(e.price)}</span></button>`;
+  const paid = e => !e.price ? 'Gratuita' : e.paid ? `<button data-a="enrol-pay" data-id="${e.id}" data-v="off" id="ep-off-${e.id}" aria-pressed="true" aria-label="${esc(e.who || 'Persona eliminata')}: pagato ${eur(e.price)}, segna come non pagato">Pagato ${eur(e.price)}</button>`
+    : S.cfg.doc.on ? cash(e, 'contanti', CASH, ' in contanti') + cash(e, 'carta', CARD, ' con carta') : cash(e, 'contanti', CASH, '');
+  return `<button class="link back-to" id="acts-back" data-a="acts-back">‹ Attività sociali</button><div class="bar"><h2>${esc(a.name)}</h2>${R.canEnrol(a) ? `<button class="main" id="enrol-new" data-a="enrol" data-id="${a.id}">Nuova iscrizione</button>` : ''}</div>
+ <p class="mut">${[a.start ? (a.end ? `Dal ${itD(a.start)} al ${itD(a.end)}` : longD(a.start) + ' ' + a.start.slice(0, 4)) : 'Senza data', a.price ? eur(a.price) + ' a persona' : 'Gratuita', a.members ? 'Solo per i soci' : 'Aperta a tutti', !R.canEnrol(a) && (R.isOver(a) ? 'Finita' : 'Iscrizioni chiuse')].filter(Boolean).join(' · ')}</p>
+ <div class="figs acts-figs"><div><b>${a.n}</b>${a.n === 1 ? 'iscritto' : 'iscritti'}</div>${pay || a.price ? `<div><b>${eur(a.cash)}</b>incassati</div><div><b>${eur(a.due)}</b>da incassare</div>` : ''}</div>
+ ${xs.length ? `<div class="users enrols"><table><thead><tr><th>Cognome e nome</th><th>Quota</th><th>Telefono</th><th>Categoria</th><th>Iscrizione</th>${slips ? '<th>Scontrino</th>' : ''}<th></th></tr></thead><tbody>${xs.map(e => `<tr><td>${who(e)}</td><td><div class="fee">${paid(e)}</div></td><td>${esc(e.phone ?? '')}</td><td>${e.who ? R.CATS[catOf(e)] : ''}</td><td>${itD(R.clock(Date.parse(e.at)).date)}</td>${slips ? `<td>${e.todo < 0 ? '<button class="link" data-a="tab" data-v="docs">Da annullare</button>' : docCell('enrol', e)}</td>` : ''}<td><button class="danger" data-a="enrol-del" data-id="${e.id}" aria-label="Annulla l’iscrizione di ${esc(e.who || 'persona eliminata')}">Annulla</button></td></tr>`).join('')}</tbody></table></div>`
+    : `<div class="closed"><h3>Nessun iscritto</h3><p class="mut">${R.canEnrol(a) ? 'Inizia con “Nuova iscrizione”.' : 'Le iscrizioni sono chiuse.'}</p></div>`}`;
+}
+/** Perché la persona scelta non si può iscrivere, oppure la sua categoria. */
+const enrolNo = () => D.act.members && D.f.person && !D.f.person.card;
+const enrolWho = () => { const p = D.f.person; return !p ? 'Se non c’è, aggiungila con il +.' : enrolNo() ? '<span class="err">È Frequentatore: questa attività è riservata ai soci.</span> <button class="link" data-a="enrol-sell">Vendi tessera</button>' : p.card ? `Socio fino al ${itD(p.card)}` : 'Frequentatore'; };
+async function openEnrol(id) {
+  const { activity } = await get('/api/activities/' + id);
+  D = { k: 'enrol', act: activity, list: [], sel: -1, f: { person: null, name: '', phone: '' } };
+  show(); if (matchMedia('(pointer:fine)').matches) $('#e-name').focus();
+}
+
 // ---------- Proshop ----------
 const itemsText = xs => xs.map(x => `${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}`).join(', ');
 const when = t => new Date(t).toLocaleString('it-IT', { timeZone: R.TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -351,14 +396,14 @@ function vSlip(b, i) {
   return (n ? `<button data-a="print" data-k="booking" data-i="${i}" id="slip-${i}" class="slip" aria-label="Stampa lo scontrino di ${who}, posto ${i + 1}, ${eur(n)}" title="Stampa lo scontrino, ${eur(n)}">${SLIP}<span>Scontrino</span></button>` : '')
     + (done.length ? `<p class="small mut slipno">${done.map(r => r.st === 'emesso' ? `Scontrino ${R.docNo(r)}` : '').filter(Boolean).join(', ')}${done.some(r => r.st !== 'emesso') || wrong ? ` <button class="link" data-a="tab" data-v="docs">${wrong ? 'Da annullare' : 'Scontrino da controllare'}</button>` : ''}</p>` : '');
 }
-const docWhat = x => x.booking ? `${cn(x.court)}, ${itD(x.day ?? x.date)} ore ${hm(x.start)}` : x.sale ? 'Proshop' : 'Ricarica del conto crediti';
+const docWhat = x => x.booking ? `${cn(x.court)}, ${itD(x.day ?? x.date)} ore ${hm(x.start)}` : x.enrol ? 'Iscrizione: ' + esc(x.activity) : x.sale ? 'Proshop' : 'Ricarica del conto crediti';
 const docWho = x => x.who ? esc(x.who) : '<span class="mut">Senza nome</span>';
 function vDocs() {
   const { todo, done } = S.slips, bad = done.filter(r => ['stampa', 'annullo'].includes(r.st)), ok = done.filter(r => !bad.includes(r));
   const head = last => `<thead><tr><th>Quando</th><th>Cliente</th><th>Per</th><th>Importo</th><th>${last}</th></tr></thead>`;
   return `<div class="bar"><h2>Scontrini</h2></div>${S.cfg.doc.on ? '' : '<div class="note"><b>Il registratore non è attivo.</b> Lo attiva il gestore in Configurazione, Scontrini.</div>'}
  ${bad.length ? `<h3>Da controllare</h3><p class="mut">Il registratore non ha confermato. Guarda se la carta è uscita, poi rispondi.</p><div class="users slips"><table>${head('È uscito?')}<tbody>${bad.map(r => `<tr><td>${when(r.at)}</td><td>${docWho(r)}</td><td>${docWhat(r)}</td><td>${eur(r.total)}</td><td><button data-a="slip-check" data-id="${r.id}">${r.st === 'stampa' ? 'Controlla lo scontrino' : 'Controlla l’annullo'}</button></td></tr>`).join('')}</tbody></table></div><br>` : ''}
- <h3>Da stampare</h3>${todo.length ? `<div class="users slips"><table>${head('')}<tbody>${todo.map(t => `<tr><td>${when(t.at)}</td><td>${docWho(t)}</td><td>${docWhat(t)}</td><td>${eur(t.total)}</td><td><button data-a="print" data-k="${t.booking ? 'booking' : t.sale ? 'sale' : 'credit'}" data-id="${t.booking ?? t.sale ?? t.credit}"${t.booking ? ` data-i="${t.i}"` : ''} data-n="${t.total}" aria-label="Stampa lo scontrino di ${eur(t.total)}">Stampa</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Nessuno: ogni incasso dell’azienda fiscale ha il suo scontrino.</p>'}
+ <h3>Da stampare</h3>${todo.length ? `<div class="users slips"><table>${head('')}<tbody>${todo.map(t => `<tr><td>${when(t.at)}</td><td>${docWho(t)}</td><td>${docWhat(t)}</td><td>${eur(t.total)}</td><td><button data-a="print" data-k="${t.booking ? 'booking' : t.sale ? 'sale' : t.enrol ? 'enrol' : 'credit'}" data-id="${t.booking ?? t.sale ?? t.enrol ?? t.credit}"${t.booking ? ` data-i="${t.i}"` : ''} data-n="${t.total}" aria-label="Stampa lo scontrino di ${eur(t.total)}">Stampa</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Nessuno: ogni incasso dell’azienda fiscale ha il suo scontrino.</p>'}
  ${ok.length ? `<br><h3>Stampati</h3><div class="users"><table>${head('Scontrino')}<tbody>${ok.map(r => `<tr class="${r.st === 'emesso' ? '' : 'off'}"><td>${when(r.at)}</td><td>${docWho(r)}</td><td>${docWhat(r)}</td><td>${eur(r.total)}<br><span class="mut small">${!r.card ? 'contanti' : r.card === r.total ? 'carta' : `${eur(r.card)} con carta`}</span></td><td>${R.docNo(r)} ${r.st === 'annullato' ? 'annullato' : `<button data-a="slip-void" data-id="${r.id}" aria-label="Annulla lo scontrino ${R.docNo(r)}">Annulla</button>${r.back ? ' <span class="tag">Quota restituita: va annullato</span>' : ''}`}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
 }
 function vDocSet() {
@@ -369,7 +414,7 @@ function vDocSet() {
  <div class="row"><button data-a="doc-test" id="doc-test" ${d.ip ? '' : 'disabled'}>Prova il collegamento</button><span id="doc-res" class="mut" role="status"></span></div><p class="mut small" style="margin:10px 0 24px">La prova non stampa nulla. La prima volta il browser chiede il permesso di accedere alla rete locale: va accettato su ogni computer della segreteria, che deve essere nella stessa rete del registratore.</p>
  <h3>Reparti</h3><p class="mut">Il reparto decide l’aliquota IVA. Scrivi per ogni voce il numero del reparto programmato nel registratore: chiedilo a chi lo ha installato, le aliquote al commercialista.</p>
  <div class="set credit">${Object.entries(R.DEPS).map(([k, l]) => `<label>${l}<input type="number" min="1" max="99" step="1" inputmode="numeric" id="c-doc-dep-${k}" data-cfg="doc.dep.${k}" value="${d.dep[k] || ''}"></label>`).join('')}</div>
- <h3>Attivazione</h3><div class="set credit"><label>Stampa gli scontrini<select id="c-doc-on" data-cfg="doc.on">${opts(yes, d.on)}</select></label></div><p class="mut">${d.on ? 'Attivo: per ogni pagamento si sceglie contanti o carta, e compare il pulsante per lo scontrino.' : R.docMissing(d) || 'Tutto pronto: scegli Sì per iniziare. Vale per gli incassi da quel momento in poi.'}</p>`;
+ <h3>Attivazione</h3><div class="set credit"><label>Stampa gli scontrini<select id="c-doc-on" data-cfg="doc.on">${opts(yes, d.on)}</select></label></div><p class="mut">${d.on && R.docMissing(d) ? `<span class="err">${R.docMissing(d)}</span> Le voci senza reparto non si possono stampare.` : d.on ? 'Attivo: per ogni pagamento si sceglie contanti o carta, e compare il pulsante per lo scontrino.' : R.docMissing(d) || 'Tutto pronto: scegli Sì per iniziare. Vale per gli incassi da quel momento in poi.'}</p>`;
 }
 /** Il browser lascia parlare questa pagina solo con il registratore che era in Configurazione quando si è aperta. */
 const samePrinter = () => (document.documentElement.dataset.printer ?? '') === R.printerUrl(S.cfg.doc);
@@ -474,7 +519,7 @@ function showCf() {
 let placeN = 0, placeT;
 const isLes = () => D?.k === 'form' && D.f.type === 'lezione';
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ det: '#pl-' + D.at, form: isLes() ? '#l-' + D.at : '#f-name', series: '#g-name', sell: '#s-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name' }[D.k]);
+const box = () => $({ det: '#pl-' + D.at, form: isLes() ? '#l-' + D.at : '#f-name', series: '#g-name', sell: '#s-name', enrol: '#e-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name' }[D.k]);
 /** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l || !i) return;
@@ -506,7 +551,7 @@ function chooseBooker(p) {
   if (D.k === 'user') {
     const u = D.u; D.f.name = p.surname + ' ' + p.name;
     Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
-  } else if (D.k === 'till' || D.k === 'topup') { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
+  } else if (['till', 'topup', 'enrol'].includes(D.k)) { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
   else if (D.k === 'sell') Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
   else Object.assign(isLes() ? D.f.ls[D.at] : D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
   D.list = []; D.sel = -1;
@@ -727,6 +772,25 @@ function vDlg() {
   <p class="tot" id="s-sum">${sellSum()}</p><p id="serr" class="err" role="alert"></p>
   <div class="row"><button class="main" data-a="sell-ok">Registra vendita e incasso</button>${close}</div>`;
   }
+  if (D.k === 'enrol') {
+    const { act: a, f } = D, ok = f.person && !enrolNo() ? '' : 'disabled';
+    return `<h2 id="dt">Nuova iscrizione</h2><p>${esc(a.name)}${a.start ? ', ' + actWhen(a) : ''}</p>
+  <div class="combo buyer"><label for="e-name">Persona</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="e-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="e-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="e-who" class="mut small">${enrolWho()}</p>
+  <p class="tot"><b>${actFee(a.price)}</b></p>${a.price && S.cfg.doc.on ? `<div class="how" role="group" aria-label="Come paga">${howButtons('top-how')}</div>` : ''}<p id="eerr" class="err" role="alert"></p>
+  <div class="row">${a.price ? `<button class="main enrol-ok" id="e-pay" data-a="enrol-ok" data-v="1" ${ok}>Iscrivi e incassa ${eur(a.price)}</button><button class="enrol-ok" id="e-later" data-a="enrol-ok" data-v="" ${ok}>Iscrivi, paga dopo</button>` : `<button class="main enrol-ok" id="e-pay" data-a="enrol-ok" data-v="" ${ok}>Iscrivi</button>`}${close}</div>`;
+  }
+  if (D.k === 'edel') { const e = D.e; return `<h2 id="dt">Annullare l’iscrizione?</h2><p style="margin:10px 0 16px">${esc(e.who || 'Persona eliminata')}, ${esc(S.act.name)}.<br>${e.paid ? `Vanno restituiti ${eur(e.paid)}, che vengono tolti dagli incassi di oggi.${e.doc ? ' Va annullato anche lo scontrino, dalla pagina Scontrini.' : ''}` : 'Non c’è nulla da restituire.'}</p><div class="row"><button class="main" data-a="enrol-del-ok">Annulla l’iscrizione</button><button data-a="x">Tieni l’iscrizione</button></div>`; }
+  if (D.k === 'activity') {
+    const t = D.t;
+    return `<h2 id="dt">${t.id ? esc(D.title) : 'Nuova attività'}</h2><div class="f">
+  <label class="w">Nome<input id="y-name" maxlength="60" autocomplete="off" placeholder="Per esempio: Torneo sociale di doppio" value="${esc(t.name)}"></label>
+  <label>Dal (facoltativo)<input id="y-start" type="date" value="${t.start ?? ''}"></label><label>Al (facoltativo)<input id="y-end" type="date" value="${t.end ?? ''}"></label>
+  <label>Costo a persona €<input id="y-price" type="number" min="0" step="0.01" inputmode="decimal" value="${t.price}"></label>
+  <label>Chi si può iscrivere<select id="y-members">${opts([['true', 'Solo i soci'], ['false', 'Tutti']], t.members)}</select></label>
+  ${t.id ? `<label class="w">Iscrizioni<select id="y-active">${opts([['true', 'Aperte'], ['false', 'Chiuse']], t.active)}</select></label>` : ''}</div>
+  <p class="mut small" style="margin-bottom:12px">Con il costo a 0 l’iscrizione è gratuita. Dopo l’ultimo giorno le iscrizioni si chiudono da sole.</p>
+  <p id="yerr" class="err" role="alert"></p><div class="row"><button class="main" data-a="act-save">Salva</button>${close}${t.id && !t.n ? `<button class="danger" data-a="act-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div>`;
+  }
   if (D.k === 'mdel') { const m = D.m; return `<h2 id="dt">Annullare la tessera?</h2><p style="margin:10px 0 16px">${esc(m.who || 'Persona eliminata')}, ${esc(m.name)}, dal ${itD(m.start)} al ${itD(m.end)}.<br>${m.price ? `Vanno restituiti ${eur(m.price)}, che vengono tolti dagli incassi di oggi.` : 'Non c’è nulla da restituire.'}</p><div class="row"><button class="main" data-a="card-del-ok">Annulla la tessera</button><button data-a="x">Tieni la tessera</button></div>`; }
   if (D.k === 'ctype') {
     const t = D.t;
@@ -852,8 +916,8 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { if (D) hide(); U.tab = e.v; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'shop', 'credit', 'docs'].includes(U.tab) || ['bal', 'users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
-  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['bal', 'users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
+  async tab(e) { if (D) hide(); U.tab = e.v; U.act = 0; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'acts', 'shop', 'credit', 'docs'].includes(U.tab) || ['bal', 'users', 'cards', 'acts', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
+  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['bal', 'users', 'cards', 'acts', 'co', 'art'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
   'conf-menu'() { U.menu = true; draw(); scrollTo(0, 0); $('#sec-' + conf()).focus({ preventScroll: true }); },
   filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
@@ -1024,6 +1088,56 @@ const ACT = {
     put(b); await refresh(); toast(`Tolto dal conto di ${R.playerName(b, i)}: ${old.pl[i].art[k].n}.`);
   },
   async 'to-articles'() { hide(); U.tab = 'conf'; U.conf = 'art'; U.menu = false; await refresh(); },
+  async 'to-acts'() { U.tab = 'conf'; U.conf = 'acts'; U.menu = false; await refresh(); },
+  async act(e) { U.act = +e.id; await refresh(); scrollTo(0, 0); $('#acts-back')?.focus({ preventScroll: true }); },
+  async 'acts-back'() { U.act = 0; await refresh(); },
+  enrol: e => openEnrol(+e.id),
+  'enrol-sell': () => openSell(D.f.person),
+  /** v = incassa subito. Dopo l'iscrizione si vede l'elenco degli iscritti. */
+  async 'enrol-ok'(e) {
+    const d = D, { act: a, f } = d, pay = !!e.v; $('#eerr').textContent = '';
+    let r; try { r = await post('/api/enrolments', { activity: a.id, person: f.person.id, price: a.price, pay, how: d.how ?? 'contanti' }); }
+    catch (x) {
+      // Costo, iscrizioni o tessera cambiati nel frattempo: si mostrano quelli di adesso.
+      if (x.status === 409) {
+        const [y, p] = await Promise.all([get('/api/activities/' + a.id), get('/api/people/' + f.person.id)].map(q => q.catch(() => null)));
+        if (D === d) { if (y) d.act = y.activity; if (p) f.person = p.person; show(); }
+      }
+      if (D !== d || !$('#eerr')) throw x;
+      $('#eerr').textContent = x.message; return;
+    }
+    const { id, paid, todo } = r.enrolment;
+    if (D === d) { if (todo > 0) paidDlg('enrol', id, todo, 'Iscrizione registrata'); else hide(); }
+    toast(`${f.name} è tra gli iscritti.` + (paid ? ` Incassati ${eur(paid)}.` : a.price ? ` Restano da pagare ${eur(a.price)}.` : ''));
+    if (U.tab === 'acts') U.act = a.id;
+    await refresh(); if (!D) $('#enrol-new')?.focus();
+  },
+  /** v = contanti o carta per incassare, off per segnare la quota come non pagata. */
+  async 'enrol-pay'(e) {
+    const off = e.v === 'off', { enrolment: x } = await post(`/api/enrolments/${e.id}/pay`, { paid: !off, how: off ? 'contanti' : e.v });
+    await refresh(); $(`#ep-${off ? 'contanti' : 'off'}-${e.id}`)?.focus();
+    toast(off ? `Quota di ${eur(x.price)} segnata come non pagata.` : `Incassati ${eur(x.paid)}.`);
+  },
+  'enrol-del'(e) { D = { k: 'edel', e: S.enrols.find(x => x.id === +e.id) }; show(); },
+  async 'enrol-del-ok'() { const { back } = await post(`/api/enrolments/${D.e.id}/cancel`); hide(); await refresh(); toast('Iscrizione annullata.' + (back ? ` Da restituire ${eur(back)}.` : '')); },
+  'act-new'() { D = { k: 'activity', t: { name: '', start: '', end: '', price: '', members: true, active: true } }; show(); },
+  'act-edit'(e) { const a = S.acts.find(a => a.id === +e.id); D = { k: 'activity', title: a.name, t: { ...a, price: a.price / 100 } }; show(); },
+  async 'act-save'() {
+    const t = D.t, fail = (m, id) => { $('#yerr').textContent = m; if (id) $(id).focus(); };
+    if (!t.name.trim()) return fail('Scrivi il nome dell’attività.', '#y-name');
+    for (const k of ['start', 'end']) if ($('#y-' + k).validity.badInput) return fail('Completa la data, oppure svuotala.', '#y-' + k);
+    if (t.end && !t.start) return fail('Scegli anche la data di inizio.', '#y-start');
+    if (t.end && t.end < t.start) return fail('La data di fine deve essere dopo quella di inizio.', '#y-end');
+    if (t.price === '' || !(+t.price >= 0 && +t.price <= 10000)) return fail('Scrivi il costo in euro, da 0 a 10.000.', '#y-price');
+    try { await post('/api/activities' + (t.id ? '/' + t.id : ''), { name: t.name, start: t.start || null, end: t.end || null, price: Math.round(+t.price * 100), members: t.members, active: t.active }); }
+    catch (e) { if (D?.t === t) return fail(e.message); throw e; }
+    hide(); await refresh(); toast('Salvato');
+  },
+  async 'act-del'() {
+    if (!D.sure) { D.sure = true; show(); return; }
+    const d = D; try { await post(`/api/activities/${d.t.id}/delete`); } catch (e) { if (D === d && $('#yerr')) { $('#yerr').textContent = e.message; return; } throw e; }
+    hide(); await refresh(); toast('Attività eliminata.');
+  },
   'coach-new'() { D = { k: 'coach', t: { surname: '', name: '', sports: [] } }; show(); },
   coach(e) { const k = S.coaches.find(k => k.id === +e.id); D = { k: 'coach', title: k.surname + ' ' + k.name, t: structuredClone(k) }; show(); },
   'coach-sport'(e) { const t = D.t; t.sports = t.sports.includes(e.v) ? t.sports.filter(s => s !== e.v) : [...t.sports, e.v]; show(); },
@@ -1253,7 +1367,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'article', 'coach'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'article', 'coach', 'enrol', 'activity'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 // Esc nell'inserimento veloce e nella vendita torna alla prenotazione, senza perderla.
@@ -1291,6 +1405,8 @@ document.addEventListener('input', e => {
   if (['t-name', 't-price', 't-expires'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'b-name') { listAt('who'); D.f.name = t.value; D.f.person = null; D.credit = false; D.sel = -1; $('#b-who').textContent = buyerText(null); $('#t-how').innerHTML = ''; $('#s-ok').textContent = shopText(); searchBooker(); }
   if (t.id === 'r-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; showTop(); searchBooker(); }
+  if (t.id === 'e-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; $('#e-who').innerHTML = enrolWho(); $('#eerr').textContent = ''; for (const b of dlg.querySelectorAll('.enrol-ok')) b.disabled = true; searchBooker(); }
+  if (['y-name', 'y-price', 'y-start', 'y-end'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'r-amount') { D.amount = t.value; showTop(); }
   if (t.id === 'rfind') { U.credit = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 'sfind') { U.sale = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
@@ -1313,7 +1429,7 @@ dlg.addEventListener('click', e => { if (e.target.id !== 'a-find') return; if (D
 dlg.addEventListener('keydown', e => { if (e.target.id === 'a-find' && e.key === 'ArrowDown' && !D.list.length) listArticles(); });
 dlg.addEventListener('focusin', e => { if (e.target.dataset?.pl) e.target.select(); });
 dlg.addEventListener('keydown', e => {
-  if (!(['p-place', 'f-name', 'g-name', 's-name', 'u-person', 'a-find', 'b-name', 'r-name'].includes(e.target.id) || e.target.dataset.pl || e.target.dataset.ls) || !D.list?.length) return;
+  if (!(['p-place', 'f-name', 'g-name', 's-name', 'u-person', 'a-find', 'b-name', 'r-name', 'e-name'].includes(e.target.id) || e.target.dataset.pl || e.target.dataset.ls) || !D.list?.length) return;
   if (['form', 'det'].includes(D.k) && !isLes() && !(D.k === 'det' && cur()?.type === 'lezione') && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito; nelle lezioni non è ammesso
   const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showList(); }
@@ -1324,7 +1440,7 @@ dlg.addEventListener('keydown', e => {
 dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list, .pl [data-a=quick]')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if ((e.target.id === 'f-name' && D?.k === 'form' || isLes() && e.target.dataset.ls || e.target.id === 'g-name' && D?.k === 'series' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || isLes() && e.target.dataset.ls || e.target.id === 'g-name' && D?.k === 'series' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'e-name' && D?.k === 'enrol' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
@@ -1332,6 +1448,7 @@ document.addEventListener('change', e => {
   else if (id === 'd-np' || id === 'd-dur') { D[id.slice(2)] = +t.value; show(); }
   else if (id === 'u-role') { D.u.role = t.value; D.list = []; show(); }
   else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }
+  else if (id === 'y-members' || id === 'y-active') D.t[id.slice(2)] = t.value === 'true';
   else if (id === 't-active') D.t.active = t.value === 'true';
   else if (t.dataset.pl !== undefined) { if (D?.k === 'det') { const { id } = D; clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); act(() => setPlayer(id, +t.dataset.pl, { n: t.value })); } }
   else if (/^g-(from|to|start|end|sport|np)$/.test(id)) {

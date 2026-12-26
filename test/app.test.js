@@ -1074,13 +1074,70 @@ test('bilancio: ricavi del giorno per argomento e per azienda', async () => {
   const arts = async () => (await pool.query("SELECT id, art FROM payments WHERE booking_id = $1 ORDER BY id", [b.id])).rows, was = await arts();
   assert.ok(was.some(r => r.art > 0));
   const v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
-  await pool.query('ALTER TABLE payments DROP COLUMN art'); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v]);
+  await pool.query('ALTER TABLE payments DROP COLUMN art'); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 1]);
   await migrate(pool); assert.deepEqual(await arts(), was);
+});
+
+test('attività sociali: elenco del gestore, iscrizioni e incassi', async () => {
+  const t = R.today(), act = o => ({ name: 'Torneo sociale', start: R.add(t, 10), end: R.add(t, 12), price: 2500, members: true, ...o });
+  const mk = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Attività', name })).person, socio = await mk('Socio'), altro = await mk('Altro');
+  const { type } = await boss('/api/card-types', { name: 'Attività', price: 1000, expires: R.add(t, 60) });
+  await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 1000, end: type.expires });
+  await boss('/api/config', { key: 'doc.on', value: false });
+
+  assert.equal((await desk('/api/activities', act())).status, 403); assert.equal((await marco('/api/activities')).status, 403);
+  for (const o of [{ name: ' ' }, { price: -1 }, { price: 1.5 }, { start: null }, { end: R.add(t, 9) }, { start: 'ieri' }]) assert.equal((await boss('/api/activities', act(o))).status, 400, JSON.stringify(o));
+  const { activity: a } = await boss('/api/activities', act()), { activity: gita } = await boss('/api/activities', act({ name: 'Gita', start: null, end: null, price: 4000, members: false }));
+  assert.deepEqual([gita.start, gita.end, gita.members], [null, null, false]);
+  assert.equal((await boss('/api/activities/' + gita.id, act({ name: 'Gita', start: t, end: t, price: 4000, members: false }))).activity.end, null, 'un giorno solo');
+
+  const cash = async () => { const c = (await state(t, t)).cash[t] ?? {}; return [c.fiscale ?? 0, c.soci ?? 0]; }; let z = await cash();
+  const delta = async () => { const n = await cash(), d = [n[0] - z[0], n[1] - z[1]]; z = n; return d; };
+  const enrol = (who, x, o) => desk('/api/enrolments', { activity: x.id, person: who.id, price: x.price, ...o }), see = async x => { const { activity: y, enrolments } = await desk('/api/activities/' + x.id); return [y.n, y.cash, y.due, enrolments.length]; };
+  assert.equal((await enrol(altro, a)).status, 409, 'riservata ai soci');
+  assert.equal((await enrol(socio, a, { price: 1 })).status, 409, 'costo cambiato');
+  const twice = await Promise.all([enrol(socio, a), enrol(socio, a)]); assert.deepEqual(twice.map(r => r.status).sort(), [200, 409]);
+  const e = twice.find(r => r.status === 200).enrolment; assert.equal(e.paid, 0); assert.deepEqual(await see(a), [1, 0, 2500, 1]); assert.deepEqual(await delta(), [0, 0]);
+  // Chi è iscritto resta al costo di allora. Due incassi insieme contano una volta.
+  await boss('/api/activities/' + a.id, act({ price: 3000 }));
+  await Promise.all([1, 2].map(() => desk(`/api/enrolments/${e.id}/pay`, { paid: true }))); assert.deepEqual(await delta(), [0, 2500]); assert.deepEqual(await see(a), [1, 2500, 0, 1]);
+  await desk(`/api/enrolments/${e.id}/pay`, { paid: false }); assert.deepEqual(await delta(), [0, -2500]);
+  await desk(`/api/enrolments/${e.id}/pay`, { paid: true }); await delta();
+  assert.equal((await desk(`/api/enrolments/${e.id}/cancel`, {})).back, 2500); assert.deepEqual(await delta(), [0, -2500]); assert.deepEqual(await see(a), [0, 0, 0, 0]);
+  assert.equal((await desk(`/api/enrolments/${e.id}/cancel`, {})).status, 409); assert.equal((await desk(`/api/enrolments/${e.id}/pay`, { paid: true })).status, 409);
+  assert.equal((await boss(`/api/activities/${a.id}/delete`, {})).status, 409, 'ha incassi registrati');
+
+  // Aperta a tutti: il frequentatore paga all'azienda fiscale. Nel bilancio ha la sua voce.
+  const row = async () => (await desk('/api/balance?date=' + t)).rows.attivita ?? {}, was = (await row()).fiscale ?? 0;
+  const f = (await enrol(altro, gita, { pay: true })).enrolment; assert.equal(f.paid, 4000); assert.equal(f.todo, 0); assert.deepEqual(await delta(), [4000, 0]); assert.equal((await row()).fiscale - was, 4000);
+  await desk(`/api/people/${altro.id}/delete`, { rev: altro.rev }); assert.deepEqual(await see(gita), [1, 4000, 0, 1], 'l’iscrizione resta');
+
+  await boss('/api/activities/' + a.id, act({ active: false })); assert.equal((await enrol(socio, a, { price: 2500 })).status, 409, 'iscrizioni chiuse');
+  await boss('/api/activities/' + a.id, act({ start: R.add(t, -3), end: R.add(t, -1) })); assert.equal((await enrol(socio, a, { price: 2500 })).status, 409, 'finita');
+  await boss('/api/activities/' + a.id, act({ start: R.add(t, -3), end: t, price: 0 })); const g = await enrol(socio, { ...a, price: 0 }, { pay: true }); assert.equal(g.status, 200, 'l’ultimo giorno vale'); assert.equal(g.enrolment.paid, 0);
+  const { activity: vuota } = await boss('/api/activities', act()); assert.equal((await boss(`/api/activities/${vuota.id}/delete`, {})).status, 200);
+});
+
+test('attività sociali: scontrino al frequentatore, annullo se si restituisce', async () => {
+  const t = R.today(), p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Scontrino', name: 'Gita' })).person;
+  assert.equal((await boss('/api/config', { key: 'doc.on', value: true })).status, 200);
+  const { activity: a } = await boss('/api/activities', { name: 'Gita al lago', price: 3000, members: false });
+  const { enrolment: e } = await desk('/api/enrolments', { activity: a.id, person: p.id, price: 3000, pay: true, how: 'carta' }); assert.equal(e.todo, 3000);
+  const list = () => desk('/api/receipts/search', {}), mine = (await list()).todo.find(x => x.enrol === e.id); assert.deepEqual([mine.total, mine.activity, mine.who], [3000, 'Gita al lago', 'Scontrino Gita']);
+  // Registratore attivato prima che esistesse questa voce: senza reparto non si stampa.
+  const dep = n => pool.query("UPDATE config SET data = jsonb_set(data, '{doc,dep,attivita}', $1)", [JSON.stringify(n)]);
+  await dep(0); const no = await desk('/api/receipts', { enrol: e.id, total: 3000 }); assert.equal(no.status, 409); assert.match(no.error, /reparto/); await dep(5);
+  const { receipt: r } = await desk('/api/receipts', { enrol: e.id, total: 3000 }); assert.deepEqual([r.card, r.lines[0].t, r.lines[0].rep], [3000, 'Iscrizione Gita al lago', 5]);
+  await desk(`/api/receipts/${r.id}/done`, { st: 'stampa', z: 14, n: 1, date: t });
+  const seen = (await desk('/api/activities/' + a.id)).enrolments[0]; assert.deepEqual([seen.todo, seen.doc.n], [0, 1]);
+  await desk(`/api/enrolments/${e.id}/cancel`, {}); assert.equal((await list()).done.find(x => x.id === r.id).back, true);
+  await desk(`/api/receipts/${r.id}/void`, {}); await desk(`/api/receipts/${r.id}/done`, { st: 'annullo' });
+  assert.ok(!(await list()).todo.some(x => x.enrol === e.id)); assert.ok(!(await state(t, t)).docs.todo.some(x => x.n < 0 && !x.b));
 });
 
 test('l’aggiornamento conserva i dati già inseriti', async () => {
   const n = (await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n;
-  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id, DROP COLUMN receipt_id, DROP COLUMN fisc; DROP TABLE receipts, credit_moves, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
+  await pool.query('ALTER TABLE payments DROP COLUMN membership_id; DELETE FROM payments WHERE booking_id IS NULL; ALTER TABLE payments DROP COLUMN sale_id, DROP COLUMN credit_id, DROP COLUMN enrolment_id, DROP COLUMN receipt_id, DROP COLUMN fisc; DROP TABLE receipts, enrolments, activities, credit_moves, sales, memberships, card_types; ALTER TABLE users DROP COLUMN person_id; ALTER TABLE bookings DROP COLUMN person_id; DROP TABLE people; DELETE FROM schema_version WHERE v >= 2');
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);
