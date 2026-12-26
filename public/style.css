@@ -244,3 +244,7 @@ button.up-to{display:block;min-height:44px;margin:-10px 0 4px;padding:0;text-dec
 .pl.sum .slip{grid-column:1/-1}.slip{display:flex;align-items:center;justify-content:center;gap:7px}
 .slipno{flex:1 0 100%;text-align:right}.slipno .link{color:var(--err);display:inline;min-height:24px;padding:0;font-size:inherit}
 #verr:not(:empty){margin-bottom:14px}
+/* bilancio */
+.balance :is(td,th):not(:first-child){text-align:right}.balance th{white-space:normal;vertical-align:bottom}.balance td:last-child{font-weight:600}
+.balance tfoot tr td{font-weight:700;border-top:2px solid var(--ink)}
+@media(max-width:600px){.balance td:first-child{white-space:normal}}

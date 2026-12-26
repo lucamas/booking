@@ -21,7 +21,7 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], companies: [], coaches: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], bal: null, companies: [], coaches: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
@@ -56,6 +56,7 @@ async function load() {
   if (staff()) {
     const from = add(U.date, -7), to = add(U.date, 14);
     next = { ...await read(`/api/state?from=${from}&to=${to}`), from, to };
+    if (conf() === 'bal') next.bal = await get('/api/balance?date=' + U.date);
     if (conf() === 'users') next.users = (await get('/api/users')).users;
     if (conf() === 'cards') next.types = (await get('/api/card-types')).types;
     if (conf() === 'art') next.articles = (await get('/api/articles')).articles;
@@ -108,7 +109,8 @@ function nav() {
 const vSeg = () => ({ cal: vCal, people: vPeople, cards: vCards, shop: vShop, credit: vCredits, docs: vDocs, conf: vConf })[U.tab]();
 /** Il menu della configurazione, a gruppi: [titolo del gruppo, [sezione, nome, icona, contenuto]...]. Un gruppo senza titolo è solo staccato dagli altri. */
 const CONF = [
-  ['', ['sum', 'Riepilogo', ico('<path d="M3.5 20.5h17M6.5 16.5v-5M12 16.5v-12M17.5 16.5v-8"/>'), () => vSum()]],
+  ['', ['sum', 'Riepilogo', ico('<path d="M3.5 20.5h17M6.5 16.5v-5M12 16.5v-12M17.5 16.5v-8"/>'), () => vSum()],
+    ['bal', 'Bilancio', ico('<path d="M12 3.5v17M7 20.5h10M4 6.5h16M7 6.5l-3.5 7a3.6 3.6 0 0 0 7 0zM17 6.5l-3.5 7a3.6 3.6 0 0 0 7 0z"/>'), () => vBalance()]],
   ['Circolo',
     ['names', 'Circolo e campi', ico('<rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="M12 5v14M2.5 9.5H6v5H2.5M21.5 9.5H18v5h3.5"/>'), () => vNames()],
     ['set', 'Orari e tariffe', ico('<circle cx="12" cy="12" r="9"/><path d="M12 6.8V12l3.4 2.2"/>'), () => vSet()],
@@ -125,7 +127,7 @@ const CONF = [
 ];
 /** Su schermo largo il menu sta a sinistra della sezione; su quello stretto si vede il menu (`U.menu`) oppure la sezione. */
 function vConf() {
-  const k = conf(), mine = CONF.map(([t, ...xs]) => [t, xs.filter(x => boss() || ['sum', 'users'].includes(x[0]))]).filter(g => g[1].length);
+  const k = conf(), mine = CONF.map(([t, ...xs]) => [t, xs.filter(x => boss() || ['sum', 'bal', 'users'].includes(x[0]))]).filter(g => g[1].length);
   const [, title, , view] = mine.flatMap(g => g[1]).find(x => x[0] === k);
   const item = ([v, l, i]) => { const todo = v === 'set' && !S.cfg.checked; return `<button id="sec-${v}" data-a="conf" data-v="${v}"${k === v ? ' aria-current="page"' : ''}>${i}<span>${l}${todo ? ' <small>Da controllare</small>' : ''}</span></button>`; };
   return `<div class="conf${U.menu ? ' menu' : ''}"><nav class="side" aria-label="Sezioni della configurazione"><h2>Configurazione</h2>${mine.map(([t, xs]) => `<div class="grp"${t ? ` role="group" aria-label="${t}"` : ''}>${t ? `<p>${t}</p>` : ''}${xs.map(item).join('')}</div>`).join('')}</nav>
@@ -178,6 +180,18 @@ function vSum() {
  <p class="mut small" style="margin:0 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, le tessere e gli articoli del Proshop venduti quel giorno e le ricariche del conto crediti, senza lo sconto. Così si confrontano con la cassa. Quello che si paga con il conto crediti è a parte, perché è già stato incassato con la ricarica.</p>
  <div class="two"><section><h3>Occupazione per campo e fascia oraria</h3><table><thead><tr><th>Campo</th><th>Fino alle 13</th><th>13-18</th><th>Dalle 18</th><th>Totale</th></tr></thead><tbody>${COURTS.map(c => `<tr><td>${cn(c.id)}</td>${bands.map(b => cell(c.id, b)).join('')}</tr>`).join('')}</tbody></table></section>
  <section>${rl.length ? `<h3>Da restituire</h3>${rl.map(row).join('')}<br>` : ''}<h3>Da incassare</h3>${dl.slice(0, U.all ? 999 : 10).map(row).join('') || '<p class="mut">Nulla da incassare.</p>'}${dl.length > 10 ? `<button data-a="all" style="margin-top:12px">${U.all ? 'Mostra meno' : `Mostra tutte (${dl.length})`}</button>` : ''}</section></div>`;
+}
+/** Ricavi del giorno: una riga per argomento, una colonna per azienda. Finché il giorno scelto non è arrivato si vedono i puntini. */
+function vBalance() {
+  const rows = S.bal?.date === U.date ? S.bal.rows : null, firms = Object.keys(CO.COMPANIES), used = S.used[U.date] || 0;
+  const of = (k, f) => f ? rows[k]?.[f] ?? 0 : firms.reduce((s, x) => s + of(k, x), 0), tot = f => Object.keys(R.INCOME).reduce((s, k) => s + of(k, f), 0);
+  const money = fn => rows ? eur(fn()) : '…', cell = (k, f) => `<td${rows && !of(k, f) ? ' class="mut"' : ''}>${money(() => of(k, f))}</td>`;
+  return dateBar('') + `<div class="figs"><div><b>${money(() => tot())}</b>ricavi del giorno</div>${firms.map(f => `<div><b>${money(() => tot(f))}</b>${esc(firm(f))}</div>`).join('')}</div>
+ <div class="users balance"><table><thead><tr><th>Ricavi</th>${firms.map(f => `<th>${esc(firm(f))}</th>`).join('')}<th>Totale</th></tr></thead>
+ <tbody>${Object.entries(R.INCOME).map(([k, l]) => `<tr><td>${l}</td>${firms.map(f => cell(k, f)).join('')}${cell(k)}</tr>`).join('')}</tbody>
+ <tfoot><tr><td>Totale</td>${firms.map(f => `<td>${money(() => tot(f))}</td>`).join('')}<td>${money(() => tot())}</td></tr></tfoot></table></div>
+ <p class="mut small" style="margin-top:14px">Conta il denaro incassato in questo giorno, IVA compresa, anche per partite di altri giorni. Le quote restituite sono già tolte. La luce sta nello sport, il campo delle lezioni nelle lezioni.</p>
+ <p class="mut small" style="margin-top:6px">Ciò che si paga con il conto crediti non compare, perché è già un ricavo al momento della ricarica${used > 0 ? `: in questo giorno sono ${eur(used)}` : ''}.</p>`;
 }
 function vSet() {
   const C = S.cfg, id = k => 'c-' + k.replaceAll('.', '-');
@@ -838,8 +852,8 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { if (D) hide(); U.tab = e.v; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'shop', 'credit', 'docs'].includes(U.tab) || ['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
-  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
+  async tab(e) { if (D) hide(); U.tab = e.v; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'shop', 'credit', 'docs'].includes(U.tab) || ['bal', 'users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
+  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['bal', 'users', 'cards', 'co', 'art'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
   'conf-menu'() { U.menu = true; draw(); scrollTo(0, 0); $('#sec-' + conf()).focus({ preventScroll: true }); },
   filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),

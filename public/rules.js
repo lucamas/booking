@@ -159,6 +159,10 @@ export function hoursProblem(cfg, { date, start, dur }) {
   return '';
 }
 
+// ---------- bilancio ----------
+/** Voci dei ricavi, nell'ordine in cui si leggono. */
+export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
+
 // ---------- scontrini ----------
 /** Ciò che finisce sullo scontrino. Ogni voce ha un reparto del registratore. */
 export const DEPS = { campo: 'Campi', lezioni: 'Lezioni', articoli: 'Articoli', ricariche: 'Ricariche del conto crediti' };

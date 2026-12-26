@@ -133,15 +133,15 @@ async function companyOf(c, b, i) {
   return (person ? R.catOn(await cardsOf(c, person), b.date) : cat) === 'socio' ? 'soci' : 'fiscale';
 }
 const readHow = v => pick(v ?? 'contanti', ['contanti', 'carta'], 'Modo di pagamento');
-/** how = contanti o carta. Senza, come per spostamenti e restituzioni, vale quello dell'ultimo pagamento del posto. */
-async function cashIn(c, me, b, i, amount, company, how) {
+/** art = parte di amount che riguarda gli articoli. how = contanti o carta. Senza, come per spostamenti e restituzioni, vale quello dell'ultimo pagamento del posto. */
+async function cashIn(c, me, b, i, amount, company, how, art = 0) {
   const old = (await c.query('SELECT amount, method, company, fisc FROM payments WHERE booking_id = $1 AND player = $2 ORDER BY id DESC', [b.id, i])).rows;
   const method = how ?? old.find(r => r.amount > 0)?.method ?? 'contanti';
-  const put = (n, fisc) => n && c.query('INSERT INTO payments (booking_id, player, amount, user_id, company, method, fisc) VALUES ($1,$2,$3,$4,$5,$6,$7)', [b.id, i, n, me.id, company, method, fisc]);
-  if (amount > 0) return put(amount, company === 'fiscale' && (await config(c)).doc.on);
+  const put = (n, fisc, art) => n && c.query('INSERT INTO payments (booking_id, player, amount, user_id, company, method, fisc, art) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [b.id, i, n, me.id, company, method, fisc, art]);
+  if (amount > 0) return put(amount, company === 'fiscale' && (await config(c)).doc.on, art);
   // Si restituisce prima ciò che voleva lo scontrino; il resto è di quando il registratore non c'era.
   const f = Math.min(-amount, Math.max(0, old.reduce((s, r) => s + (r.fisc && r.company === company ? r.amount : 0), 0)));
-  await put(-f, true); await put(amount + f, false);
+  await put(-f, true, art); await put(amount + f, false, f ? 0 : art);
 }
 /**
  * Sistema gli incassi del posto i con ciò che risulta pagato ora in denaro. La quota del campo, luce compresa, è di chi paga (companyOf);
@@ -151,12 +151,16 @@ async function cashIn(c, me, b, i, amount, company, how) {
 async function settle(c, me, b, i, was, moved = false, how) {
   const p = b.pl[i], to = await companyOf(c, b, i), cash = p.paid - (p.cr ?? 0), art = R.artPaid(b, i), court = p.paid - art;
   const has = { soci: 0, fiscale: 0 };
-  for (const r of (await c.query('SELECT company, sum(amount) AS sum FROM payments WHERE booking_id = $1 AND player = $2 GROUP BY company', [b.id, i])).rows) has[r.company] = r.sum;
+  let hadArt = 0; // quanto dell'incassato era per gli articoli
+  for (const r of (await c.query('SELECT company, sum(amount) AS sum, sum(art) AS art FROM payments WHERE booking_id = $1 AND player = $2 GROUP BY company', [b.id, i])).rows) { has[r.company] = r.sum; hadArt += r.art; }
   const soci = moved && to !== 'soci' ? 0 : Math.min(has.soci, court, cash), fiscale = Math.min(has.fiscale, to === 'soci' ? art : cash, cash - soci), left = cash - soci - fiscale;
   // Il nuovo denaro copre prima la quota che manca, poi gli articoli.
   const forArt = to === 'soci' ? Math.min(left, art - fiscale, Math.max(0, art - R.artPaid(b, i, was))) : left;
   const forCourt = Math.min(left - forArt, Math.max(0, court - soci)), now = { soci: soci + forCourt, fiscale: fiscale + left - forCourt };
-  for (const k of ['soci', 'fiscale']) if (now[k] !== has[k]) await cashIn(c, me, b, i, now[k] - has[k], k, how);
+  // Di un socio all'azienda fiscale restano solo gli articoli. Per gli altri conta cosa copre il nuovo denaro, o quali articoli non sono più pagati.
+  const diff = now.fiscale - has.fiscale, forArts = to === 'soci' ? now.fiscale - hadArt
+    : diff > 0 ? Math.min(diff, Math.max(0, art - R.artPaid(b, i, was))) : Math.max(diff, Math.min(0, art - hadArt));
+  for (const k of ['soci', 'fiscale']) if (now[k] !== has[k]) await cashIn(c, me, b, i, now[k] - has[k], k, how, k === 'fiscale' ? forArts : 0);
 }
 /** Se cambia chi paga un posto già pagato, la quota passa all'azienda giusta: il totale della cassa resta uguale. */
 async function moveCash(c, me, old, b) {
@@ -435,6 +439,17 @@ export const routes = {
     // Le annullate servono solo se c'è ancora denaro da restituire, o articoli da incassare.
     return { v, cfg, docs: { todo: todo.rows, done: docs.rows.map(({ lines, ...r }) => ({ ...r, seats: [...new Set(lines.map(l => l.i))] })) }, coaches: coaches.rows, b: b.rows.filter(x => x.st !== 'annullata' || R.refund(x) || R.due(x)), cash: sums, shop: Object.fromEntries(shop.rows.map(r => [r.date, r.sum])),
       purse: Object.fromEntries(purse.rows.map(r => [r.id, r.sum])), used: Object.fromEntries(used.rows.map(r => [r.date, r.sum])), firms: Object.fromEntries(names.rows.map(r => [r.id, r.name])) };
+  }],
+  // --- bilancio: ricavi di un giorno per argomento e per azienda, al netto di ciò che è stato restituito ---
+  'GET /api/balance': [STAFF, async ({ pool, q }) => {
+    const d = date(q.date), rows = {};
+    const add = (k, company, n) => { if (n) { rows[k] ??= {}; rows[k][company] = (rows[k][company] ?? 0) + n; } };
+    for (const r of (await pool.query(`SELECT CASE WHEN y.membership_id IS NOT NULL THEN 'tessere' WHEN y.credit_id IS NOT NULL THEN 'ricariche' WHEN y.sale_id IS NOT NULL THEN 'articoli'
+        WHEN b.type = 'lezione' THEN 'lezioni' ELSE b.sport END AS k, y.company, sum(y.amount - y.art) AS n, sum(y.art) AS art
+      FROM payments y LEFT JOIN bookings b ON b.id = y.booking_id WHERE (y.at AT TIME ZONE '${R.TZ}')::date = $1 GROUP BY 1, 2`, [d])).rows) {
+      add(r.k, r.company, r.n); add('articoli', r.company, r.art);
+    }
+    return { date: d, rows };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
     const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), x = await findClash(pool, { ...f, date: d0 }, q.id || 0);
