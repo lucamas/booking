@@ -357,6 +357,11 @@ async function seatLines(c, cfg, b, sums) {
   return out;
 }
 
+// ---------- corsi ----------
+const COURSE = 'id, name, sport, start_date AS start, end_date AS "end", freqs, lengths';
+const readCourse = q => { const r = R.checkCourse(q); if (r.error) throw bad(r.error); const c = r.course; return [c.name, c.sport, c.start, c.end, c.freqs, JSON.stringify(c.lengths)]; };
+const logCourse = (c, me, action, before, after) => c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, action, before && { course: before }, after && { course: after }]);
+
 // ---------- attività sociali ----------
 const ACTIVITY = 'a.id, a.name, a.start_date AS start, a.end_date AS "end", a.price, a.members, a.active';
 /** Quanto è stato pagato con il credito per l'iscrizione e. */
@@ -855,6 +860,27 @@ export const routes = {
     if (!old) throw new Fail(404, 'Maestro non trovato.');
     await logCoach(c, me, 'maestro eliminato', old, null);
     return { n: (await c.query(`SELECT count(*) AS n FROM bookings WHERE coach_id = $1 AND date >= $2 AND st = 'ok'`, [old.id, R.today()])).rows[0].n };
+  })],
+
+  // --- corsi: periodi, frequenze, prezzi e rate li decide il gestore ---
+  'GET /api/courses': [STAFF, async ({ pool }) => ({ courses: (await pool.query(`SELECT ${COURSE} FROM courses ORDER BY start_date DESC, lower(name), id`)).rows })],
+  'POST /api/courses': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const course = (await c.query(`INSERT INTO courses (name, sport, start_date, end_date, freqs, lengths) VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${COURSE}`, readCourse(q))).rows[0];
+    await logCourse(c, me, 'corso inserito', null, course);
+    return { course };
+  })],
+  'POST /api/courses/:id': [['gestore'], async ({ pool, me, q, id }) => tx(pool, async c => {
+    const v = readCourse(q), old = (await c.query(`SELECT ${COURSE} FROM courses WHERE id = $1 FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!old) throw new Fail(404, 'Corso non trovato.');
+    const course = (await c.query(`UPDATE courses SET name = $2, sport = $3, start_date = $4, end_date = $5, freqs = $6, lengths = $7 WHERE id = $1 RETURNING ${COURSE}`, [old.id, ...v])).rows[0];
+    await logCourse(c, me, 'corso modificato', old, course);
+    return { course };
+  })],
+  'POST /api/courses/:id/delete': [['gestore'], async ({ pool, me, id }) => tx(pool, async c => {
+    const old = (await c.query(`DELETE FROM courses WHERE id = $1 RETURNING ${COURSE}`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!old) throw new Fail(404, 'Corso non trovato.');
+    await logCourse(c, me, 'corso eliminato', old, null);
+    return {};
   })],
 
   // --- attività sociali: l'elenco lo decide il gestore, le iscrizioni le prende anche la segreteria ---

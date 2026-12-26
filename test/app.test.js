@@ -1073,8 +1073,7 @@ test('bilancio: ricavi del giorno per argomento e per azienda', async () => {
   // Gli incassi fatti prima dell'aggiornamento si dividono allo stesso modo.
   const arts = async () => (await pool.query("SELECT id, art FROM payments WHERE booking_id = $1 ORDER BY id", [b.id])).rows, was = await arts();
   assert.ok(was.some(r => r.art > 0));
-  const v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
-  await pool.query('ALTER TABLE payments DROP COLUMN art'); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 1]);
+  await pool.query('ALTER TABLE payments DROP COLUMN art; DELETE FROM schema_version WHERE v >= 20');
   await migrate(pool); assert.deepEqual(await arts(), was);
 });
 
@@ -1164,4 +1163,32 @@ test('l’aggiornamento conserva i dati già inseriti', async () => {
   await migrate(pool);
   assert.equal((await pool.query('SELECT count(*) AS n FROM bookings')).rows[0].n, n);
   assert.equal((await desk('/api/people/search', { q: '' })).total, 0);
+});
+
+test('corsi: periodi e scadenze proposti', () => {
+  assert.equal(R.addMonths('2026-10-31', 4), '2027-02-28');
+  assert.deepEqual(R.courseParts('2026-10-01', '2027-05-31', 2), [{ name: '1° quadrimestre', start: '2026-10-01', end: '2027-01-31' }, { name: '2° quadrimestre', start: '2027-02-01', end: '2027-05-31' }]);
+  assert.deepEqual(R.rateDates('2026-10-01', '2027-05-31', 4), ['2026-12-01', '2027-02-01', '2027-04-01']);
+  assert.deepEqual(R.rateDates('2026-10-01', '2027-05-31', 1), []);
+  assert.deepEqual(R.courseParts('2027-06-07', '2027-06-20', 2).map(p => [p.name, p.start, p.end]), [['1° periodo', '2027-06-07', '2027-06-13'], ['2° periodo', '2027-06-14', '2027-06-20']]);
+});
+
+test('corsi: configurazione del gestore', async () => {
+  const pr = (a, b) => ({ 1: { socio: a, esterno: b }, 2: { socio: a * 2, esterno: b * 2 } }), start = '2026-10-01', end = '2027-05-31', parts = R.courseParts(start, end, 2);
+  const lengths = [{ pr: pr(30000, 36000), plans: [{ n: 1, due: [] }, { n: 4, due: R.rateDates(start, end, 4) }] }, { ...parts[0], pr: pr(17000, 0), plans: [{ n: 1, due: [] }] }, { ...parts[1], pr: {}, plans: [{ n: 2, due: ['2027-03-15'] }] }];
+  const course = o => ({ name: ' Scuola  tennis ', sport: 'tennis', start, end, freqs: [2, 1], lengths, ...o }), len = (i, o) => ({ lengths: lengths.map((l, j) => j === i ? { ...l, ...o } : l) });
+  assert.equal((await desk('/api/courses', course())).status, 403); assert.equal((await marco('/api/courses')).status, 403);
+  for (const [o, at] of [[{ name: '' }, 'name'], [{ sport: 'golf' }, 'sport'], [{ start: null }, 'start'], [{ end: start }, 'end'], [{ end: '2029-01-01' }, 'end'], [{ freqs: [] }, 'freq-1'], [{ freqs: [9] }, 'freq-1'], [{ lengths: [] }, 'part-1'], [{ lengths: lengths.slice(0, 2) }, 'part-1'], [{ lengths: [null] }, 'l0-rate-1'],
+    [len(1, { name: ' ' }), 'l1-name'], [len(1, { start: '2026-09-30' }), 'l1-start'], [len(2, { start: '2027-01-31' }), 'l2-start'], [len(2, { end: '2027-06-01' }), 'l2-end'], [len(0, { pr: { 1: { socio: -1 } } }), 'l0-1-socio'], [len(0, { pr: { 1: { socio: 1.5 } } }), 'l0-1-socio'],
+    [len(0, { plans: [] }), 'l0-rate-1'], [len(0, { plans: [{ n: 7, due: [] }] }), 'l0-rate-1'], [len(0, { plans: [{ n: 3, due: ['2027-01-01'] }] }), 'l0-rate-3'], [len(0, { plans: [{ n: 3, due: ['2027-02-01', '2027-02-01'] }] }), 'l0-due-3-1'], [len(1, { plans: [{ n: 2, due: ['2027-03-01'] }] }), 'l1-due-2-0'], [len(0, { plans: [{ n: 2, due: [''] }] }), 'l0-due-2-0']]) {
+    assert.equal(R.checkCourse(course(o)).at, at, JSON.stringify(o)); assert.equal((await boss('/api/courses', course(o))).status, 400, JSON.stringify(o));
+  }
+  const { course: a } = await boss('/api/courses', course());
+  assert.deepEqual([a.name, a.start, a.end, a.freqs, a.lengths.map(l => [l.name, l.start, l.end])], ['Scuola tennis', start, end, [1, 2], [['Corso intero', start, end], ...parts.map(p => [p.name, p.start, p.end])]]);
+  assert.deepEqual(a.lengths[0].plans[1], { n: 4, due: ['2026-12-01', '2027-02-01', '2027-04-01'] }); assert.deepEqual(a.lengths[1].pr[2], { socio: 34000, esterno: 0 }); assert.deepEqual(R.coursePrices(a.lengths[2]), []);
+  // Il corso semplice: un periodo, una volta alla settimana. Prezzi di frequenze tolte non restano.
+  const { course: b } = await boss('/api/courses/' + a.id, course({ name: 'Adulti', freqs: [1], lengths: [lengths[0]] })); assert.deepEqual([b.id, b.lengths.length, Object.keys(b.lengths[0].pr)], [a.id, 1, ['1']]);
+  assert.deepEqual((await desk('/api/courses')).courses.map(x => x.name), ['Adulti']);
+  assert.equal((await desk(`/api/courses/${a.id}/delete`, {})).status, 403); assert.equal((await boss(`/api/courses/${a.id}/delete`, {})).status, 200);
+  assert.equal((await boss('/api/courses/' + a.id, course())).status, 404); assert.deepEqual((await desk('/api/courses')).courses, []);
 });
