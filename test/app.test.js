@@ -852,11 +852,11 @@ test('lezioni: tariffa per categoria e numero di persone, maestro libero, ognuno
   await set('les.tennis.esterno.1', 25.5);
   assert.deepEqual((await desk('/api/check', f({ pl: [{ p: soc.id }, { p: null }] }))).seats, [{ cat: 'socio', c: 2000 }, null]);
   // Servono maestro e persone, diverse tra loro.
-  await book({ coach: null }, 400); await book({ pl: [] }, 400); await book({ pl: [{ p: soc.id }, {}] }, 400); await book({ pl: [{ p: soc.id }, { p: soc.id }] }, 400); await book({ pl: [{ p: soc.id }] }, 409); await book({ pl: Array(5).fill({ p: soc.id }) }, 400);
+  await book({ coach: null }, 400); await book({ pl: [] }, 400); await book({ pl: [{ p: soc.id }, { p: soc.id }] }, 400); await book({ pl: [{ p: soc.id }] }, 409); await book({ pl: Array(5).fill({ p: soc.id }) }, 400);
   let b = await book({});
   assert.deepEqual([b.coach, b.name, b.person, b.price, b.light, R.shares(b), R.due(b)], [uno.id, 'Socio Allievo', soc.id, 4550, 0, [2000, 2550], 4550]);
   // Il maestro non può essere in due campi insieme e insegna solo le sue discipline.
-  assert.match((await book({ court: 't2', start: 630 }, 409)).error, /Uno Maestro ha già una lezione dalle 10:00/);
+  assert.match((await book({ court: 't2', start: 630 }, 409)).error, /Uno Maestro ha già una lezione dalle 10:00 alle 11:00, su un altro campo/);
   await book({ court: 'p1', sport: 'padel', start: 900 }, 409);
   await assert.rejects(pool.query(`INSERT INTO bookings (court, sport, date, start_min, dur, type, name, cat, price, pl, coach_id) VALUES ('t2','tennis',$1,630,60,'lezione','x','esterno',0,'[]',$2)`, [d, uno.id]), { constraint: 'coach_busy' });
   const go = async (path, q, status = 200) => { const r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...q }); assert.equal(r.status, status, r.error); if (r.b) b = r.b; return r; };
@@ -894,6 +894,32 @@ test('lezioni: tariffa per categoria e numero di persone, maestro libero, ognuno
   b = (await state(d, d)).b.find(x => x.id === b.id); const p = (await desk('/api/people/' + fre.id)).person;
   assert.equal((await desk(`/api/people/${fre.id}/delete`, { rev: p.rev })).status, 200);
   await go('', f({ start: 780, coach: due.id, pl: b.pl })); assert.deepEqual([b.name, b.person, b.price], ['Frequente Allievo', null, 4000]);
+});
+
+test('lezioni: prenotata con il solo maestro, gli allievi si aggiungono e si tolgono dopo', async () => {
+  const d = R.add(D, 57), set = (key, value) => boss('/api/config', { key, value });
+  for (const cat of ['socio', 'esterno']) await set(`les.squash.${cat}.1`, 18);
+  const { coach } = await boss('/api/coaches', { surname: 'Solo', name: 'Maestro', sports: ['squash'] }), { person: x } = await desk('/api/people', { phone: '333 111 2222', surname: 'Tardi', name: 'Pia' });
+  const f = { type: 'lezione', court: 's1', sport: 'squash', date: d, dates: [d], start: 600, dur: 60, coach: coach.id, pl: [{ p: null }, { p: null }] };
+  let r = await desk('/api/bookings', f), b = r.b[0]; assert.equal(r.status, 200);
+  assert.deepEqual([b.name, b.person, b.price, R.due(b), R.isPaid(b), R.freeSeats(b)], ['Solo Maestro', null, 0, 0, false, 2]);
+  const go = async (path, q, status = 200) => { r = await desk(`/api/bookings/${b.id}${path}`, { rev: b.rev, ...q }); assert.equal(r.status, status, r.error); if (r.b) b = r.b; };
+  await go('/sell', { i: 0, items: [] }, 400);
+  // Si sposta anche senza allievi. Il primo inserito, anche al secondo posto, dà il nome.
+  await go('', { ...f, start: 660, pl: b.pl }); await go('/player', { i: 1, person: x.id });
+  assert.deepEqual([b.name, b.person, b.price, R.shares(b)], ['Tardi Pia', null, 1800, [0, 1800]]);
+  await go('/pay', { all: true }); assert.deepEqual([R.due(b), R.isPaid(b)], [0, false]); // manca ancora un allievo
+  // Chi cambia nome in anagrafica lo cambia anche qui.
+  const p = (await desk('/api/people/' + x.id)).person; assert.equal((await desk('/api/people/' + x.id, { ...p, name: 'Pina' })).status, 200);
+  b = (await state(d, d)).b[0]; assert.equal(b.name, 'Tardi Pina');
+  // Chi ha pagato non si toglie; altrimenti sì, e resta il maestro.
+  await go('/player', { i: 1, n: '' }, 409); await go('', { ...f, start: 660 }, 409);
+  await go('/pay', { i: 1, paid: false }); await go('/player', { i: 1, n: '' });
+  assert.deepEqual([b.name, b.price, R.freeSeats(b)], ['Solo Maestro', 0, 2]);
+  await go('/player', { i: 0, person: x.id }); assert.deepEqual([b.person, b.phone, b.price], [x.id, '333 111 2222', 1800]);
+  await go('/player', { i: 0, n: '' }); assert.deepEqual([b.person, b.phone], [null, '']);
+  // Senza tariffa per quel numero di persone resta non prenotabile.
+  assert.equal((await desk('/api/bookings', { ...f, start: 900, pl: [{ p: null }] })).status, 409);
 });
 
 test('l’aggiornamento conserva i dati già inseriti', async () => {

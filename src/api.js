@@ -173,7 +173,8 @@ async function checkCoach(c, id, b, old) {
   if (!k || !his && !(k.active && k.sports.includes(b.sport))) throw new Fail(409, `Questo maestro non tiene lezioni di ${R.SPORTS[b.sport].n.toLowerCase()}: scegline un altro.`);
   const x = (await c.query(`SELECT ${COLS} FROM bookings WHERE coach_id = $1 AND date = $2 AND start_min < $3 AND start_min + dur > $4
     AND st IN ('ok','assente') AND id <> $5 ORDER BY start_min LIMIT 1`, [id, b.date, b.start + b.dur, b.start, old?.id ?? 0])).rows[0];
-  if (x) throw new Fail(409, `${fullName(k)} ha già una lezione dalle ${R.hm(x.start)} alle ${R.hm(x.start + x.dur)}: ${x.name}.`);
+  if (x) throw new Fail(409, `${fullName(k)} ha già una lezione dalle ${R.hm(x.start)} alle ${R.hm(x.start + x.dur)}, ${x.court === b.court ? 'su questo campo' : 'su un altro campo'}.`);
+  return k;
 }
 /**
  * Chi prende la lezione: [{n, p, phone, cat, c}], dove c è quanto paga secondo la sua categoria in quel giorno.
@@ -197,16 +198,27 @@ async function lessonSeats(c, cfg, b, ids, old) {
   return out;
 }
 const seatIds = q => { if (!Array.isArray(q.pl) || !q.pl.length || q.pl.length > R.LESSON_MAX) throw bad(`Una lezione è per 1-${R.LESSON_MAX} persone.`); return q.pl.map(x => x?.p || null); };
-/** Campi di una lezione. La prima persona fa da intestataria, come chi prenota nelle altre prenotazioni. Ciò che era già sul posto, pagamenti e articoli, resta. */
+/** Il nome sulla prenotazione: il primo allievo inserito, oppure il maestro finché non ce ne sono. */
+const lessonName = (pl, coach) => pl.find(p => p.n)?.n ?? coach;
+const lessonPrice = pl => pl.reduce((s, p) => s + p.c, 0);
+/** Posto senza allievo. Non si può liberare se c'è qualcosa di pagato o da pagare a suo nome. */
+function emptySeat(was) {
+  if (was?.paid) throw new Fail(409, `${was.n || 'Chi vuoi togliere'} ha già pagato: prima segna la quota come non pagata.`);
+  if (was?.art) throw new Fail(409, `${was.n || 'Chi vuoi togliere'} ha articoli sul conto: prima toglili.`);
+  return { n: '', paid: 0, c: 0 };
+}
+/** Campi di una lezione. Gli allievi si possono aggiungere dopo. Chi è al primo posto fa da intestatario, come chi prenota nelle altre prenotazioni. Ciò che era già sul posto, pagamenti e articoli, resta. */
 async function readLesson(c, cfg, b, q, old) {
   const ids = seatIds(q);
   if (!q.coach) throw bad('Scegli il maestro.');
-  if (ids.includes(null)) throw bad('Scegli dall’anagrafica tutte le persone della lezione.');
-  await checkCoach(c, q.coach, b, old);
-  const seats = await lessonSeats(c, cfg, b, ids, old), [one] = seats;
-  const here = (await c.query('SELECT 1 FROM people WHERE id = $1', [one.p])).rows.length;
-  return { coach: q.coach, name: one.n, person: here ? one.p : null, phone: one.phone, cat: one.cat, price: seats.reduce((s, x) => s + x.c, 0), light: 0,
-    pl: seats.map(({ phone, ...x }, i) => ({ paid: 0, ...old?.pl[i], ...x })) };
+  const k = await checkCoach(c, q.coach, b, old), seats = await lessonSeats(c, cfg, b, ids, old), [one] = seats;
+  const here = one && (await c.query('SELECT 1 FROM people WHERE id = $1', [one.p])).rows.length;
+  const pl = seats.map((x, i) => {
+    if (!x) return emptySeat(old?.pl[i]);
+    const { phone, ...seat } = x;
+    return { paid: 0, ...old?.pl[i], ...seat };
+  });
+  return { coach: q.coach, name: lessonName(pl, fullName(k)), person: here ? one.p : null, phone: one?.phone ?? '', cat: one?.cat ?? 'esterno', price: lessonPrice(pl), light: 0, pl };
 }
 
 // ---------- utenti ----------
@@ -503,6 +515,7 @@ export const routes = {
   'POST /api/bookings/:id/sell': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const b = await lockBooking(c, +id, q.rev);
     if (!R.live(b) || !b.pl.length) throw new Fail(409, 'Questa prenotazione è stata disdetta.');
+    if (b.type === 'lezione' && !b.pl[q.i]?.n) throw bad('Prima scegli l’allievo.');
     const pl = structuredClone(b.pl), seat = pl[int(q.i, 0, pl.length - 1, 'Giocatore')], sold = await addItems(c, q.items, seat.art ??= []);
     return { b: await change(c, randomUUID(), me, 'venduto ' + sold, b, { pl }) };
   })],
@@ -516,17 +529,20 @@ export const routes = {
   })],
   'POST /api/bookings/:id/player': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id, q.rev), pl = structuredClone(b.pl), i = int(q.i, 0, pl.length - 1, 'Giocatore');
-    const who = await booker(c, { type: 'gioco', person: q.person }), n = who ? fullName(who) : text(q.n, 60, i ? '' : 'Scrivi il nome di chi prenota.');
+    const who = await booker(c, { type: 'gioco', person: q.person }), les = b.type === 'lezione', n = who ? fullName(who) : text(q.n, 60, i || les ? '' : 'Scrivi il nome di chi prenota.');
     const patch = { pl };
-    if (b.type === 'lezione') {
-      // Cambia chi prende la lezione: paga la tariffa della sua categoria.
-      if (!who) throw bad('Scegli dall’elenco una persona in anagrafica.');
+    if (les && !who) {
+      // Casella svuotata: l'allievo si toglie e il posto torna da assegnare.
+      if (n) throw bad('Scegli dall’elenco una persona in anagrafica.');
+      pl[i] = emptySeat(pl[i]);
+      if (!i) Object.assign(patch, { person: null, phone: '', cat: 'esterno' });
+    } else if (les) {
+      // Aggiunge o cambia chi prende la lezione: paga la tariffa della sua categoria.
       if (pl.some((x, k) => k !== i && x.p === who.id)) throw bad('Questa persona prende già la lezione.');
       const cat = R.catOn(await cardsOf(c, who.id), b.date), cost = cat === pl[i].cat ? pl[i].c : R.lessonFee(cfg, b.sport, cat, pl.length, b.dur);
       if (!cost) throw new Fail(409, `${n} è ${R.CATS[cat]}: questa lezione non ha una tariffa per la sua categoria.`);
       Object.assign(pl[i], { n, p: who.id, cat, c: cost });
-      patch.price = pl.reduce((s, x) => s + x.c, 0);
-      if (!i) Object.assign(patch, { name: n, person: who.id, phone: who.phone, cat });
+      if (!i) Object.assign(patch, { person: who.id, phone: who.phone, cat });
     } else if (i) {
       // Chi ha prenotato, o nessuno: il posto torna da assegnare.
       const free = who ? who.id === b.person : !n || n === b.name;
@@ -540,6 +556,10 @@ export const routes = {
         Object.assign(patch, { person: who?.id ?? null, phone: who?.phone ?? '' });
         if (cat !== b.cat) Object.assign(patch, { cat, price: R.fee(cfg, b.sport, cat, b.start, b.dur, b.pl.length) + b.light });
       }
+    }
+    if (les) {
+      const k = (await c.query('SELECT surname, name FROM coaches WHERE id = $1', [b.coach])).rows[0];
+      Object.assign(patch, { price: lessonPrice(pl), name: lessonName(pl, k ? fullName(k) : b.name) });
     }
     const now = await change(c, randomUUID(), me, 'modificata', b, patch);
     await moveCash(c, me, b, now);
@@ -677,7 +697,7 @@ export const routes = {
       const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE (person_id = $1 OR pl @> $3) AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today(), JSON.stringify([{ p: old.id }])])).rows;
       for (const b of bs) {
         const his = b.person === old.id, pl = b.pl.map((x, i) => (i ? x.p === old.id : his) ? { ...x, n: now } : x);
-        await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl } : { pl });
+        await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl } : b.type === 'lezione' ? { name: lessonName(pl, b.name), pl } : { pl });
       }
     }
     await logPerson(c, me, 'persona modificata', row.id);
