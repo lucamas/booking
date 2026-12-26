@@ -9,7 +9,7 @@ Le prenotazioni stanno in un unico database, quindi tutti vedono lo stesso calen
 |---|---|
 | Gestore | Tutto, compresi orari, tariffe, turni fissi, dati delle due aziende, maestri, tariffe delle lezioni, corsi, tipi di tessera, articoli in vendita, attività sociali, registratore telematico, sconto sulle ricariche e accessi del personale |
 | Segreteria | Prenotare, anche in modo continuativo, spostare, annullare, incassare, anche dal conto crediti, prenotare le lezioni con maestro e persone, vedere il riepilogo e il bilancio, tenere l'anagrafica delle persone e scegliere da lì chi prenota, vendere le tessere e gli articoli, prendere le iscrizioni alle attività sociali e ai corsi e incassarne le rate, ricaricare i conti crediti, creare gli accessi dei giocatori |
-| Giocatore | Vedere gli orari liberi, prenotare e disdire le proprie prenotazioni |
+| Giocatore | Registrarsi da solo, vedere gli orari liberi, prenotare e disdire le proprie prenotazioni |
 
 ## Avvio in locale
 
@@ -58,6 +58,7 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 
 - `public/rules.js`: campi, durate, prezzi e quote. Lo usano sia il server sia le pagine.
 - `public/app.js`: le pagine di segreteria e giocatore. Le funzioni sono le icone nella banda blu (`FUNCS`): Calendario, Prenotazioni continuative (una finestra), Persone, Tessere, Attività sociali, Corsi, Proshop, Conto crediti, Scontrini (solo con il registratore attivo) e Configurazione. Le sezioni della configurazione, a gruppi, sono in `CONF`: il menu sta a sinistra della sezione, sul telefono si apre prima il menu e poi la sezione. Da Accessi la segreteria cambia anche la propria password; il giocatore, che non ha l'ingranaggio, la cambia dalla banda blu.
+- `public/giocatori.html`, `.css` e `.js`: la pagina dei giocatori, all'indirizzo `/giocatori`. Per ora ha l'accesso, con la scelta della password la prima volta, e la registrazione (`register` in `api.js`): i dati obbligatori sono quelli di una tessera più l'email, che è il nome utente, e il codice fiscale è sempre quello calcolato. Nascono insieme la scheda in Persone e l'accesso collegato; chi è già in anagrafica (stesso codice, o stesso nome e telefono) viene mandato in segreteria; dopo si passa alla prenotazione in `app.js`. Uscendo, un giocatore torna lì. La sessione è la stessa di `/`: nello stesso browser si è collegati con un solo accesso alla volta.
 - Nel calendario il nome di un campo mostra solo i campi di quello sport, la × nell'angolo li mostra di nuovo tutti. I campi tennis e calcio a 5 filtrano il calcio a 5.
 - `public/cf.js`: calcolo e controllo del codice fiscale, omocodia compresa.
 - `public/company.js`: caselle e controlli delle due aziende del circolo, quella fiscale (attività dei frequentatori) e quella non fiscale (attività dei soci). I dati e il logo, sempre PNG, stanno nella tabella `companies`; ogni incasso (`payments.company`) è di una delle due: la quota del campo ai soci se chi paga è socio il giorno della partita, altrimenti alla fiscale; le tessere sono sempre dei soci, gli articoli sempre della fiscale (`settle` in `api.js`). Le restituzioni escono dall'azienda che aveva incassato.

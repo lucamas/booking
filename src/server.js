@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { connect, migrate } from './db.js';
 import * as A from './auth.js';
-import { routes, Fail } from './api.js';
+import { routes, register, places, Fail } from './api.js';
 import { printerUrl } from '../public/rules.js';
 import { LOGO_MAX } from '../public/company.js';
 
@@ -16,6 +16,8 @@ for (const dir of ['', 'fonts/']) for (const f of readdirSync(new URL(dir, PUB))
   if (type) files.set('/' + dir + f, { type, body: readFileSync(new URL(dir + f, PUB)) });
 }
 files.set('/', files.get('/index.html'));
+files.set('/giocatori', files.get('/giocatori.html'));
+const html = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 const table = Object.entries(routes).map(([k, [roles, fn]]) => {
   const [method, path] = k.split(' ');
@@ -35,9 +37,17 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
   const tries = A.limiter();
   const publicUser = u => ({ name: u.name, login: u.login, role: u.role, must_change: u.must_change, id: u.id });
 
+  const ipOf = req => trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
+  /** Ciò che si può fare senza accesso ha un limite per indirizzo; dal circolo più persone possono avere lo stesso. */
+  const open = (req, what, max) => {
+    const k = what + ipOf(req);
+    if (tries.full(k, max)) throw new Fail(429, 'Troppe richieste. Riprova tra un quarto d’ora.');
+    tries.add(k);
+  };
+
   async function login(req, q) {
     const name = String(q.login ?? '').trim().toLowerCase().slice(0, 80), pass = String(q.password ?? '').slice(0, 200);
-    const ip = trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
+    const ip = ipOf(req);
     const keys = [['a:' + ip + ':' + name, 8], ['i:' + ip, 60], ['l:' + name, 100]];
     if (keys.some(([k, max]) => tries.full(k, max))) throw new Fail(429, 'Troppi tentativi. Riprova tra un quarto d’ora.');
     for (const [k] of keys) tries.add(k); // contati prima della verifica, così le richieste in parallelo non aggirano il limite
@@ -54,6 +64,8 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
     const q = req.method === 'POST' ? await readBody(req, url.pathname === '/api/companies/logo' ? LOGO_MAX * 1.4 : 32768) : Object.fromEntries(url.searchParams);
     const at = req.method + ' ' + url.pathname;
     if (at === 'POST /api/login') return login(req, q);
+    if (at === 'POST /api/register') { open(req, 'r:', 30); const r = await register(pool, q); return { user: publicUser(r.user), cookie: r.cookie }; }
+    if (at === 'POST /api/register/places') { open(req, 'p:', 1000); return places(q); }
     if (at === 'POST /api/logout') { if (token) await A.closeSession(pool, token); return { cookie: '' }; }
     const me = await A.sessionUser(pool, token);
     if (at === 'GET /api/me') return { user: me && publicUser(me) };
@@ -97,6 +109,11 @@ export function createApp(pool, { secure = false, trustProxy = false } = {}) {
         const url = printerUrl((await pool.query('SELECT data->\'doc\' AS doc FROM config')).rows[0]?.doc ?? {});
         if (url) res.setHeader('Content-Security-Policy', `${CSP}; connect-src 'self' ${url}`);
         body = body.toString().replace('<html', `<html data-printer="${url}"`);
+      }
+      if (f === files.get('/giocatori')) {
+        // Il nome del circolo si vede anche prima di entrare.
+        const name = html((await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0]?.name || 'Prenotazione campi');
+        body = body.toString().replace('<title>Accedi', () => `<title>Accedi, ${name}`).replace('id="club">', () => `id="club">${name}`);
       }
       res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : 'no-cache' });
       res.end(req.method === 'HEAD' ? undefined : body);

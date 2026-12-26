@@ -38,7 +38,7 @@ async function call(method, path, body) {
   try { r = await fetch(path, { method, headers: { 'X-App': '1', 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); }
   catch { throw new Error('Connessione assente: nulla è stato confermato. Controlla e riprova.'); }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401 && ME && path !== '/api/login') { ME = null; hide(); draw(); }
+  if (r.status === 401 && ME && path !== '/api/login') { if (!staff()) location.replace('/giocatori'); ME = null; hide(); draw(); }
   if (!r.ok) throw Object.assign(new Error(d.error || 'Errore del server. Riprova tra poco.'), { status: r.status });
   return d;
 }
@@ -1560,7 +1560,7 @@ const ACT = {
   async 'pcancel-ok'() { try { const r = await post(`/api/play/${D.id}/cancel`, { late: D.late }); hide(); toast(r.late ? 'Prenotazione disdetta. La quota resta dovuta.' : 'Prenotazione disdetta.'); } catch (e) { if (D) show(); throw e; } finally { await refresh(); } },
 
   pw() { D = { k: 'pw' }; show(); },
-  async logout() { await post('/api/logout'); ME = null; S = empty(); hide(); draw(); },
+  async logout() { await post('/api/logout'); if (!staff()) return location.replace('/giocatori'); ME = null; S = empty(); hide(); draw(); },
 };
 /** Dopo una vendita o una ricarica: l'incasso è fatto, si può stampare lo scontrino. */
 function paidDlg(kind, id, n, title) { D = { k: 'paid', kind, id, n, title }; show(); }
