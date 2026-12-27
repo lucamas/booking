@@ -773,6 +773,11 @@ function freeAt(sport, date, want) {
   }
   return o;
 }
+/** Tariffa di chi prenota, con ciò che cambia il prezzo: fascia serale e luci. */
+function playRate({ court, sport, date, t, np }, dur) {
+  const C = S.cfg, cat = R.catOn(S.mycards, date), lit = R.light(C, court, sport, t, dur), fee = at => R.fee(C, sport, cat, at, dur, np);
+  return `Tariffa ${t >= C.sera && fee(t) !== fee(0) ? 'serale ' : ''}${cat}${lit ? `, con ${eur(lit)} in più per le luci` : R.about(C, court).luci === 'si' ? ', luci comprese' : ''}`;
+}
 /** Descrizione di un campo per chi prenota: solo ciò che il gestore ha indicato. */
 function aboutCourt(id) {
   const { fondo, cop } = R.about(S.cfg, id);
@@ -887,7 +892,7 @@ function vDlg() {
     if (!f.cs.some(c => c.id === D.court)) D.court = f.cs[0].id; const pr = R.price(C, D.court, D.sport, R.catOn(S.mycards, D.date), D.t, dur, D.np);
     return `<h2 id="dt">${SPORTS[D.sport].n}, ore ${hm(D.t)}</h2><p>${longD(D.date)}, fino alle ${hm(D.t + dur)}</p><h3 style="margin-top:16px">Scegli il campo</h3><div class="pick">${f.cs.map(c => `<button data-a="pc" data-v="${c.id}" ${on(c.id === D.court)}>${pic(c.sp)}<span>${cn(c.id)}</span>${c.sp[1] ? '<small>tennis e calcio a 5</small>' : ''}${aboutCourt(c.id).map(x => `<small>${x}</small>`).join('')}</button>`).join('')}</div>
   ${ds.length > 1 ? `<label style="margin-bottom:14px">Durata<select id="d-dur">${opts(ds.map(d => [d, d + ' minuti']), dur)}</select></label>` : ''}${SPORTS[D.sport].dbl ? `<label style="margin-bottom:14px">Singolo o doppio<select id="d-np">${opts(formats(D.sport), D.np)}</select></label>` : ''}
-  <p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, D.np)[0])} a testa<br><span class="small">Tariffa ${R.catOn(S.mycards, D.date)}${R.about(C, D.court).luci === 'si' ? ', luci comprese' : ''}. Si paga al circolo, ognuno la sua quota.</span></p>
+  <p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, D.np)[0])} a testa<br><span class="small">${playRate(D, dur)}. Si paga al circolo, ognuno la sua quota.</span></p>
   <p class="mut small" style="margin-bottom:14px">Prenoti a nome di ${esc(S.who || ME.name)}. Disdetta gratuita fino a ${C.free} ore prima.</p>
   <div class="row"><button class="main" data-a="pbook">Conferma la prenotazione</button><button data-a="x">Indietro</button></div>`;
   }
