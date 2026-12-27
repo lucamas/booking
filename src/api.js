@@ -554,6 +554,9 @@ const logSale = (c, me, action, s) => c.query('INSERT INTO audit (op, user_id, a
 
 // ---------- conto crediti ----------
 const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.note, k.company, k.at, k.booking_id AS booking, k.sale_id AS sale, k.enrolment_id AS enrol, k.rate_id AS rate, ${DOC('credit_id', 'k.id')}`;
+/** Movimenti di tutti, con il saldo dopo ognuno: chi la usa aggiunge quali leggere e in che ordine. */
+const MOVES = `SELECT k.*, p.surname || ' ' || p.name AS who, b.court, b.date, b.start_min AS start, a.name AS activity, (SELECT s.name FROM course_rates r JOIN course_enrolments x ON x.id = r.enrolment_id JOIN courses s ON s.id = x.course_id WHERE r.id = k.rate) AS course, count(*) OVER () AS n
+  FROM (SELECT ${CREDIT}, sum(k.amount) OVER (PARTITION BY k.person_id ORDER BY k.id) AS balance FROM credit_moves k) k LEFT JOIN people p ON p.id = k.person LEFT JOIN bookings b ON b.id = k.booking LEFT JOIN enrolments e ON e.id = k.enrol LEFT JOIN activities a ON a.id = e.activity_id`;
 /** Saldo delle persone indicate, che restano bloccate fino alla fine: due pagamenti insieme non possono spendere lo stesso credito. */
 async function lockPurse(c, ids) {
   await c.query('SELECT id FROM people WHERE id = ANY ($1) ORDER BY id FOR UPDATE', [ids]);
@@ -1242,8 +1245,7 @@ export const routes = {
   // --- conto crediti: si spende nelle prenotazioni e nel Proshop. Si ricarica pagando subito, e il gestore può regalare una percentuale in più. Una ricarica registrata non si annulla ---
   'POST /api/credits/search': [STAFF, async ({ pool, q }) => {
     // Il saldo dopo ogni movimento si calcola prima di cercare, su tutti i movimenti della persona.
-    const r = (await pool.query(`SELECT k.*, p.surname || ' ' || p.name AS who, b.court, b.date, b.start_min AS start, a.name AS activity, (SELECT s.name FROM course_rates r JOIN course_enrolments x ON x.id = r.enrolment_id JOIN courses s ON s.id = x.course_id WHERE r.id = k.rate) AS course, count(*) OVER () AS n
-      FROM (SELECT ${CREDIT}, sum(k.amount) OVER (PARTITION BY k.person_id ORDER BY k.id) AS balance FROM credit_moves k) k LEFT JOIN people p ON p.id = k.person LEFT JOIN bookings b ON b.id = k.booking LEFT JOIN enrolments e ON e.id = k.enrol LEFT JOIN activities a ON a.id = e.activity_id
+    const r = (await pool.query(`${MOVES}
       WHERE p.search LIKE ALL ($1::text[]) ORDER BY k.id DESC LIMIT 200`, [likes(q.q)])).rows;
     return { total: r[0]?.n ?? 0, credits: r.map(({ n, ...k }) => k) };
   }],
@@ -1352,8 +1354,15 @@ export const routes = {
     const cfg = await config(pool), cards = await cardsOf(pool, me.person_id);
     const r = await pool.query(`SELECT ${COLS} FROM bookings WHERE date >= $1 AND (user_id = $3 OR date <= $2) AND st <> 'annullata' ORDER BY date, start_min`, [t, R.add(t, cfg.adv), me.id]);
     const { doc, ...pub } = cfg; // il registratore riguarda solo la segreteria
-    return { v, cfg: pub, mycards: cards, who: me.who, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
+    // Il conto crediti compare solo a chi l'ha usato almeno una volta; un accesso senza scheda non ne ha.
+    const purse = (await pool.query('SELECT sum(amount) AS n FROM credit_moves WHERE person_id = $1', [me.person_id])).rows[0].n;
+    return { v, cfg: pub, mycards: cards, who: me.who, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
+  }],
+  // I movimenti del proprio conto crediti. La descrizione di una rettifica è un appunto del gestore: il giocatore non la riceve.
+  'GET /api/play/credit': [['giocatore'], async ({ pool, me }) => {
+    const r = (await pool.query(`${MOVES}\n      WHERE k.person = $1 ORDER BY k.id DESC LIMIT 200`, [me.person_id])).rows;
+    return { moves: r.map(({ id, kind, amount, paid, bonus, pct, at, balance, sale, enrol, rate, court, date, start, activity, course }) => ({ id, kind, amount, paid, bonus, pct, at, balance, sale, enrol, rate, court, date, start, activity, course })) };
   }],
   'POST /api/play': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
     const cfg = await config(c), f = readForm(cfg, { ...q, type: 'gioco' }, [date(q.date)]), t = R.today();
