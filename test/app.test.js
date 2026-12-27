@@ -1016,22 +1016,22 @@ test('scontrini: impostazioni del registratore, solo per il gestore e mai ai gio
 test('scontrini: ogni incasso fiscale su un documento solo, annullo e ristampa', async () => {
   const day = R.add(D, 20), mk = async o => (await desk('/api/bookings', form({ date: day, ...o }))).b[0];
   const todo = async id => (await state(day, day)).docs.todo.filter(t => t.b === id).map(t => [t.i, t.n]);
-  const print = (q, who = desk) => who('/api/receipts', q), done = (id, o) => desk(`/api/receipts/${id}/done`, { st: 'stampa', z: 12, date: R.today(), ...o });
+  const print = (q, who = desk) => who('/api/receipts', { how: 'contanti', ...q }), done = (id, o) => desk(`/api/receipts/${id}/done`, { st: 'stampa', z: 12, date: R.today(), ...o });
   const { article } = await boss('/api/articles', { name: 'Fascia da scontrino', price: 300 });
   let b = await mk({ name: 'Scontrino', start: 600 }); const q = R.shares(b)[0];
   b = (await desk(`/api/bookings/${b.id}/sell`, { rev: b.rev, i: 0, items: [{ id: article.id, q: 2, price: 300 }] })).b;
-  assert.equal((await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true, how: 'assegno' })).status, 400);
-  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true, how: 'carta' })).b;
+  b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true })).b;
   b = (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 1, paid: true })).b;
   assert.deepEqual((await todo(b.id)).sort(), [[0, q + 600], [1, q]]);
   assert.equal((await print({ booking: b.id, seats: [0], total: q + 600 }, anna)).status, 403);
   assert.equal((await print({ booking: b.id, seats: [0, 1], total: 1 })).status, 409);
+  for (const how of [undefined, 'assegno']) assert.equal((await print({ booking: b.id, seats: [0, 1], total: 2 * q + 600, how })).status, 400, 'la forma di pagamento è obbligatoria');
   // Due postazioni insieme: uno scontrino solo.
-  const two = await Promise.all([1, 2].map(() => print({ booking: b.id, seats: [0, 1], total: 2 * q + 600 })));
+  const two = await Promise.all([1, 2].map(() => print({ booking: b.id, seats: [0, 1], total: 2 * q + 600, how: 'carta' })));
   assert.deepEqual(two.map(r => r.status).sort(), [200, 409]);
   const r = two.find(x => x.status === 200).receipt;
   assert.deepEqual(r.lines.map(l => [l.i, l.k, l.q, l.c, l.rep]), [[0, 'campo', 1, q, 1], [0, 'articoli', 2, 300, 3], [1, 'campo', 1, q, 1]]);
-  assert.deepEqual([r.total, r.card, r.serial], [2 * q + 600, q + 600, '99MEX012345']);
+  assert.deepEqual([r.total, r.card, r.serial], [2 * q + 600, 2 * q + 600, '99MEX012345']);
   assert.deepEqual(await todo(b.id), []);
   // Non è uscito nulla: torna da stampare. Poi esce davvero.
   assert.equal((await desk(`/api/receipts/${r.id}/fail`, { st: 'stampa' })).status, 200);
@@ -1067,21 +1067,21 @@ test('scontrini: quote dei soci e incassi di prima no, Proshop e ricariche sì',
   assert.deepEqual(await todo(a.id), [], 'azienda dei soci');
   await boss('/api/config', { key: 'doc.on', value: false });
   let b = (await desk('/api/bookings', form({ date: day, start: 900, name: 'Prima' }))).b[0]; b = await pay(b);
-  assert.equal((await desk('/api/receipts', { booking: b.id, seats: [0], total: 1 })).status, 409);
+  assert.equal((await desk('/api/receipts', { booking: b.id, seats: [0], total: 1, how: 'contanti' })).status, 409);
   await boss('/api/config', { key: 'doc.on', value: true });
   assert.deepEqual(await todo(b.id), []);
   b = await pay(b, { paid: false }); assert.deepEqual(await todo(b.id), [], 'restituito senza scontrino da annullare');
   b = await pay(b); assert.deepEqual(await todo(b.id), [[0, R.shares(b)[0]]]);
   const { article } = await boss('/api/articles', { name: 'Polsino', price: 500 });
-  const { sale } = await desk('/api/sales', { key: crypto.randomUUID(), person: null, items: [{ id: article.id, q: 2, price: 500 }], how: 'carta' });
+  const { sale } = await desk('/api/sales', { key: crypto.randomUUID(), person: null, items: [{ id: article.id, q: 2, price: 500 }] });
   assert.equal(sale.todo, 1000);
-  const r = (await desk('/api/receipts', { sale: sale.id, total: 1000 })).receipt; assert.deepEqual([r.card, r.lines[0].t, r.lines[0].q], [1000, 'Polsino', 2]);
+  const r = (await desk('/api/receipts', { sale: sale.id, total: 1000, how: 'carta' })).receipt; assert.deepEqual([r.card, r.lines[0].t, r.lines[0].q], [1000, 'Polsino', 2]);
   await desk(`/api/receipts/${r.id}/done`, { st: 'stampa', z: 13, n: 1, date: t });
   const row = (await desk('/api/sales/search', { q: '' })).sales.find(s => s.id === sale.id); assert.deepEqual([row.todo, row.doc.z, row.doc.n], [0, 13, 1]);
   const f = (await desk('/api/people', { phone: '333 000 0000', surname: 'Scontrino', name: 'Esterno' })).person;
   const top = async (who, bonus = 0) => (await desk('/api/credits', { key: crypto.randomUUID(), person: who.id, paid: 2000, bonus })).credit;
   const k = await top(f, R.creditBonus((await state()).cfg, 'esterno', 2000)); assert.equal(k.todo, 2000);
-  assert.equal((await desk('/api/receipts', { credit: k.id, total: 2000 })).receipt.lines[0].k, 'ricariche');
+  assert.equal((await desk('/api/receipts', { credit: k.id, total: 2000, how: 'contanti' })).receipt.lines[0].k, 'ricariche');
   assert.equal((await top(p, R.creditBonus((await state()).cfg, 'socio', 2000))).todo, 0);
   await boss('/api/config', { key: 'doc.on', value: false });
 });
@@ -1215,12 +1215,12 @@ test('attività sociali: scontrino al frequentatore, annullo se si restituisce',
   const t = R.today(), p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Scontrino', name: 'Gita' })).person;
   assert.equal((await boss('/api/config', { key: 'doc.on', value: true })).status, 200);
   const { activity: a } = await boss('/api/activities', { name: 'Gita al lago', price: 3000, members: false });
-  const { enrolment: e } = await desk('/api/enrolments', { activity: a.id, person: p.id, price: 3000, pay: true, how: 'carta' }); assert.equal(e.todo, 3000);
+  const { enrolment: e } = await desk('/api/enrolments', { activity: a.id, person: p.id, price: 3000, pay: true }); assert.equal(e.todo, 3000);
   const list = () => desk('/api/receipts/search', {}), mine = (await list()).todo.find(x => x.enrol === e.id); assert.deepEqual([mine.total, mine.activity, mine.who], [3000, 'Gita al lago', 'Scontrino Gita']);
   // Registratore attivato prima che esistesse questa voce: senza reparto non si stampa.
   const dep = n => pool.query("UPDATE config SET data = jsonb_set(data, '{doc,dep,attivita}', $1)", [JSON.stringify(n)]);
-  await dep(0); const no = await desk('/api/receipts', { enrol: e.id, total: 3000 }); assert.equal(no.status, 409); assert.match(no.error, /reparto/); await dep(5);
-  const { receipt: r } = await desk('/api/receipts', { enrol: e.id, total: 3000 }); assert.deepEqual([r.card, r.lines[0].t, r.lines[0].rep], [3000, 'Iscrizione Gita al lago', 5]);
+  await dep(0); const no = await desk('/api/receipts', { enrol: e.id, total: 3000, how: 'carta' }); assert.equal(no.status, 409); assert.match(no.error, /reparto/); await dep(5);
+  const { receipt: r } = await desk('/api/receipts', { enrol: e.id, total: 3000, how: 'carta' }); assert.deepEqual([r.card, r.lines[0].t, r.lines[0].rep], [3000, 'Iscrizione Gita al lago', 5]);
   await desk(`/api/receipts/${r.id}/done`, { st: 'stampa', z: 14, n: 1, date: t });
   const seen = (await desk('/api/activities/' + a.id)).enrolments[0]; assert.deepEqual([seen.todo, seen.doc.n], [0, 1]);
   await desk(`/api/enrolments/${e.id}/cancel`, {}); assert.equal((await list()).done.find(x => x.id === r.id).back, true);

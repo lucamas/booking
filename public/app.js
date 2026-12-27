@@ -480,7 +480,7 @@ function vEnrols(a) {
   const who = e => e.who ? `<button class="link" data-a="card" data-id="${e.person}">${esc(e.who)}</button>` : 'Persona eliminata';
   const cash = (e, v, icon, t, n = e.price - e.paid) => `<button data-a="enrol-pay" data-id="${e.id}" data-v="${v}" id="ep-${v}-${e.id}" aria-label="${esc(e.who || 'Persona eliminata')}: paga ${eur(n)}${t}" title="Paga ${eur(n)}${t}">${icon}<span>${eur(n)}</span></button>`;
   const paid = e => !e.price ? 'Gratuita' : e.paid >= e.price ? `<button data-a="enrol-pay" data-id="${e.id}" data-v="off" id="ep-off-${e.id}" aria-pressed="true" aria-label="${esc(e.who || 'Persona eliminata')}: pagato ${eur(e.price)}${e.credit ? ' con il conto crediti' : ''}, segna come non pagato">Pagato ${eur(e.price)}</button>${e.credit ? `<span class="mut small">${e.credit < e.price ? eur(e.credit) + ' ' : ''}dal conto</span>` : ''}`
-    : (S.cfg.doc.on ? cash(e, 'contanti', CASH, ' in contanti') + cash(e, 'carta', CARD, ' con carta') : cash(e, 'contanti', CASH, ''))
+    : cash(e, 'cash', CASH, '')
       + (S.purse[e.person] > 0 ? cash(e, 'credito', PURSE, ' con il conto crediti', Math.min(S.purse[e.person], e.price - e.paid)) : '')
       + (e.credit ? `<button class="back" data-a="enrol-pay" data-id="${e.id}" data-v="off" aria-label="${esc(e.who || 'Persona eliminata')}: rimetti ${eur(e.credit)} sul conto crediti" title="Rimetti sul conto crediti">già ${eur(e.credit)} dal conto <span aria-hidden="true">×</span></button>` : '');
   return `<button class="link back-to" id="acts-back" data-a="acts-back">‹ Attività sociali</button><div class="bar"><h2>${esc(a.name)}</h2>${R.canEnrol(a) ? `<button class="main" id="enrol-new" data-a="enrol" data-id="${a.id}">Nuova iscrizione</button>` : ''}</div>
@@ -534,10 +534,9 @@ const shopText = () => {
 };
 /** Credito usato nella vendita del Proshop: quello che c'è, fino al totale. */
 const tillUse = () => D.k === 'till' && D.credit && D.f.person ? Math.min(D.f.person.credit, shopSum()) : 0;
-/** Come paga nel Proshop: contanti o carta se serve lo scontrino, che lo deve riportare; il conto crediti solo per chi ne ha. */
-const tillPay = () => D.f.person?.credit > 0 || S.cfg.doc.on ? `<div class="how${D.f.person?.credit > 0 && S.cfg.doc.on ? ' three' : ''}" role="group" aria-label="Come paga">${S.cfg.doc.on ? howButtons('till-how', !D.credit) : `<button data-a="till-how" id="t-cash" data-v="" ${on(!D.credit)}>${CASH}<span>Contanti o carta</span></button>`}${D.f.person?.credit > 0 ? `<button data-a="till-how" id="t-credit" data-v="1" ${on(D.credit)}>${PURSE}<span>Conto crediti<small>Saldo ${eur(D.f.person.credit)}</small></span></button>` : ''}</div>` : '';
+/** Come paga nel Proshop chi ha del credito: in denaro o con il conto. */
+const tillPay = () => D.f.person?.credit > 0 ? `<div class="how" role="group" aria-label="Come paga"><button data-a="till-how" id="t-cash" data-v="" ${on(!D.credit)}>${CASH}<span>Pagamento</span></button><button data-a="till-how" id="t-credit" data-v="1" ${on(D.credit)}>${PURSE}<span>Conto crediti<small>Saldo ${eur(D.f.person.credit)}</small></span></button></div>` : '';
 // ---------- scontrini ----------
-const howButtons = (a, free = true) => [['contanti', CASH, 'Contanti'], ['carta', CARD, 'Carta']].map(([v, i, l]) => `<button data-a="${a}" id="how-${v}" data-v="${v}" ${on(free && (D.how ?? 'contanti') === v)}>${i}<span>${l}</span></button>`).join('');
 /** Pulsante di stampa, o numero dello scontrino già stampato, per una vendita o una ricarica. */
 const docCell = (k, x) => x.todo > 0 ? `<button data-a="print" data-k="${k}" data-id="${x.id}" data-n="${x.todo}" aria-label="Stampa lo scontrino di ${eur(x.todo)}">Stampa</button>` : x.doc ? (x.doc.st === 'emesso' ? R.docNo(x.doc) : 'Da controllare') : '';
 /** Per il posto i di una prenotazione, o per tutti insieme (i = 'all'): quanto resta da mettere su uno scontrino. */
@@ -567,7 +566,7 @@ function vDocSet() {
  <div class="row"><button data-a="doc-test" id="doc-test" ${d.ip ? '' : 'disabled'}>Prova il collegamento</button><span id="doc-res" class="mut" role="status"></span></div><p class="mut small" style="margin:10px 0 24px">La prova non stampa nulla. La prima volta il browser chiede il permesso di accedere alla rete locale: va accettato su ogni computer della segreteria, che deve essere nella stessa rete del registratore.</p>
  <h3>Reparti</h3><p class="mut">Il reparto decide l’aliquota IVA. Scrivi per ogni voce il numero del reparto programmato nel registratore: chiedilo a chi lo ha installato, le aliquote al commercialista.</p>
  <div class="set credit">${Object.entries(R.DEPS).map(([k, l]) => `<label>${l}<input type="number" min="1" max="99" step="1" inputmode="numeric" id="c-doc-dep-${k}" data-cfg="doc.dep.${k}" value="${d.dep[k] || ''}"></label>`).join('')}</div>
- <h3>Attivazione</h3><div class="set credit"><label>Stampa gli scontrini<select id="c-doc-on" data-cfg="doc.on">${opts(yes, d.on)}</select></label></div><p class="mut">${d.on && R.docMissing(d) ? `<span class="err">${R.docMissing(d)}</span> Le voci senza reparto non si possono stampare.` : d.on ? 'Attivo: per ogni pagamento si sceglie contanti o carta, e compare il pulsante per lo scontrino.' : R.docMissing(d) || 'Tutto pronto: scegli Sì per iniziare. Vale per gli incassi da quel momento in poi.'}</p>`;
+ <h3>Attivazione</h3><div class="set credit"><label>Stampa gli scontrini<select id="c-doc-on" data-cfg="doc.on">${opts(yes, d.on)}</select></label></div><p class="mut">${d.on && R.docMissing(d) ? `<span class="err">${R.docMissing(d)}</span> Le voci senza reparto non si possono stampare.` : d.on ? 'Attivo: accanto a ogni pagamento compare il pulsante per lo scontrino. Prima di stampare si sceglie contanti o carta, perché lo scontrino deve riportarlo.' : R.docMissing(d) || 'Tutto pronto: scegli Sì per iniziare. Vale per gli incassi da quel momento in poi.'}</p>`;
 }
 /** Il browser lascia parlare questa pagina solo con il registratore che era in Configurazione quando si è aperta. */
 const samePrinter = () => (document.documentElement.dataset.printer ?? '') === R.printerUrl(S.cfg.doc);
@@ -777,11 +776,11 @@ const CROSS = ico('<path d="M6 6l12 12M18 6 6 18"/>');
 const CASH = ico('<rect x="1.5" y="6" width="21" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M5.5 12h.01M18.5 12h.01"/>');
 const CARD = ico('<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20M6 15h4"/>');
 const PURSE = func('credit');
-/** Pulsanti per pagare un posto, o tutte le quote (i = 'all'): la banconota sempre, la carta a parte se si stampano gli scontrini, che la distinguono, il conto crediti solo se c'è credito, con quanto se ne può usare. */
+/** Pulsanti per pagare un posto, o tutte le quote (i = 'all'): la banconota sempre, il conto crediti solo se c'è credito, con quanto se ne può usare. */
 function vPay(b, i, who) {
   const all = i === 'all', seats = all ? b.pl.map((_, k) => k) : [i], q = shares(b), left = seats.reduce((s, k) => s + Math.max(0, q[k] - b.pl[k].paid), 0), use = R.creditUse(b, seats, S.purse).reduce((s, x) => s + x.n, 0);
-  const btn = (v, icon, n, t) => `<button data-a="pay" data-i="${i}" data-v="${v}" id="${v}-${i}" aria-label="${who}: paga ${eur(n)} ${t}" title="Paga ${eur(n)} ${t}">${icon}<span>${eur(n)}${all ? '<small>per tutti</small>' : ''}</span></button>`;
-  return (S.cfg.doc.on ? btn('cash', CASH, left, 'in contanti') + btn('card', CARD, left, 'con carta') : btn('cash', CASH, left, 'in contanti o con carta')) + (use ? btn('credit', PURSE, use, 'con il conto crediti') : '');
+  const btn = (v, icon, n, t) => `<button data-a="pay" data-i="${i}" data-v="${v}" id="${v}-${i}" aria-label="${who}: paga ${eur(n)}${t}" title="Paga ${eur(n)}${t}">${icon}<span>${eur(n)}${all ? '<small>per tutti</small>' : ''}</span></button>`;
+  return btn('cash', CASH, left, '') + (use ? btn('credit', PURSE, use, ' con il conto crediti') : '');
 }
 /** Luce della prenotazione: se è nel prezzo, se è pagata, e il pulsante per aggiungerla o toglierla. */
 function vLight(b) {
@@ -902,6 +901,7 @@ function vDlg() {
   <div class="row" style="margin-top:14px">${x ? '<button class="main" data-a="quick-use">Usa questa persona</button><button data-a="quick-save">Inserisci comunque</button>' : '<button class="main" data-a="quick-save">Salva e scegli</button>'}<button data-a="quick-back">Indietro</button></div>`;
   }
   if (D.k === 'paid') return `<h2 id="dt">${D.title}</h2><p class="tot" style="margin-top:14px">Incassati <b>${eur(D.n)}</b></p><div class="row"><button class="main" id="slip-go" data-a="print" data-k="${D.kind}" data-id="${D.id}" data-n="${D.n}">Stampa lo scontrino</button>${close}</div>`;
+  if (D.k === 'ask') return `<h2 id="dt">Come ha pagato ${eur(D.q.total)}?</h2><p style="margin:10px 0 14px">Lo scontrino deve riportarlo.</p><div class="how" role="group" aria-labelledby="dt">${[['contanti', CASH, 'Contanti'], ['carta', CARD, 'Carta']].map(([v, i, l]) => `<button data-a="print-ok" id="how-${v}" data-v="${v}">${i}<span>${l}</span></button>`).join('')}</div><div class="row"><button data-a="print-no">Indietro</button></div>`;
   if (D.k === 'slip') {
     const { r, st, f } = D;
     if (st === 'annullo') return `<h2 id="dt">È uscito il documento di annullo?</h2><p style="margin:10px 0 16px">Scontrino ${R.docNo(r)} da ${eur(r.total)}. Controlla la carta del registratore.</p><div class="row"><button class="main" data-a="slip-yes">Sì, è uscito</button><button data-a="slip-no">No, non è uscito</button></div>`;
@@ -926,7 +926,7 @@ function vDlg() {
   <div class="combo buyer"><label for="r-name">Persona</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="r-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="r-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="r-who" class="mut small">${topWho(f.person)}</p>
   <div class="cuts" role="group" aria-label="Importo della ricarica">${R.TOPUPS.map(n => `<button id="r-cut-${n}" data-a="cut" data-v="${n}" ${on(n === paid)}>${cutText(n)}</button>`).join('')}</div>
   <label class="other">Oppure scrivi l’importo €<input id="r-amount" type="number" min="0.01" max="10000" step="0.01" inputmode="decimal" autocomplete="off" value="${esc(D.amount)}"></label>
-  ${S.cfg.doc.on ? `<div class="how" role="group" aria-label="Come paga">${howButtons('top-how')}</div>` : ''}<p class="tot" id="r-sum" aria-live="polite">${topSum()}</p><p id="rerr" class="err" role="alert"></p>
+  <p class="tot" id="r-sum" aria-live="polite">${topSum()}</p><p id="rerr" class="err" role="alert"></p>
   <div class="row"><button class="main" id="r-ok" data-a="topup-ok" ${f.person && paid ? '' : 'disabled'}>${topText()}</button>${close}</div>`;
   }
   if (D.k === 'article') {
@@ -950,7 +950,7 @@ function vDlg() {
     const { act: a, f } = D, ok = f.person && !enrolNo() ? '' : 'disabled';
     return `<h2 id="dt">Nuova iscrizione</h2><p>${esc(a.name)}${a.start ? ', ' + actWhen(a) : ''}</p>
   <div class="combo buyer"><label for="e-name">Persona</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="e-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="e-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="e-who" class="mut small">${enrolWho()}</p>
-  <p class="tot"><b>${actFee(a.price)}</b></p><div id="e-credit">${enrolCredit()}</div>${a.price && S.cfg.doc.on ? `<div class="how" role="group" aria-label="Come paga">${howButtons('top-how')}</div>` : ''}<p id="eerr" class="err" role="alert"></p>
+  <p class="tot"><b>${actFee(a.price)}</b></p><div id="e-credit">${enrolCredit()}</div><p id="eerr" class="err" role="alert"></p>
   <div class="row">${a.price ? `<button class="main enrol-ok" id="e-pay" data-a="enrol-ok" data-v="1" ${ok}>Iscrivi e incassa ${eur(a.price)}</button><button class="enrol-ok" id="e-later" data-a="enrol-ok" data-v="" ${ok}>Iscrivi, paga dopo</button>` : `<button class="main enrol-ok" id="e-pay" data-a="enrol-ok" data-v="" ${ok}>Iscrivi</button>`}${close}</div>`;
   }
   if (D.k === 'edel') { const e = D.e; return `<h2 id="dt">Annullare l’iscrizione?</h2><p style="margin:10px 0 16px">${esc(e.who || 'Persona eliminata')}, ${esc(S.act.name)}.<br>${[e.credit && (e.person ? `${eur(e.credit)} tornano sul conto crediti.` : `${eur(e.credit)} di credito vanno persi, perché la persona è stata eliminata.`), e.paid > e.credit && `Vanno restituiti ${eur(e.paid - e.credit)}, che vengono tolti dagli incassi di oggi.`, e.paid > e.credit && e.doc && 'Va annullato anche lo scontrino, dalla pagina Scontrini.', !e.paid && 'Non c’è nulla da restituire.'].filter(Boolean).join(' ')}</p><div class="row"><button class="main" data-a="enrol-del-ok">Annulla l’iscrizione</button><button data-a="x">Tieni l’iscrizione</button></div>`; }
@@ -1152,7 +1152,7 @@ const ACT = {
   /** i = posto, o 'all'. v = cash, credit, oppure off per togliere il pagamento o rendere ciò che è di troppo. */
   async pay(e) {
     const old = cur(), all = e.i === 'all', cr = b => b.pl.reduce((s, p) => s + (p.cr ?? 0), 0);
-    const r = await post(at(old) + '/pay', { rev: old.rev, ...(all ? { all } : { i: +e.i, paid: e.v !== 'off' || old.pl[e.i].paid > shares(old)[e.i] }), credit: e.v === 'credit', how: e.v === 'card' ? 'carta' : 'contanti' }), n = cr(r.b) - cr(old);
+    const r = await post(at(old) + '/pay', { rev: old.rev, ...(all ? { all } : { i: +e.i, paid: e.v !== 'off' || old.pl[e.i].paid > shares(old)[e.i] }), credit: e.v === 'credit' }), n = cr(r.b) - cr(old);
     Object.assign(S.purse, r.purse); put(r.b); $(`#pay-${e.i}, #cash-${e.i}`)?.focus(); const d = D;
     if (n > 0) toast(`${eur(n)} pagati con il conto crediti.${due(r.b) ? ` Restano da pagare ${eur(due(r.b))}.` : ''}`);
     if (n < 0) toast(r.lost ? `${eur(r.lost)} di credito non tornano a nessuno: la persona è stata eliminata.` : `${eur(-n)} restituiti sul conto crediti.`);
@@ -1185,12 +1185,11 @@ const ACT = {
     toast(`${sum} sul conto di ${R.playerName(b, d.i)}.`);
   },
   async till() { const { articles } = await get('/api/articles'); if (U.tab !== 'shop' || D) return; D = { k: 'till', at: 'art', arts: articles, n: {}, list: [], sel: -1, f: { person: null, name: '', phone: '' } }; show(); if (matchMedia('(pointer:fine)').matches) $('#a-find')?.focus(); },
-  'till-how'(e) { D.credit = e.v === '1'; if (e.v.length > 1) D.how = e.v; show(); },
-  'top-how'(e) { D.how = e.v; show(); },
+  'till-how'(e) { D.credit = e.v === '1'; show(); },
   async 'till-ok'() {
     const d = D, f = d.f; $('#aerr').textContent = '';
     if (!f.person && f.name.trim()) { $('#aerr').textContent = 'Scegli la persona dall’elenco, oppure svuota la casella.'; $('#b-name').focus(); return; }
-    const q = { person: f.person?.id ?? null, items: d.arts.filter(a => d.n[a.id]).map(a => ({ id: a.id, q: d.n[a.id], price: a.price })), credit: tillUse(), how: D.how ?? 'contanti' }, sig = JSON.stringify(q);
+    const q = { person: f.person?.id ?? null, items: d.arts.filter(a => d.n[a.id]).map(a => ({ id: a.id, q: d.n[a.id], price: a.price })), credit: tillUse() }, sig = JSON.stringify(q);
     if (d.sig !== sig) { d.sig = sig; d.key = crypto.randomUUID(); } // riprovando la stessa vendita non se ne registra un'altra
     let r; try { r = await post('/api/sales', { ...q, key: d.key }); }
     catch (e) {
@@ -1207,14 +1206,19 @@ const ACT = {
     toast('Venduto: ' + [credit && `${eur(credit)} dal conto crediti`, total > credit && `incassati ${eur(total - credit)}, ${firm(company)}`].filter(Boolean).join(', ') + '.');
     await refresh(); if (!D) $('#till')?.focus();
   },
-  /** k = booking, sale o credit. Per una prenotazione i = posto, o 'all' per uno scontrino solo. */
-  async print(e) {
+  /** Prima di stampare chiede contanti o carta. k = booking, sale, enrol o credit. Per una prenotazione i = posto, o 'all' per uno scontrino solo. */
+  print(e) {
     if (!samePrinter()) throw new Error('L’indirizzo del registratore è cambiato: ricarica la pagina e riprova.');
     const b = e.k === 'booking' && !e.id ? cur() : null, xs = b ? docTodo(b, e.i === 'all' ? 'all' : +e.i) : [];
     const q = e.k === 'booking' ? { booking: b?.id ?? +e.id, seats: b ? xs.map(t => t.i) : [+e.i], total: b ? xs.reduce((s, t) => s + t.n, 0) : +e.n } : { [e.k]: +e.id, total: +e.n };
+    D = { k: 'ask', q, back: D }; show();
+  },
+  'print-no'() { D = D.back; if (D) show(); else hide(); },
+  async 'print-ok'(e) {
+    const { q, back } = D; D = back; if (D) show(); else hide();
     toast('Invio al registratore…');
     await P.check(S.cfg.doc);
-    let no; try { no = await deliver((await post('/api/receipts', q)).receipt, 'stampa'); } finally { await refresh().catch(() => {}); if (D?.k === 'det') show(); }
+    let no; try { no = await deliver((await post('/api/receipts', { ...q, how: e.v })).receipt, 'stampa'); } finally { await refresh().catch(() => {}); if (D?.k === 'det') show(); }
     if (!no) return;
     if (D?.k === 'paid') hide();
     toast(`Scontrino ${no} stampato.`);
@@ -1254,7 +1258,7 @@ const ACT = {
   },
   cut(e) { D.amount = String(e.v / 100); $('#r-amount').value = D.amount; showTop(); },
   async 'topup-ok'() {
-    const d = D, p = d.f.person, paid = topPaid(), q = { person: p.id, paid, bonus: R.creditBonus(S.cfg, catOf(p), paid), how: D.how ?? 'contanti' }, sig = JSON.stringify(q);
+    const d = D, p = d.f.person, paid = topPaid(), q = { person: p.id, paid, bonus: R.creditBonus(S.cfg, catOf(p), paid) }, sig = JSON.stringify(q);
     if (d.sig !== sig) { d.sig = sig; d.key = crypto.randomUUID(); } // riprovando la stessa ricarica non se ne registra un'altra
     let r; try { r = await post('/api/credits', { ...q, key: d.key }); }
     catch (e) {
@@ -1280,7 +1284,7 @@ const ACT = {
   /** v = 1 incassa subito, credit paga con il conto, vuoto si paga dopo. Dopo l'iscrizione si vede l'elenco degli iscritti. */
   async 'enrol-ok'(e) {
     const d = D, { act: a, f } = d, pay = !!e.v; $('#eerr').textContent = '';
-    let r; try { r = await post('/api/enrolments', { activity: a.id, person: f.person.id, price: a.price, pay, credit: e.v === 'credit', how: d.how ?? 'contanti' }); }
+    let r; try { r = await post('/api/enrolments', { activity: a.id, person: f.person.id, price: a.price, pay, credit: e.v === 'credit' }); }
     catch (x) {
       // Costo, iscrizioni o tessera cambiati nel frattempo: si mostrano quelli di adesso.
       if (x.status === 409) {
@@ -1296,10 +1300,10 @@ const ACT = {
     if (U.tab === 'acts') U.act = a.id;
     await refresh(); if (!D) $('#enrol-new')?.focus();
   },
-  /** v = contanti o carta per incassare, credito per il conto, off per segnare la quota come non pagata. */
+  /** v = cash per incassare, credito per il conto, off per segnare la quota come non pagata. */
   async 'enrol-pay'(e) {
-    const off = e.v === 'off', credit = e.v === 'credito', old = S.enrols.find(x => x.id === +e.id), { enrolment: x, lost } = await post(`/api/enrolments/${e.id}/pay`, { paid: !off, credit, how: e.v === 'carta' ? 'carta' : 'contanti' }), back = old.credit - lost, left = x.price - x.paid;
-    await refresh(); $(`#ep-${off ? 'contanti' : 'off'}-${e.id}`)?.focus();
+    const off = e.v === 'off', credit = e.v === 'credito', old = S.enrols.find(x => x.id === +e.id), { enrolment: x, lost } = await post(`/api/enrolments/${e.id}/pay`, { paid: !off, credit }), back = old.credit - lost, left = x.price - x.paid;
+    await refresh(); $(`#ep-${off ? 'cash' : 'off'}-${e.id}`)?.focus();
     toast(off ? 'Quota segnata come non pagata.' + (back ? ` ${eur(back)} tornati sul conto crediti.` : '') + (lost ? ` ${eur(lost)} di credito non tornano a nessuno: la persona è stata eliminata.` : '')
       : credit ? `${eur(x.credit - old.credit)} pagati con il conto crediti.${left ? ` Restano da pagare ${eur(left)}.` : ''}` : `Incassati ${eur(x.paid - old.paid)}.`);
   },

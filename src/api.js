@@ -136,12 +136,10 @@ async function companyOf(c, b, i) {
   const { person, cat } = R.payer(b, i);
   return (person ? R.catOn(await cardsOf(c, person), b.date) : cat) === 'socio' ? 'soci' : 'fiscale';
 }
-const readHow = v => pick(v ?? 'contanti', ['contanti', 'carta'], 'Modo di pagamento');
-/** art = parte di amount che riguarda gli articoli. how = contanti o carta. Senza, come per spostamenti e restituzioni, vale quello dell'ultimo pagamento del posto. */
-async function cashIn(c, me, b, i, amount, company, how, art = 0) {
-  const old = (await c.query('SELECT amount, method, company, fisc FROM payments WHERE booking_id = $1 AND player = $2 ORDER BY id DESC', [b.id, i])).rows;
-  const method = how ?? old.find(r => r.amount > 0)?.method ?? 'contanti';
-  const put = (n, fisc, art) => n && c.query('INSERT INTO payments (booking_id, player, amount, user_id, company, method, fisc, art) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [b.id, i, n, me.id, company, method, fisc, art]);
+/** art = parte di amount che riguarda gli articoli. */
+async function cashIn(c, me, b, i, amount, company, art = 0) {
+  const old = (await c.query('SELECT amount, company, fisc FROM payments WHERE booking_id = $1 AND player = $2', [b.id, i])).rows;
+  const put = (n, fisc, art) => n && c.query('INSERT INTO payments (booking_id, player, amount, user_id, company, fisc, art) VALUES ($1,$2,$3,$4,$5,$6,$7)', [b.id, i, n, me.id, company, fisc, art]);
   if (amount > 0) return put(amount, company === 'fiscale' && (await config(c)).doc.on, art);
   // Si restituisce prima ciò che voleva lo scontrino; il resto è di quando il registratore non c'era.
   const f = Math.min(-amount, Math.max(0, old.reduce((s, r) => s + (r.fisc && r.company === company ? r.amount : 0), 0)));
@@ -152,7 +150,7 @@ async function cashIn(c, me, b, i, amount, company, how, art = 0) {
  * gli articoli sono sempre dell'azienda fiscale. Ciò che è già in cassa si sposta solo se è di troppo per la sua azienda.
  * was = quanto era pagato prima. moved = è cambiato chi paga: la quota segue la sua categoria, altrimenti resta a chi l'aveva incassata.
  */
-async function settle(c, me, b, i, was, moved = false, how) {
+async function settle(c, me, b, i, was, moved = false) {
   const p = b.pl[i], to = await companyOf(c, b, i), cash = p.paid - (p.cr ?? 0), art = R.artPaid(b, i), court = p.paid - art;
   const has = { soci: 0, fiscale: 0 };
   let hadArt = 0; // quanto dell'incassato era per gli articoli
@@ -164,7 +162,7 @@ async function settle(c, me, b, i, was, moved = false, how) {
   // Di un socio all'azienda fiscale restano solo gli articoli. Per gli altri conta cosa copre il nuovo denaro, o quali articoli non sono più pagati.
   const diff = now.fiscale - has.fiscale, forArts = to === 'soci' ? now.fiscale - hadArt
     : diff > 0 ? Math.min(diff, Math.max(0, art - R.artPaid(b, i, was))) : Math.max(diff, Math.min(0, art - hadArt));
-  for (const k of ['soci', 'fiscale']) if (now[k] !== has[k]) await cashIn(c, me, b, i, now[k] - has[k], k, how, k === 'fiscale' ? forArts : 0);
+  for (const k of ['soci', 'fiscale']) if (now[k] !== has[k]) await cashIn(c, me, b, i, now[k] - has[k], k, k === 'fiscale' ? forArts : 0);
 }
 /** Se cambia chi paga un posto già pagato, la quota passa all'azienda giusta: il totale della cassa resta uguale. */
 async function moveCash(c, me, old, b) {
@@ -530,7 +528,7 @@ async function lockEnrol(c, id) {
  * Incassa ciò che manca. In denaro, come le ricariche: azienda dei soci se chi paga è socio oggi, altrimenti fiscale.
  * Con il credito si paga fin dove basta: il resto rimane da pagare.
  */
-async function payEnrol(c, me, e, how, credit) {
+async function payEnrol(c, me, e, credit) {
   const left = e.price - e.paid;
   if (credit) {
     const n = e.person ? Math.min(left, (await lockPurse(c, [e.person]))[e.person] ?? 0) : 0;
@@ -538,20 +536,20 @@ async function payEnrol(c, me, e, how, credit) {
     return moveCredit(c, me, e.person, -n, { enrol: e.id });
   }
   const company = R.catOn(await cardsOf(c, e.person), R.today()) === 'socio' ? 'soci' : 'fiscale';
-  await c.query('INSERT INTO payments (enrolment_id, amount, user_id, company, method, fisc) VALUES ($1,$2,$3,$4,$5,$6)', [e.id, left, me.id, company, how, company === 'fiscale' && (await config(c)).doc.on]);
+  await c.query('INSERT INTO payments (enrolment_id, amount, user_id, company, fisc) VALUES ($1,$2,$3,$4,$5)', [e.id, left, me.id, company, company === 'fiscale' && (await config(c)).doc.on]);
 }
-/** Restituisce tutto: il credito sul conto, il denaro dall'azienda che l'aveva incassato e nello stesso modo. Dice quanto credito va perso perché la persona è stata eliminata. */
+/** Restituisce tutto: il credito sul conto, il denaro dall'azienda che l'aveva incassato. Dice quanto credito va perso perché la persona è stata eliminata. */
 async function refundEnrol(c, me, e) {
   if (e.credit) await moveCredit(c, me, e.person, e.credit, { enrol: e.id });
-  await c.query(`INSERT INTO payments (enrolment_id, amount, user_id, company, method, fisc)
-    SELECT enrolment_id, -sum(amount), $2, company, method, fisc FROM payments WHERE enrolment_id = $1 GROUP BY enrolment_id, company, method, fisc HAVING sum(amount) <> 0`, [e.id, me.id]);
+  await c.query(`INSERT INTO payments (enrolment_id, amount, user_id, company, fisc)
+    SELECT enrolment_id, -sum(amount), $2, company, fisc FROM payments WHERE enrolment_id = $1 GROUP BY enrolment_id, company, fisc HAVING sum(amount) <> 0`, [e.id, me.id]);
   return e.person ? 0 : e.credit;
 }
 const enrolNow = async (c, id) => (await c.query(`SELECT ${ENROL} FROM enrolments e WHERE e.id = $1`, [id])).rows[0];
 
 // ---------- vendite del Proshop ----------
 const SALE = `s.id, s.person_id AS person, s.items, s.total, s.company, s.st, s.at, (SELECT coalesce(-sum(amount), 0) FROM credit_moves k WHERE k.sale_id = s.id) AS credit, ${DOC('sale_id', 's.id')}`;
-const paySale = (c, me, s, amount, how, fisc) => amount && c.query('INSERT INTO payments (sale_id, amount, user_id, company, method, fisc) VALUES ($1,$2,$3,$4,$5,$6)', [s.id, amount, me.id, s.company, how, fisc]);
+const paySale = (c, me, s, amount, fisc) => amount && c.query('INSERT INTO payments (sale_id, amount, user_id, company, fisc) VALUES ($1,$2,$3,$4,$5)', [s.id, amount, me.id, s.company, fisc]);
 const logSale = (c, me, action, s) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { sale: s.id, person: s.person }]);
 
 // ---------- conto crediti ----------
@@ -723,7 +721,7 @@ export const routes = {
     return { b: now, moved, op };
   })],
   'POST /api/bookings/:id/pay': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
-    const b = await lockBooking(c, +id, q.rev), qs = R.shares(b), pl = structuredClone(b.pl), how = readHow(q.how);
+    const b = await lockBooking(c, +id, q.rev), qs = R.shares(b), pl = structuredClone(b.pl);
     const which = q.all ? pl.map((_, i) => i).filter(i => pl[i].paid < qs[i]) : [int(q.i, 0, pl.length - 1, 'Giocatore')];
     // Con il credito si paga fin dove basta: il resto rimane da pagare.
     if (q.credit === true) {
@@ -743,7 +741,7 @@ export const routes = {
       // Ciò che era stato pagato con il credito torna per primo, sul conto e mai in contanti.
       const cr = Math.min(pl[i].cr ?? 0, -diff);
       if (cr > 0) { lost += await creditBack(c, me, b, i, cr); pl[i].cr -= cr; if (!pl[i].cr) delete pl[i].cr; }
-      if (diff > 0 || -diff > cr) await settle(c, me, { ...b, pl }, i, was, false, diff > 0 ? how : undefined);
+      if (diff > 0 || -diff > cr) await settle(c, me, { ...b, pl }, i, was);
     }
     return { b: await change(c, randomUUID(), me, 'pagamento', b, { pl }), lost, purse: await purseOf(c, payers(b, pl.map((_, i) => i))) };
   })],
@@ -1106,7 +1104,6 @@ export const routes = {
   })],
   // pay = si paga subito, in denaro o con il credito (credit). Altrimenti la quota resta da pagare.
   'POST /api/enrolments': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
-    const how = readHow(q.how);
     // La persona resta bloccata fino alla fine: due invii insieme non la iscrivono due volte.
     const p = (await c.query('SELECT id, surname, name FROM people WHERE id = $1 FOR UPDATE', [int(q.person, 1, 2 ** 31 - 1, 'Persona')])).rows[0];
     if (!p) throw new Fail(409, 'La persona scelta non è più in anagrafica.');
@@ -1118,14 +1115,14 @@ export const routes = {
     // Chi ha visto un altro costo deve ricontrollare prima di incassare.
     if (q.price !== a.price) throw new Fail(409, 'Il costo di questa attività è appena cambiato: ricontrolla e riprova.');
     const e = (await c.query('INSERT INTO enrolments (activity_id, person_id, price, user_id) VALUES ($1,$2,$3,$4) RETURNING id, activity_id AS activity, person_id AS person, price', [a.id, p.id, a.price, me.id])).rows[0];
-    if (q.pay === true && e.price) await payEnrol(c, me, { ...e, paid: 0 }, how, q.credit === true);
+    if (q.pay === true && e.price) await payEnrol(c, me, { ...e, paid: 0 }, q.credit === true);
     await logEnrol(c, me, 'iscrizione', e);
     return { enrolment: await enrolNow(c, e.id) };
   })],
   'POST /api/enrolments/:id/pay': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
-    const e = await lockEnrol(c, id), how = readHow(q.how), yes = q.paid === true;
+    const e = await lockEnrol(c, id), yes = q.paid === true;
     if (yes ? e.paid >= e.price : !e.paid) return { enrolment: e, lost: 0 };
-    const lost = yes ? (await payEnrol(c, me, e, how, q.credit === true), 0) : await refundEnrol(c, me, e);
+    const lost = yes ? (await payEnrol(c, me, e, q.credit === true), 0) : await refundEnrol(c, me, e);
     await logEnrol(c, me, !yes ? 'iscrizione non pagata' : q.credit === true ? 'iscrizione pagata con il conto crediti' : 'iscrizione pagata', e);
     return { enrolment: await enrolNow(c, e.id), lost };
   })],
@@ -1148,7 +1145,7 @@ export const routes = {
     if (!isKey(q.key)) throw bad('Vendita non valida.');
     const done = (await c.query(`SELECT ${SALE} FROM sales s WHERE key = $1`, [q.key])).rows[0];
     if (done) return { sale: done }; // già registrata: la risposta si era persa per strada
-    const who = await booker(c, { type: 'gioco', person: q.person }), items = [], how = readHow(q.how), fisc = (await config(c)).doc.on;
+    const who = await booker(c, { type: 'gioco', person: q.person }), items = [], fisc = (await config(c)).doc.on;
     await addItems(c, q.items, items);
     const total = int(R.artSum({ art: items }), 1, 1e8, 'Totale');
     // La vendita non si può annullare: si usa solo la parte di credito che chi vende ha visto. Il resto si incassa subito.
@@ -1158,7 +1155,7 @@ export const routes = {
     const company = 'fiscale'; // gli articoli sono sempre di quella fiscale, anche se compra un socio
     const sale = (await c.query(`INSERT INTO sales AS s (key, person_id, items, total, company, user_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${SALE}`, [q.key, who?.id ?? null, JSON.stringify(items), total, company, me.id])).rows[0];
     if (use) await moveCredit(c, me, who.id, -use, { sale: sale.id });
-    await paySale(c, me, sale, total - use, how, fisc);
+    await paySale(c, me, sale, total - use, fisc);
     await logSale(c, me, 'vendita Proshop', sale);
     return { sale: { ...sale, credit: use, todo: fisc ? total - use : 0 } };
   })],
@@ -1182,11 +1179,12 @@ export const routes = {
   }],
   // Riserva lo scontrino prima di mandarlo al registratore: due postazioni insieme non possono stamparlo due volte.
   'POST /api/receipts': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
-    const cfg = await config(c), id = v => int(v, 1, 2 ** 31 - 1, 'Codice');
+    // La forma di pagamento serve solo qui: per legge lo scontrino deve riportare quella giusta. Vale per tutto il documento.
+    const cfg = await config(c), id = v => int(v, 1, 2 ** 31 - 1, 'Codice'), how = pick(q.how, ['contanti', 'carta'], 'Forma di pagamento');
     if (!cfg.doc.on) throw new Fail(409, 'Il registratore non è attivo: si attiva in Configurazione, Scontrini.');
     const col = q.booking != null ? 'booking_id' : q.sale != null ? 'sale_id' : q.enrol != null ? 'enrolment_id' : 'credit_id', ref = id(q.booking ?? q.sale ?? q.enrol ?? q.credit), b = q.booking != null ? await lockBooking(c, ref) : null;
     const seats = b ? (Array.isArray(q.seats) ? q.seats : []).map(i => int(i, 0, b.pl.length - 1, 'Giocatore')) : [];
-    const rows = (await c.query(`SELECT id, player, amount, method FROM payments WHERE ${col} = $1 AND ($2::int[] IS NULL OR player = ANY ($2)) AND ${TODO} ORDER BY id FOR UPDATE`, [ref, b ? seats : null])).rows;
+    const rows = (await c.query(`SELECT id, player, amount FROM payments WHERE ${col} = $1 AND ($2::int[] IS NULL OR player = ANY ($2)) AND ${TODO} ORDER BY id FOR UPDATE`, [ref, b ? seats : null])).rows;
     const sums = new Map(); for (const r of rows) sums.set(r.player, (sums.get(r.player) ?? 0) + r.amount);
     for (const [i, n] of sums) if (n <= 0) sums.delete(i);
     const mine = rows.filter(r => sums.has(r.player)), total = [...sums.values()].reduce((s, n) => s + n, 0);
@@ -1205,7 +1203,7 @@ export const routes = {
     // Una voce aggiunta dopo aver attivato il registratore non ha ancora il reparto.
     const none = lines.find(l => !l.rep);
     if (none) throw new Fail(409, `Manca il reparto per “${R.DEPS[none.k]}”: lo scrive il gestore in Configurazione, Scontrini.`);
-    const card = Math.max(0, Math.min(total, mine.reduce((s, r) => s + (r.method === 'carta' ? r.amount : 0), 0)));
+    const card = how === 'carta' ? total : 0;
     const receipt = (await c.query(`INSERT INTO receipts AS r (${col}, lines, total, card, serial, user_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${RECEIPT}`, [ref, JSON.stringify(lines), total, card, cfg.doc.serial, me.id])).rows[0];
     await c.query('UPDATE payments SET receipt_id = $1 WHERE id = ANY ($2)', [receipt.id, mine.map(r => r.id)]);
     await logDoc(c, me, 'scontrino inviato', receipt);
@@ -1251,7 +1249,7 @@ export const routes = {
   }],
   'POST /api/credits': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     if (!isKey(q.key)) throw bad('Ricarica non valida.');
-    const paid = int(q.paid, 1, 1e6, 'Importo'), how = readHow(q.how);
+    const paid = int(q.paid, 1, 1e6, 'Importo');
     // La persona resta bloccata fino alla fine: due invii uguali insieme sono una ricarica sola.
     const p = (await c.query('SELECT id FROM people WHERE id = $1 FOR UPDATE', [int(q.person, 1, 2 ** 31 - 1, 'Persona')])).rows[0];
     if (!p) throw new Fail(409, 'La persona scelta non è più in anagrafica.');
@@ -1265,7 +1263,7 @@ export const routes = {
     const credit = (await c.query(`INSERT INTO credit_moves AS k (key, person_id, kind, amount, paid, bonus, pct, company, user_id) VALUES ($1,$2,'ricarica',$3,$4,$5,$6,$7,$8) RETURNING ${CREDIT}`,
       [q.key, p.id, paid + bonus, paid, bonus, R.creditPct(cfg, cat), cat === 'socio' ? 'soci' : 'fiscale', me.id])).rows[0];
     const fisc = credit.company === 'fiscale' && cfg.doc.on;
-    await c.query('INSERT INTO payments (credit_id, amount, user_id, company, method, fisc) VALUES ($1,$2,$3,$4,$5,$6)', [credit.id, paid, me.id, credit.company, how, fisc]);
+    await c.query('INSERT INTO payments (credit_id, amount, user_id, company, fisc) VALUES ($1,$2,$3,$4,$5)', [credit.id, paid, me.id, credit.company, fisc]);
     await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'ricarica del conto', { credit: credit.id, person: p.id }]);
     return { credit: { ...credit, todo: fisc ? paid : 0 }, balance: await balance() };
   })],
