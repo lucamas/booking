@@ -201,8 +201,8 @@ dialog h3+.chips{margin:8px 0 14px}.kinds{margin:14px 0 16px}.kinds button{flex:
 .cuts small{display:block;font-size:14px;font-weight:600;color:light-dark(#2b7539,#8fdc9f)}[aria-pressed=true]>small{color:var(--ball)!important}
 .cuts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:16px 0 12px}.cuts button{font-size:20px;line-height:1.2;padding:8px 4px;min-height:60px}.cuts button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 .other{margin-bottom:14px}.set.credit{grid-template-columns:repeat(auto-fit,minmax(200px,260px));margin-bottom:16px}
-#r-who,#s-who,#u-who{margin-top:4px}.kind{justify-content:space-between;margin-top:12px;min-height:44px}
-#rerr:not(:empty),#perr:not(:empty),#serr:not(:empty),#terr:not(:empty){margin-bottom:14px}
+#r-who,#j-who,#s-who,#u-who{margin-top:4px}.kind{justify-content:space-between;margin-top:12px;min-height:44px}
+#rerr:not(:empty),#jerr:not(:empty),#perr:not(:empty),#serr:not(:empty),#terr:not(:empty){margin-bottom:14px}
 button.link{border:0;background:none;padding:0 4px;min-height:32px;color:var(--act);text-decoration:underline;font-size:inherit}
 .users .link{min-height:30px;padding:0;text-align:left}@media(pointer:coarse){.users .link{min-height:40px}}
 .temp{font-size:26px;font-weight:700;letter-spacing:.04em;user-select:all}

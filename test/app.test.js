@@ -851,6 +851,25 @@ test('conto crediti: paga quote e Proshop fin dove basta, senza contare due volt
   assert.equal((await go('/pay', { i: 0, paid: false })).lost, R.shares(b)[0]); assert.equal(b.pl[0].paid, 0);
 });
 
+test('conto crediti: la rettifica del gestore cambia il saldo ma non incassi, bilancio e credito speso', async () => {
+  const t = R.today(), day = async () => { const s = await state(t, t); return [s.cash[t], s.used[t], s.docs.todo, (await desk('/api/balance?date=' + t)).rows]; }, z = await day();
+  const { person: p } = await desk('/api/people', { phone: '333 000 0000', surname: 'Rettifica', name: 'Uno' }), saldo = async () => (await desk('/api/people/' + p.id)).person.credit;
+  const fix = (o, who = boss) => who('/api/credits/adjust', { key: crypto.randomUUID(), person: p.id, amount: 2500, note: 'Premio torneo', ...o });
+  for (const who of [desk, anna]) assert.equal((await fix({}, who)).status, 403);
+  for (const o of [{ amount: 0 }, { amount: 1.5 }, { amount: 1e6 + 1 }, { amount: -1e6 - 1 }, { amount: '5' }, { note: '' }, { note: '  ' }, { note: undefined }, { note: 'x'.repeat(101) }, { key: 'x' }, { person: null }]) assert.equal((await fix(o)).status, 400, JSON.stringify(o));
+  assert.equal((await fix({ person: 999999 })).status, 409);
+  assert.equal((await fix({ amount: -1 })).status, 409, 'il saldo non va sotto zero'); assert.equal(await saldo(), 0);
+  // Lo stesso invio ripetuto è una rettifica sola.
+  const key = crypto.randomUUID(), same = await Promise.all([1, 2, 3].map(() => fix({ key })));
+  assert.deepEqual(same.map(r => [r.status, r.balance, r.credit.id]), Array(3).fill([200, 2500, same[0].credit.id]));
+  // Due insieme non possono togliere lo stesso credito.
+  assert.deepEqual((await Promise.all([1, 2].map(() => fix({ amount: -2000, note: 'Errore' })))).map(r => r.status).sort(), [200, 409]); assert.equal(await saldo(), 500);
+  assert.deepEqual((await desk('/api/credits/search', { q: 'rettifica uno' })).credits.map(k => [k.kind, k.amount, k.note, k.balance, k.todo ?? 0]), [['rettifica', -2000, 'Errore', 500, 0], ['rettifica', 2500, 'Premio torneo', 2500, 0]]);
+  assert.deepEqual(await day(), z);
+  // Altre prove rifanno gli aggiornamenti precedenti, che non conoscono le rettifiche.
+  await pool.query("DELETE FROM credit_moves WHERE kind = 'rettifica'");
+});
+
 test('incassi: gli articoli di una prenotazione sono sempre dell’azienda fiscale', async () => {
   const t = R.today(), d = R.add(D, 47), firms = async () => { const c = (await state(t, t)).cash[t] ?? {}; return [c.fiscale ?? 0, c.soci ?? 0]; };
   let z = await firms(); const delta = async () => { const n = await firms(), x = [n[0] - z[0], n[1] - z[1]]; z = n; return x; };

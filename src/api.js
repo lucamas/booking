@@ -553,7 +553,7 @@ const paySale = (c, me, s, amount, fisc) => amount && c.query('INSERT INTO payme
 const logSale = (c, me, action, s) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { sale: s.id, person: s.person }]);
 
 // ---------- conto crediti ----------
-const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.company, k.at, k.booking_id AS booking, k.sale_id AS sale, k.enrolment_id AS enrol, k.rate_id AS rate, ${DOC('credit_id', 'k.id')}`;
+const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.note, k.company, k.at, k.booking_id AS booking, k.sale_id AS sale, k.enrolment_id AS enrol, k.rate_id AS rate, ${DOC('credit_id', 'k.id')}`;
 /** Saldo delle persone indicate, che restano bloccate fino alla fine: due pagamenti insieme non possono spendere lo stesso credito. */
 async function lockPurse(c, ids) {
   await c.query('SELECT id FROM people WHERE id = ANY ($1) ORDER BY id FOR UPDATE', [ids]);
@@ -621,7 +621,7 @@ export const routes = {
         WHERE st = 'ok' AND (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to]),
       pool.query('SELECT person_id AS id, sum(amount) AS sum FROM credit_moves WHERE person_id IS NOT NULL GROUP BY 1 HAVING sum(amount) > 0'),
       pool.query(`SELECT (at AT TIME ZONE '${R.TZ}')::date AS date, -sum(amount) AS sum FROM credit_moves
-        WHERE kind <> 'ricarica' AND (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to]),
+        WHERE kind IN ('uso','storno') AND (at AT TIME ZONE '${R.TZ}')::date BETWEEN $1 AND $2 GROUP BY 1`, [from, to]),
       pool.query(`SELECT ${COACH} FROM coaches ORDER BY lower(surname), lower(name)`),
       pool.query(`SELECT booking_id AS b, player AS i, sum(amount) AS n FROM payments WHERE ${TODO} GROUP BY 1, 2, sale_id, credit_id, enrolment_id HAVING sum(amount) <> 0`),
       pool.query(`SELECT r.id, r.booking_id AS b, r.st, r.z, r.n, r.total, r.lines FROM receipts r LEFT JOIN bookings k ON k.id = r.booking_id
@@ -1266,6 +1266,20 @@ export const routes = {
     await c.query('INSERT INTO payments (credit_id, amount, user_id, company, fisc) VALUES ($1,$2,$3,$4,$5)', [credit.id, paid, me.id, credit.company, fisc]);
     await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'ricarica del conto', { credit: credit.id, person: p.id }]);
     return { credit: { ...credit, todo: fisc ? paid : 0 }, balance: await balance() };
+  })],
+  // Rettifica a mano: aggiunge (amount positivo) o toglie credito senza denaro. Non passa da payments, quindi resta fuori da incassi, bilancio e scontrini.
+  'POST /api/credits/adjust': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    if (!isKey(q.key)) throw bad('Rettifica non valida.');
+    const amount = int(q.amount, -1e6, 1e6, 'Importo'), note = text(q.note, 100, 'Scrivi una descrizione.'), person = int(q.person, 1, 2 ** 31 - 1, 'Persona');
+    if (!amount) throw bad('Importo non valido.');
+    const had = (await lockPurse(c, [person]))[person] ?? 0;
+    if (!(await c.query('SELECT 1 FROM people WHERE id = $1', [person])).rows[0]) throw new Fail(409, 'La persona scelta non è più in anagrafica.');
+    const done = (await c.query(`SELECT ${CREDIT} FROM credit_moves k WHERE key = $1`, [q.key])).rows[0];
+    if (done) return { credit: done, balance: had }; // già registrata: la risposta si era persa per strada
+    if (had + amount < 0) throw new Fail(409, 'Sul conto non c’è abbastanza credito da togliere: ricontrolla e riprova.');
+    const credit = (await c.query(`INSERT INTO credit_moves AS k (key, person_id, kind, amount, note, user_id) VALUES ($1,$2,'rettifica',$3,$4,$5) RETURNING ${CREDIT}`, [q.key, person, amount, note, me.id])).rows[0];
+    await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'rettifica del conto', { credit: credit.id, person, amount }]);
+    return { credit, balance: had + amount };
   })],
 
   // --- tessere: i tipi li decide il gestore, le vende anche la segreteria ---
