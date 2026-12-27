@@ -1454,3 +1454,20 @@ test('descrizione dei campi: la vede il giocatore, e con le luci comprese il pre
   assert.equal((await move(b, 'p3')).price, b.price);
   await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [d]);
 });
+
+test('conto crediti del giocatore: vede solo il suo saldo e i suoi movimenti, senza gli appunti del gestore', async () => {
+  const add = async n => (await desk('/api/people', { phone: '333 000 0001', surname: 'Credito', name: n })).person, [p, o] = [await add('Uno'), await add('Due')];
+  const r = await desk('/api/users', { login: 'credito1', name: 'Credito', role: 'giocatore', person: p.id }), me = await enter('credito1', r.temp, 'password-credito');
+  assert.equal((await me('/api/play')).purse, null); assert.deepEqual((await me('/api/play/credit')).moves, []);
+  const fix = (person, amount, note) => boss('/api/credits/adjust', { key: crypto.randomUUID(), person, amount, note });
+  await fix(o.id, 9900, 'di un altro'); await fix(p.id, 2500, 'appunto riservato'); await fix(p.id, -2500, 'appunto riservato');
+  assert.equal((await me('/api/play')).purse, 0, 'speso tutto: il conto resta visibile');
+  const res = await me('/api/play/credit');
+  assert.deepEqual(res.moves.map(k => [k.kind, k.amount, k.balance]), [['rettifica', -2500, 0], ['rettifica', 2500, 2500]]);
+  assert.ok(!/riservato|note|company/.test(JSON.stringify(res)));
+  assert.equal((await desk('/api/play/credit')).status, 403);
+  // Un accesso senza scheda in anagrafica non ha un conto.
+  const u = await desk('/api/users', { login: 'credito2', name: 'Senza', role: 'giocatore' }), none = await enter('credito2', u.temp, 'password-credito');
+  assert.equal((await none('/api/play')).purse, null); assert.deepEqual((await none('/api/play/credit')).moves, []);
+  await pool.query("DELETE FROM credit_moves WHERE kind = 'rettifica'");
+});

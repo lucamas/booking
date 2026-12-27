@@ -80,6 +80,8 @@ main .cal{flex:0 1 auto;min-height:420px;max-height:none}
 .hours{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;margin:8px 0 20px}
 .hours button{padding:8px;line-height:1.25}.hours b{font-size:20px;display:block}.hours span{font-weight:400;font-size:14px;color:var(--mut)}
 aside{background:var(--pan);border-radius:12px;padding:18px;align-self:start}
+.ptar{background:linear-gradient(var(--c),var(--c)) top/100% 6px no-repeat var(--bg);border-radius:10px;padding:18px 14px 12px;overflow:hidden}.ptar h3{margin:0}.ptar table{width:100%;border-collapse:collapse;margin:8px 0;font-variant-numeric:tabular-nums}.ptar :is(th,td){border:0;background:none;height:auto;padding:8px 0;text-align:right;font-weight:400;vertical-align:top}.ptar :is(th,td):first-child{text-align:left}.ptar tbody tr{border-top:1px solid var(--line)}.ptar td b{font-size:18px}.ptar small{display:block;color:var(--mut);font-size:13px}
+.pmoves{list-style:none;margin:12px 0 16px;padding:0}.pmoves li{padding:10px 0;border-top:1px solid var(--line)}.pmoves li>:last-child{text-align:right}.pmoves .in{color:light-dark(#2b7539,#8fdc9f)}
 .mine{border-top:1px solid var(--line);padding:12px 0}.mine button{margin-top:8px}
 /* riepilogo */
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin:0 0 24px}
@@ -145,7 +147,7 @@ dialog:has(.cash){width:min(600px,calc(100vw - 24px))}
 #toast{position:fixed;inset:auto auto 20px 50%;margin:0;border:0;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;display:flex;gap:14px;align-items:center;width:max-content;max-width:calc(100vw - 24px);z-index:9}
 #toast[hidden]{display:none}#toast button{background:none;border-color:currentColor}
 footer{padding:0 max(16px,2.5vw) 32px;font-size:14px;color:var(--mut)}footer .row{justify-content:space-between}
-@media(max-width:860px){.play{grid-template-columns:minmax(0,1fr)}}
+.toside{display:none}@media(max-width:860px){.play{grid-template-columns:minmax(0,1fr)}.toside{display:block;margin:-2px -4px 14px}}
 @media(max-width:600px){.sports{grid-template-columns:repeat(2,minmax(0,1fr))}.sports button{flex-direction:row;padding:10px 12px;font-size:16px;text-align:left}.sports svg{height:60px}.bar h2{width:100%}.bar .end{flex-basis:100%}.bar .find{flex:1}header .sw{width:100%}.sw button{flex:1}.pl{grid-template-columns:1fr;margin-bottom:14px}.acts button{font-size:14px}th,td{font-size:14px;padding-inline:4px}}
 
 /* accesso e intestazione */

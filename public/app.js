@@ -598,7 +598,7 @@ function vCreditSet() {
 }
 /** Che cos'è un movimento: ricarica, rettifica, pagamento o restituzione, e per che cosa. */
 const moveText = k => k.kind === 'ricarica' ? `Ricarica<br><span class="mut small">${eur(k.paid)} pagati${k.bonus ? ` + ${eur(k.bonus)} di sconto (${pctText(k.pct)})` : ''}</span>`
-  : k.kind === 'rettifica' ? `Rettifica<br><span class="mut small">${esc(k.note)}</span>`
+  : k.kind === 'rettifica' ? `Rettifica<br><span class="mut small">${k.note ? esc(k.note) : 'Fatta dal circolo'}</span>`
   : `${k.kind === 'uso' ? 'Pagamento' : 'Restituzione'}<br><span class="mut small">${k.enrol ? 'Iscrizione: ' + esc(k.activity) : k.rate ? 'Corso: ' + esc(k.course) : k.sale ? 'Proshop' : `${cn(k.court)}, ${itD(k.date)} ore ${hm(k.start)}`}</span>`;
 function vCredits() {
   const { credits: xs, creditTotal: n } = S, q = U.credit.trim(), slips = xs.some(k => k.todo || k.doc);
@@ -612,7 +612,7 @@ const topPaid = () => { const n = Math.round(+D.amount * 100); return n >= 1 && 
 const topWho = p => p ? '' : 'Se non c’è, aggiungila con il +.';
 /** Il conto come una carta: di chi è, categoria e saldo, sopra le linee di un campo. acts = pulsanti. */
 const wallet = (p, acts = '') => `<div class="wallet${p ? '' : ' off'}"><svg class="lines" viewBox="112 8 200 154" preserveAspectRatio="xMinYMid slice" aria-hidden="true"><path d="M120 18H306V152H120ZM120 40H306M120 130H306M168 40V130M168 85H258M258 40V130M213 6V164"/></svg>
- <div class="top"><span>Conto crediti</span>${p ? `<span class="cat${p.card ? ' soc' : ''}">${p.card ? 'Socio' : 'Frequentatore'}</span>` : ''}</div>
+ <div class="top"><span>Conto crediti</span>${p && 'card' in p ? `<span class="cat${p.card ? ' soc' : ''}">${p.card ? 'Socio' : 'Frequentatore'}</span>` : ''}</div>
  <div class="bal"><small>Saldo</small><b>${p ? eur(p.credit) : '- €'}</b></div>
  <div class="bot"><span>${p ? esc(p.surname + ' ' + p.name) : 'Scegli la persona'}</span>${acts && `<div class="row">${acts}</div>`}</div></div>`;
 /** Un taglio, con sotto lo sconto che spetta alla persona scelta. */
@@ -778,6 +778,16 @@ function playRate({ court, sport, date, t, np }, dur) {
   const C = S.cfg, cat = R.catOn(S.mycards, date), lit = R.light(C, court, sport, t, dur), fee = at => R.fee(C, sport, cat, at, dur, np);
   return `Tariffa ${t >= C.sera && fee(t) !== fee(0) ? 'serale ' : ''}${cat}${lit ? `, con ${eur(lit)} in più per le luci` : R.about(C, court).luci === 'si' ? ', luci comprese' : ''}`;
 }
+/** Tariffe dello sport scelto, nella categoria che il giocatore ha quel giorno, per la durata base. */
+function vPrices() {
+  const C = S.cfg, sport = U.sport, sp = C.sp[sport], cat = R.catOn(S.mycards, U.pday), { open, close } = R.hours(C, U.pday), nps = SPORTS[sport].pl;
+  const fee = (at, np) => R.fee(C, sport, cat, at, sp.dur, np), split2 = C.sera > open && C.sera < close && nps.some(n => fee(0, n) !== fee(C.sera, n));
+  const rows = split2 ? [['Prima delle ' + hm(C.sera), 0], ['Dalle ' + hm(C.sera), C.sera]] : [['Tutto il giorno', open]];
+  const cs = COURTS.filter(c => c.sp.includes(sport)), free = cs.filter(c => R.about(C, c.id).luci === 'si'), cost = Math.round(sp.l * 100);
+  const lights = free.length === cs.length ? 'Luci comprese.' : cost && C.luci < close ? `Luci: ${eur(cost)} in più se si gioca dopo le ${hm(C.luci)}${free.length ? `, comprese su ${free.map(c => cn(c.id)).join(', ')}` : ''}.` : '';
+  return `<div class="ptar" style="--c:var(--${sport})"><h3>Tariffe ${SPORTS[sport].n.toLowerCase()}</h3><p class="mut small">Tariffa ${cat}, ${sp.dur} minuti</p>
+ <table>${nps[1] ? `<thead><tr><td></td>${formats(sport).map(([, l]) => `<th scope="col">${l}</th>`).join('')}</tr></thead>` : ''}<tbody>${rows.map(([l, at]) => `<tr><th scope="row">${l}</th>${nps.map(n => `<td><b>${eur(fee(at, n))}</b><small>${eur(split(fee(at, n), n)[0])} a testa</small></td>`).join('')}</tr>`).join('')}</tbody></table>${lights ? `<p class="small">${lights}</p>` : ''}</div>`;
+}
 /** Descrizione di un campo per chi prenota: solo ciò che il gestore ha indicato. */
 function aboutCourt(id) {
   const { fondo, cop } = R.about(S.cfg, id);
@@ -791,10 +801,10 @@ function vPlay() {
   const parts = [['Mattina', 0, 780], ['Pomeriggio', 780, 1080], ['Sera', 1080, 1440]].map(([l, a, z]) => [l, fr.filter(f => f.t >= a && f.t < z)]).filter(x => x[1].length);
   const told = COURTS.filter(c => c.sp.includes(U.sport)).map(c => [c, aboutCourt(c.id)]).filter(x => x[1].length);
   const mine = S.b.filter(b => b.mine && live(b) && R.instant(b.date, b.start + b.dur) > Date.now()), owed = S.b.filter(b => b.mine && b.st === 'tardiva' && due(b));
-  return `<div class="play"><section><h2>Prenota un campo</h2><div class="sports" role="group" aria-label="Sport">${Object.entries(SPORTS).map(([k, s]) => { const q = COURTS.filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>${told.length ? `<ul class="told" aria-label="I campi">${told.map(([c, xs]) => `<li><b>${cn(c.id)}</b> <span>${xs.join(' · ')}</span></li>`).join('')}</ul>` : ''}
+  return `<div class="play"><section><h2>Prenota un campo</h2><button class="link toside" data-a="toside">Vai a tariffe${S.purse == null ? '' : ', credito'} e prenotazioni</button><div class="sports" role="group" aria-label="Sport">${Object.entries(SPORTS).map(([k, s]) => { const q = COURTS.filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>${told.length ? `<ul class="told" aria-label="I campi">${told.map(([c, xs]) => `<li><b>${cn(c.id)}</b> <span>${xs.join(' · ')}</span></li>`).join('')}</ul>` : ''}
  <h3>${longD(U.pday)}</h3><div class="days" role="group" aria-label="Giorno">${ds.map(k => `<button data-a="pday" data-v="${k}" ${on(k === U.pday)} ${C.closed.includes(k) ? 'disabled' : ''} aria-label="${longD(k)}${C.closed.includes(k) ? ', chiuso' : ''}">${k === today() ? 'Oggi' : fmt(k, { weekday: 'short' })}<b>${day(k).getUTCDate()}</b>${C.closed.includes(k) ? 'chiuso' : fmt(k, { month: 'short' })}</button>`).join('')}</div>
  ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${from(f)}<br>${fixed.some(([a]) => a === f.t) ? `<span>fino alle ${hm(f.t + f.dur)}</span><br>` : ''}<span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
- <aside><h3 style="margin:0 0 8px">Le mie prenotazioni</h3>${mine.map(b => `<div class="mine"><b>${sn(b)}, ${cn(b.court)}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}, ${due(b) ? 'da pagare al circolo ' + eur(due(b)) : 'pagata'}<br>${b.st === 'ok' && R.instant(b.date, b.start) > Date.now() ? `<button data-a="pcancel" data-id="${b.id}" class="danger">Disdici</button>` : ''}</div>`).join('') || '<p class="mut">Nessuna prenotazione. Scegli un’ora libera per iniziare.</p>'}${owed.map(b => `<div class="mine"><b>Disdetta tardiva</b><br>${longD(b.date)}, ${hm(b.start)}<br>Resta da pagare ${eur(due(b))}</div>`).join('')}</aside></div>`;
+ <aside id="side" tabindex="-1">${vPrices()}${S.purse == null ? '' : wallet({ credit: S.purse, surname: S.who || ME.name, name: '' }, '<button data-a="pmoves">Movimenti</button>')}<h3 style="margin:22px 0 8px">Le mie prenotazioni</h3>${mine.map(b => `<div class="mine"><b>${sn(b)}, ${cn(b.court)}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}, ${due(b) ? 'da pagare al circolo ' + eur(due(b)) : 'pagata'}<br>${b.st === 'ok' && R.instant(b.date, b.start) > Date.now() ? `<button data-a="pcancel" data-id="${b.id}" class="danger">Disdici</button>` : ''}</div>`).join('') || '<p class="mut">Nessuna prenotazione. Scegli un’ora libera per iniziare.</p>'}${owed.map(b => `<div class="mine"><b>Disdetta tardiva</b><br>${longD(b.date)}, ${hm(b.start)}<br>Resta da pagare ${eur(due(b))}</div>`).join('')}</aside></div>`;
 }
 
 // ---------- finestre ----------
@@ -896,6 +906,7 @@ function vDlg() {
   <p class="mut small" style="margin-bottom:14px">Prenoti a nome di ${esc(S.who || ME.name)}. Disdetta gratuita fino a ${C.free} ore prima.</p>
   <div class="row"><button class="main" data-a="pbook">Conferma la prenotazione</button><button data-a="x">Indietro</button></div>`;
   }
+  if (D.k === 'pmoves') return `<h2 id="dt">Movimenti del conto</h2><p>Saldo <b>${eur(S.purse ?? 0)}</b></p><ul class="rlist pmoves">${D.moves.map(k => `<li><div>${moveText(k)}<small>${when(k.at)}</small></div><div><b class="${k.amount > 0 ? 'in' : ''}">${k.amount > 0 ? '+' : '−'} ${eur(Math.abs(k.amount))}</b><small>saldo ${eur(k.balance)}</small></div></li>`).join('')}</ul>${D.moves.length === 200 ? '<p class="mut small">Sono gli ultimi 200 movimenti.</p>' : ''}<button class="main" data-a="x">Chiudi</button>`;
   if (D.k === 'done') { const b = D.b; return `<div class="row" style="flex-wrap:nowrap;gap:20px"><div style="width:84px;flex:none">${pic(court(b.court).sp)}</div><div><h2 id="dt">Campo prenotato</h2><p style="margin:10px 0 16px"><b>${cn(b.court)}, ${sn(b).toLowerCase()}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}<br>${eur(b.price)} da pagare al circolo</p></div></div><button class="main" data-a="x">Fatto</button>`; }
   if (D.k === 'pcancel') {
     const b = cur(); if (!b) return null; D.late = R.isLate(C, b);
@@ -1616,6 +1627,8 @@ const ACT = {
   sport(e) { U.sport = e.v; draw(); }, pday(e) { U.pday = e.v; draw(); },
   time(e) { D = { k: 'play', sport: U.sport, date: U.pday, t: +e.t, np: SPORTS[U.sport].pl[0], dur: S.cfg.sp[U.sport].dur }; show(); },
   pc(e) { D.court = e.v; show(); },
+  toside() { const s = $('#side'); s.scrollIntoView(); s.focus({ preventScroll: true }); },
+  async pmoves() { const { moves } = await get('/api/play/credit'); D = { k: 'pmoves', moves }; show(); },
   async pbook() {
     const { court, sport, date, t, dur, np } = D;
     try { const { b } = await post('/api/play', { court, sport, date, start: t, dur, np }); S.b.push(b); D = { k: 'done', b }; show(); }
