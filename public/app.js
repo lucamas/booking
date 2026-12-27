@@ -588,10 +588,13 @@ function vCreditSet() {
   return `<h3>Sconto sulle ricariche</h3><p class="mut">Lo sconto è credito in più: chi ricarica paga l’importo intero e sul conto ne trova di più. Vale per le prossime ricariche, quelle già fatte restano com’erano.</p>
  <div class="set credit"><label>Sconto in percentuale<input type="number" min="0" max="100" step="0.5" inputmode="decimal" id="c-credit-pct" data-cfg="credit.pct" value="${pct}"></label>
  <label>A chi spetta<select id="c-credit-who" data-cfg="credit.who">${opts([['soci', 'Solo ai soci'], ['tutti', 'Ai soci e ai frequentatori']], who)}</select></label></div>
- <p class="tot">${pct ? `Con ${eur(10000)} pagati, sul conto ${who === 'tutti' ? `arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 'socio', 10000))}</b>, per soci e frequentatori.` : `di un socio arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 'socio', 10000))}</b>, su quello di un frequentatore ${eur(10000)}.`}` : 'Ora non c’è nessuno sconto: sul conto arriva l’importo pagato.'}</p>`;
+ <p class="tot">${pct ? `Con ${eur(10000)} pagati, sul conto ${who === 'tutti' ? `arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 'socio', 10000))}</b>, per soci e frequentatori.` : `di un socio arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 'socio', 10000))}</b>, su quello di un frequentatore ${eur(10000)}.`}` : 'Ora non c’è nessuno sconto: sul conto arriva l’importo pagato.'}</p>
+ <h3>Rettifica del credito</h3><p class="mut">Aggiunge o toglie credito a una persona, con una descrizione. È un’operazione di servizio: non conta negli incassi della giornata né nel bilancio e non prevede scontrino. Resta tra i movimenti del conto.</p>
+ <button id="adjust" style="margin-top:12px" data-a="adjust">Aggiungi o togli credito</button>`;
 }
-/** Che cos'è un movimento: ricarica, pagamento o restituzione, e per che cosa. */
+/** Che cos'è un movimento: ricarica, rettifica, pagamento o restituzione, e per che cosa. */
 const moveText = k => k.kind === 'ricarica' ? `Ricarica<br><span class="mut small">${eur(k.paid)} pagati${k.bonus ? ` + ${eur(k.bonus)} di sconto (${pctText(k.pct)})` : ''}</span>`
+  : k.kind === 'rettifica' ? `Rettifica<br><span class="mut small">${esc(k.note)}</span>`
   : `${k.kind === 'uso' ? 'Pagamento' : 'Restituzione'}<br><span class="mut small">${k.enrol ? 'Iscrizione: ' + esc(k.activity) : k.rate ? 'Corso: ' + esc(k.course) : k.sale ? 'Proshop' : `${cn(k.court)}, ${itD(k.date)} ore ${hm(k.start)}`}</span>`;
 function vCredits() {
   const { credits: xs, creditTotal: n } = S, q = U.credit.trim(), slips = xs.some(k => k.todo || k.doc);
@@ -626,6 +629,21 @@ function showTop() {
 function openTop(p) {
   D = { k: 'topup', list: [], sel: -1, amount: '', f: { person: p ?? null, name: p ? p.surname + ' ' + p.name : '', phone: '' } };
   show(); if (!p && matchMedia('(pointer:fine)').matches) $('#r-name').focus();
+}
+// Rettifica a mano del credito: D.sign = 1 aggiunge, -1 toglie.
+const adjWho = p => p ? '' : 'Se non c’è, inseriscila prima in Persone.';
+const adjOver = () => D.sign < 0 && D.f.person && topPaid() > D.f.person.credit;
+const adjOk = () => D.f.person && topPaid() && D.note.trim() && !adjOver();
+function adjSum() {
+  const p = D.f.person, n = topPaid();
+  if (adjOver()) return `<span class="err">${p.credit ? `Si possono togliere al massimo ${eur(p.credit)}.` : 'Sul conto non c’è credito da togliere.'}</span>`;
+  return p && n ? `Il saldo passa da ${eur(p.credit)} a <b>${eur(p.credit + D.sign * n)}</b>` : 'Scegli la persona e l’importo.';
+}
+const adjText = () => (D.sign < 0 ? 'Togli' : 'Aggiungi') + (topPaid() ? ' ' + eur(topPaid()) : '');
+/** Come showTop: non ridisegna la casella in cui si sta scrivendo. */
+function showAdj() {
+  $('#j-who').textContent = adjWho(D.f.person); $('#j-card').innerHTML = wallet(D.f.person); $('#j-sum').innerHTML = adjSum(); $('#jerr').textContent = '';
+  const b = $('#j-ok'); b.textContent = adjText(); b.disabled = !adjOk();
 }
 
 /** Una nuova tessera parte da oggi, o dal giorno dopo la scadenza di quella che ha già. */
@@ -686,7 +704,7 @@ function showCf() {
 let placeN = 0, placeT;
 const isLes = () => D?.k === 'form' && D.f.type === 'lezione';
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ det: '#pl-' + D.at, form: isLes() ? '#l-' + D.at : '#f-name', series: '#g-name', sell: '#s-name', enrol: '#e-name', pupil: '#v-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name' }[D.k]);
+const box = () => $({ det: '#pl-' + D.at, form: isLes() ? '#l-' + D.at : '#f-name', series: '#g-name', sell: '#s-name', enrol: '#e-name', pupil: '#v-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name', adjust: '#j-name' }[D.k]);
 /** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l || !i) return;
@@ -718,7 +736,7 @@ function chooseBooker(p) {
   if (D.k === 'user') {
     const u = D.u; D.f.name = p.surname + ' ' + p.name;
     Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
-  } else if (['till', 'topup', 'enrol', 'pupil'].includes(D.k)) { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
+  } else if (['till', 'topup', 'adjust', 'enrol', 'pupil'].includes(D.k)) { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
   else if (D.k === 'sell') D.form = null, Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
   else Object.assign(isLes() ? D.f.ls[D.at] : D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
   D.list = []; D.sel = -1;
@@ -928,6 +946,16 @@ function vDlg() {
   <label class="other">Oppure scrivi l’importo €<input id="r-amount" type="number" min="0.01" max="10000" step="0.01" inputmode="decimal" autocomplete="off" value="${esc(D.amount)}"></label>
   <p class="tot" id="r-sum" aria-live="polite">${topSum()}</p><p id="rerr" class="err" role="alert"></p>
   <div class="row"><button class="main" id="r-ok" data-a="topup-ok" ${f.person && paid ? '' : 'disabled'}>${topText()}</button>${close}</div>`;
+  }
+  if (D.k === 'adjust') {
+    const { f } = D;
+    return `<h2 id="dt">Rettifica del credito</h2><div id="j-card">${wallet(f.person)}</div>
+  <div class="combo buyer"><label for="j-name">Persona</label><input id="j-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="j-who" placeholder="Cerca in anagrafica"><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="j-who" class="mut small">${adjWho(f.person)}</p>
+  <div class="chips kinds" role="group" aria-label="Che cosa fare"><button id="j-add" data-a="adj-sign" data-v="1" ${on(D.sign > 0)}>Aggiungi credito</button><button id="j-sub" data-a="adj-sign" data-v="-1" ${on(D.sign < 0)}>Togli credito</button></div>
+  <div class="f"><label class="w">Importo €<input id="j-amount" type="number" min="0.01" max="10000" step="0.01" inputmode="decimal" autocomplete="off" value="${esc(D.amount)}"></label>
+  <label class="w">Descrizione<input id="j-note" maxlength="100" autocomplete="off" placeholder="Per esempio: correzione di una ricarica" value="${esc(D.note)}"></label></div>
+  <p class="tot" id="j-sum" aria-live="polite">${adjSum()}</p><p id="jerr" class="err" role="alert"></p>
+  <div class="row"><button class="main" id="j-ok" data-a="adjust-ok" ${adjOk() ? '' : 'disabled'}>${adjText()}</button>${close}</div>`;
   }
   if (D.k === 'article') {
     const t = D.t;
@@ -1270,6 +1298,25 @@ const ACT = {
     if (D === d) { if (r.credit.todo > 0) paidDlg('credit', r.credit.id, r.credit.todo, 'Conto ricaricato'); else hide(); }
     toast(`Incassati ${eur(r.credit.paid)}, ${firm(r.credit.company)}. Conto di ${d.f.name}: ${eur(r.balance)}.`);
     await refresh(); if (!D) $('#topup')?.focus();
+  },
+  adjust() {
+    D = { k: 'adjust', list: [], sel: -1, sign: 1, amount: '', note: '', f: { person: null, name: '' } };
+    show(); if (matchMedia('(pointer:fine)').matches) $('#j-name').focus();
+  },
+  'adj-sign'(e) { D.sign = +e.v; show(); },
+  async 'adjust-ok'() {
+    const d = D, p = d.f.person, q = { person: p.id, amount: d.sign * topPaid(), note: d.note.trim() }, sig = JSON.stringify(q);
+    if (d.sig !== sig) { d.sig = sig; d.key = crypto.randomUUID(); } // riprovando la stessa rettifica non se ne registra un'altra
+    let r; try { r = await post('/api/credits/adjust', { ...q, key: d.key }); }
+    catch (e) {
+      // Il credito è cambiato nel frattempo: si mostra quello di adesso.
+      if (e.status === 409) { const x = await get('/api/people/' + p.id).catch(() => null); if (D === d && x) { d.f.person = x.person; show(); } }
+      if (D !== d || !$('#jerr')) throw e;
+      $('#jerr').textContent = e.message; return;
+    }
+    if (D === d) hide();
+    toast(`${q.amount > 0 ? 'Aggiunti' : 'Tolti'} ${eur(Math.abs(q.amount))}. Conto di ${d.f.name}: ${eur(r.balance)}.`);
+    await refresh(); if (!D) $('#adjust')?.focus();
   },
   async unsell(e) {
     const old = cur(), i = +e.i, k = +e.k, { b } = await post(at(old) + '/unsell', { rev: old.rev, i, k });
@@ -1643,7 +1690,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'article', 'coach', 'enrol', 'activity', 'course', 'pupil'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'adjust', 'article', 'coach', 'enrol', 'activity', 'course', 'pupil'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 // Esc nell'inserimento veloce e nella vendita torna alla prenotazione, senza perderla.
@@ -1689,6 +1736,9 @@ document.addEventListener('input', e => {
   if (t.id === 'v-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; $('#v-who').innerHTML = pupilWho(); $('#v-credit').innerHTML = ''; $('#v-err').textContent = ''; for (const b of dlg.querySelectorAll('.enrol-ok')) b.disabled = true; searchBooker(); }
   if (t.id === 'e-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; $('#e-who').innerHTML = enrolWho(); $('#e-credit').innerHTML = ''; $('#eerr').textContent = ''; for (const b of dlg.querySelectorAll('.enrol-ok')) b.disabled = true; searchBooker(); }
   if (['y-name', 'y-price', 'y-start', 'y-end'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
+  if (t.id === 'j-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; showAdj(); searchBooker(); }
+  if (t.id === 'j-amount') { D.amount = t.value; showAdj(); }
+  if (t.id === 'j-note') { D.note = t.value; showAdj(); }
   if (t.id === 'r-amount') { D.amount = t.value; showTop(); }
   if (t.id === 'rfind') { U.credit = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 'sfind') { U.sale = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
@@ -1711,7 +1761,7 @@ dlg.addEventListener('click', e => { if (e.target.id !== 'a-find') return; if (D
 dlg.addEventListener('keydown', e => { if (e.target.id === 'a-find' && e.key === 'ArrowDown' && !D.list.length) listArticles(); });
 dlg.addEventListener('focusin', e => { if (e.target.dataset?.pl) e.target.select(); });
 dlg.addEventListener('keydown', e => {
-  if (!(['p-place', 'f-name', 'g-name', 's-name', 'u-person', 'a-find', 'b-name', 'r-name', 'e-name'].includes(e.target.id) || e.target.dataset.pl || e.target.dataset.ls) || !D.list?.length) return;
+  if (!(['p-place', 'f-name', 'g-name', 's-name', 'u-person', 'a-find', 'b-name', 'r-name', 'j-name', 'e-name'].includes(e.target.id) || e.target.dataset.pl || e.target.dataset.ls) || !D.list?.length) return;
   if (['form', 'det'].includes(D.k) && !isLes() && !(D.k === 'det' && cur()?.type === 'lezione') && e.key === 'Enter' && D.sel < 0) return; // un nome scritto a mano non va sostituito; nelle lezioni non è ammesso
   const n = D.list.length, step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (step) { e.preventDefault(); D.sel = D.sel < 0 ? (step > 0 ? 0 : n - 1) : (D.sel + step + n) % n; showList(); }
@@ -1722,7 +1772,7 @@ dlg.addEventListener('keydown', e => {
 dlg.addEventListener('mousedown', e => { if (e.target.closest('#p-list, .pl [data-a=quick]')) e.preventDefault(); });
 dlg.addEventListener('click', e => { const o = e.target.closest('#p-list [data-n]'); if (o) pick(+o.dataset.n); });
 dlg.addEventListener('focusout', e => {
-  if ((e.target.id === 'f-name' && D?.k === 'form' || isLes() && e.target.dataset.ls || e.target.id === 'g-name' && D?.k === 'series' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'e-name' && D?.k === 'enrol' || e.target.id === 'v-name' && D?.k === 'pupil' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
+  if ((e.target.id === 'f-name' && D?.k === 'form' || isLes() && e.target.dataset.ls || e.target.id === 'g-name' && D?.k === 'series' || e.target.id === 's-name' && D?.k === 'sell' || ['a-find', 'b-name'].includes(e.target.id) && ['shop', 'till'].includes(D?.k) || e.target.id === 'r-name' && D?.k === 'topup' || e.target.id === 'j-name' && D?.k === 'adjust' || e.target.id === 'e-name' && D?.k === 'enrol' || e.target.id === 'v-name' && D?.k === 'pupil' || e.target.id === 'u-person' && D?.k === 'user' || D?.k === 'det' && e.target.dataset.pl) && e.relatedTarget) { clearTimeout(placeT); placeN++; D.list = []; D.sel = -1; showList(); }
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;

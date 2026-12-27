@@ -395,6 +395,17 @@ CREATE TABLE IF NOT EXISTS email_codes (
   tries int NOT NULL DEFAULT 0,
   expires_at timestamptz NOT NULL
 );
+`, `
+-- Rettifica del credito fatta a mano dal gestore, in più o in meno, con la sua descrizione. Non è un incasso né un pagamento.
+ALTER TABLE credit_moves
+  ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '',
+  DROP CONSTRAINT IF EXISTS credit_moves_kind_check,
+  DROP CONSTRAINT IF EXISTS credit_moves_reason;
+ALTER TABLE credit_moves
+  ADD CONSTRAINT credit_moves_kind_check CHECK (kind IN ('ricarica','uso','storno','rettifica')),
+  ADD CONSTRAINT credit_moves_reason CHECK (CASE kind WHEN 'ricarica' THEN company IS NOT NULL AND num_nonnulls(booking_id, sale_id, enrolment_id, rate_id) = 0
+    WHEN 'rettifica' THEN company IS NULL AND paid = 0 AND bonus = 0 AND amount <> 0 AND note <> '' AND num_nonnulls(booking_id, player, sale_id, enrolment_id, rate_id) = 0
+    ELSE paid = 0 AND bonus = 0 AND num_nonnulls(booking_id, sale_id, enrolment_id, rate_id) = 1 AND num_nonnulls(booking_id, player) <> 1 AND (amount < 0) = (kind = 'uso') AND amount <> 0 END);
 `];
 
 export function connect(url) {
