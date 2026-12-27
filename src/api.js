@@ -122,7 +122,7 @@ async function planSeries(c, q) {
     const shut = cfg.closed.includes(date) ? 'Circolo chiuso.' : R.hoursProblem(cfg, { date, start, dur }), cat = R.catOn(cards, date);
     return courts.map(x => {
       const why = shut || taken.filter(b => b.court === x.court && b.date === date).map(b => `${b.type === 'gioco' ? 'Già prenotato' : R.TYPES[b.type]}: ${b.name}, ${R.hm(b.start)}-${R.hm(b.start + b.dur)}`).join('; ');
-      return { date, ...x, cat, price: g ? R.price(cfg, x.sport, cat, start, dur, x.np) : 0, light: g ? R.light(cfg, x.sport, start, dur) : 0, why };
+      return { date, ...x, cat, price: g ? R.price(cfg, x.court, x.sport, cat, start, dur, x.np) : 0, light: g ? R.light(cfg, x.court, x.sport, start, dur) : 0, why };
     });
   });
   const free = rows.filter(r => !r.why), base = { type, start, dur, name, person: who?.id ?? null, phone: who?.phone ?? '' };
@@ -681,7 +681,7 @@ export const routes = {
       const x = await findClash(c, { ...f, date: d });
       if (x) throw new Fail(409, clashText(cfg, x));
       if (les) { out.push(await insert(c, op, me, { ...base, date: d, ...await readLesson(c, cfg, { ...f, date: d }, q) })); continue; }
-      out.push(await insert(c, op, me, { ...base, date: d, cat: cats[i], price: g ? R.price(cfg, f.sport, cats[i], f.start, f.dur, np) : 0, light: g ? R.light(cfg, f.sport, f.start, f.dur) : 0 }));
+      out.push(await insert(c, op, me, { ...base, date: d, cat: cats[i], price: g ? R.price(cfg, f.court, f.sport, cats[i], f.start, f.dur, np) : 0, light: g ? R.light(cfg, f.court, f.sport, f.start, f.dur) : 0 }));
     }
     return { b: out };
   })],
@@ -706,8 +706,8 @@ export const routes = {
     const same = ['type', 'sport', 'cat', 'dur', 'start'].every(k => b[k] === f[k]) && R.isDouble(b.sport, b.pl.length) === R.isDouble(f.sport, np);
     // La luce scelta dalla segreteria resta anche se cambia l'orario.
     f.light_set = g ? b.light_set : null;
-    f.light = !g ? 0 : same ? b.light : R.light(cfg, f.sport, f.start, f.dur, f.light_set);
-    f.price = !g ? 0 : same ? b.price : R.fee(cfg, f.sport, f.cat, f.start, f.dur, np) + f.light;
+    f.light = !g ? 0 : same ? R.keepLight(cfg, b, f.court) : R.light(cfg, f.court, f.sport, f.start, f.dur, f.light_set);
+    f.price = !g ? 0 : same ? b.price - b.light + f.light : R.fee(cfg, f.sport, f.cat, f.start, f.dur, np) + f.light;
     const gone = b.pl.slice(np).find(p => p.paid);
     if (gone) throw new Fail(409, `${gone.n || 'Uno dei giocatori da togliere'} ha già pagato: prima segna la quota come non pagata.`);
     const buyer = b.pl.slice(np).find(p => p.art);
@@ -755,8 +755,8 @@ export const routes = {
     const cfg = await config(c), b = await lockBooking(c, +id, q.rev), yes = q.on === true;
     if (!R.live(b) || b.type !== 'gioco') throw new Fail(409, 'Questa prenotazione è stata disdetta.');
     if (yes === b.light > 0) return { b };
-    const light = yes ? R.lightCost(cfg, b.sport) : 0;
-    if (yes && !light) throw bad('Per questo sport la luce non ha un costo.');
+    const light = yes ? R.lightCost(cfg, b.court, b.sport) : 0;
+    if (yes && !light) throw bad('Su questo campo la luce non ha un costo.');
     return { b: await change(c, randomUUID(), me, yes ? 'luce aggiunta' : 'luce tolta', b, { light, light_set: yes, price: b.price - b.light + light }) };
   })],
   // Articoli sul conto di un giocatore. Con quello che ha già pagato, resta da incassare la differenza.
@@ -1369,7 +1369,7 @@ export const routes = {
     // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.
     const who = await booker(c, { type: 'gioco', person: me.person_id }), name = who ? fullName(who) : me.name;
     f.cat = R.catOn(await cardsOf(c, me.person_id), f.date);
-    return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: me.phone, by: me.id, price: R.price(cfg, f.sport, f.cat, f.start, f.dur, np), light: R.light(cfg, f.sport, f.start, f.dur), pl: players(name, np) }), mine: true } };
+    return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: me.phone, by: me.id, price: R.price(cfg, f.court, f.sport, f.cat, f.start, f.dur, np), light: R.light(cfg, f.court, f.sport, f.start, f.dur), pl: players(name, np) }), mine: true } };
   })],
   'POST /api/play/:id/cancel': [['giocatore'], async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id);

@@ -29,6 +29,7 @@ export const defaultConfig = () => ({
   name: 'Circolo di prova', checked: false,
   open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
+  about: {}, // descrizione dei campi per i giocatori: { campo: { fondo, cop: 'si' o 'no', luci: 'si' = comprese nella tariffa, 'no' = a parte } }
   slots: [], // turni fissi per i giocatori: [{ id, sport, days: giorni della settimana (0 = domenica), turns: [[inizio, fine]...] }]
   doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0, attivita: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
   credit: { pct: 0, who: 'soci' }, // sconto sulle ricariche del conto: percentuale, e se spetta ai soli soci o a tutti
@@ -78,16 +79,21 @@ export const catOn = (cards, date) => cards.some(m => m.s <= date && date <= m.e
 /** Doppio, per gli sport che lo distinguono dal singolo. Conta il numero di giocatori: 2 o 4. */
 export const isDouble = (sport, np) => !!SPORTS[sport].dbl && np > 2;
 export const formatName = np => np > 2 ? 'Doppio' : 'Singolo';
-/** Costo della luce per lo sport. */
-export const lightCost = (cfg, sport) => Math.round(cfg.sp[sport].l * 100);
+/** Descrizione di un campo: ciò che il gestore non ha indicato è ''. */
+export const about = (cfg, id) => ({ fondo: '', cop: '', luci: '', ...cfg.about[id] });
+export const FLOORS = ['Terra rossa', 'Erba sintetica', 'Erba naturale', 'Cemento', 'Resina', 'Sintetico', 'Moquette', 'Parquet'];
+/** Costo della luce su un campo per lo sport: nulla dove è compresa nella tariffa. */
+export const lightCost = (cfg, court, sport) => about(cfg, court).luci === 'si' ? 0 : Math.round(cfg.sp[sport].l * 100);
 /** Luce compresa nel prezzo: secondo l'orario, oppure come ha scelto la segreteria (set = true o false). */
-export const light = (cfg, sport, start, dur, set) => set ?? start + dur > cfg.luci ? lightCost(cfg, sport) : 0;
+export const light = (cfg, court, sport, start, dur, set) => set ?? start + dur > cfg.luci ? lightCost(cfg, court, sport) : 0;
+/** Luce di una prenotazione old che cambia solo campo: resta quella concordata, se sul nuovo campo costa uguale. */
+export const keepLight = (cfg, old, court) => lightCost(cfg, old.court, old.sport) === lightCost(cfg, court, old.sport) ? old.light : light(cfg, court, old.sport, old.start, old.dur, old.light_set);
 /** Prezzo del campo, senza la luce. */
 export function fee(cfg, sport, cat, start, dur, np) {
   const r = cfg.sp[sport], e = r[(isDouble(sport, np) ? 'd' : '') + (start >= cfg.sera ? 's' : 'g') + (cat === 'socio' ? 's' : 'e')];
   return Math.round(e * 100 * dur / r.dur / 50) * 50;
 }
-export const price = (cfg, sport, cat, start, dur, np, set) => fee(cfg, sport, cat, start, dur, np) + light(cfg, sport, start, dur, set);
+export const price = (cfg, court, sport, cat, start, dur, np, set) => fee(cfg, sport, cat, start, dur, np) + light(cfg, court, sport, start, dur, set);
 /** Lezione: quanto paga una persona della categoria cat, se la prendono in np. 0 = senza tariffa, non si prenota. */
 export const lessonFee = (cfg, sport, cat, np, dur) => Math.round(cfg.les[sport][cat][np - 1] * 100 * dur / 60);
 /** Una lezione per np persone si può prenotare se almeno una categoria ha la tariffa. */
@@ -229,6 +235,10 @@ export function setConfig(cfg, key, value) {
   if (key === 'name' || (a === 'courts' && court(b))) {
     if (!text(value)) return { error: 'Scrivi un nome, al massimo 40 caratteri.' };
     if (key === 'name') next.name = value.trim(); else next.courts[b] = value.trim();
+  } else if (a === 'about' && court(b)) {
+    const k = key.split('.')[2], v = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : null;
+    if (k === 'fondo' ? v === null || v.length > 40 : !['cop', 'luci'].includes(k) || !['', 'si', 'no'].includes(v)) return { error: k === 'fondo' ? 'Scrivi la superficie, al massimo 40 caratteri.' : 'Impostazione sconosciuta.' };
+    next.about[b] = { ...about(next, b), [k]: v };
   } else if (key === 'checked') next.checked = value === true;
   else if (['open', 'close', 'wopen', 'wclose', 'sera', 'luci'].includes(key)) {
     if (!num(value) || value % SLOT || value > 1440) return { error: 'Gli orari vanno di 30 in 30 minuti.' };

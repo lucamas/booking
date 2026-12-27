@@ -94,6 +94,9 @@ th:first-child,td:first-child{text-align:left}td.h{background:color-mix(in srgb,
 .sh{display:flex;gap:10px;align-items:center}.sh i{width:16px;height:16px;border-radius:4px;background:var(--c)}.set+h4{margin:-14px 0 -4px}
 .hrs{gap:0 32px;margin-top:10px}
 .names{display:grid;gap:14px;max-width:440px;margin-top:20px}.names h3:not(:first-child){margin-top:12px}
+.courts{display:grid;margin-top:8px}.courts .nm{padding:16px 0;border-top:1px solid var(--line)}.courts .nm>div{flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media(max-width:1000px){.courts .nm{align-items:flex-start}.courts .nm>div{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.told{list-style:none;margin:-8px 0 22px;padding:0;display:grid;gap:4px;font-size:15px}.told span{color:var(--mut)}.told b{margin-right:6px}@media(max-width:600px){.told{gap:10px}.told span{display:block}}
 .nm{display:flex;gap:14px;align-items:center}.nm svg{width:34px;flex:none}.nm label{flex:1}
 /* aziende */
 .cos{margin-top:20px}.cos h4{margin-top:22px}.cos .f{margin:8px 0 0;align-items:start}.cos .f input,.cos .f select{margin-top:4px}
@@ -110,7 +113,7 @@ dialog{border:0;border-radius:14px;background:var(--bg);color:var(--ink);padding
 dialog::backdrop{background:rgb(10 16 30/.6)}
 .f{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.f .w{grid-column:1/-1}
 .pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;margin:8px 0 16px}
-.pick button{display:flex;flex-direction:column;align-items:center;gap:6px;line-height:1.15;padding:10px 6px}.pick svg{height:72px}.pick small{font-weight:400;font-size:13px}
+.pick button{display:flex;flex-direction:column;align-items:center;gap:6px;line-height:1.15;padding:10px 6px}.pick svg{height:72px}.pick small,.pick [aria-pressed=true]>small{font-weight:400;font-size:13px;color:var(--ink)!important}.pick small+small{margin-top:-3px}
 .pick button[aria-pressed=true]{border-color:var(--act);box-shadow:inset 0 0 0 2px var(--act)}
 .tot{background:var(--pan);border-radius:10px;padding:12px 14px;margin:0 0 14px}.tot b{font-size:22px}
 .pl{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:8px;align-items:center;margin-bottom:6px}

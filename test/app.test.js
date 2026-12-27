@@ -1431,3 +1431,26 @@ test('registrazione: senza il codice arrivato per email non si crea nulla', asyn
   for (let i = 0; i < 4; i++) assert.equal((await c('/api/register/code', g)).status, 200);
   assert.equal((await c('/api/register/code', g)).status, 429); // non si può riempire la posta di qualcuno
 });
+
+test('descrizione dei campi: la vede il giocatore, e con le luci comprese il prezzo non cambia con il buio', async () => {
+  const cfg = async () => (await boss('/api/state?from=' + D + '&to=' + D)).cfg, set = (key, value, c = boss) => c('/api/config', { key, value });
+  const old = await cfg(), d = R.add(D, 7), evening = Math.ceil(old.luci / 30) * 30, cost = R.lightCost(old, 'p1', 'padel');
+  if (!cost) assert.equal((await set('sp.padel.l', 4)).status, 200);
+  const l = R.lightCost(await cfg(), 'p1', 'padel'); assert.ok(l > 0);
+  assert.equal((await set('about.p1.fondo', 'Erba', desk)).status, 403);
+  for (const [k, v] of [['about.zz.fondo', 'x'], ['about.p1.boh', 'si'], ['about.p1.cop', 'forse'], ['about.p1.fondo', 'x'.repeat(41)], ['about.p1.luci', true], ['about.p1', 'si']]) assert.equal((await set(k, v)).status, 400, k);
+  for (const [k, v] of [['fondo', ' Erba  sintetica '], ['cop', 'si'], ['luci', 'si']]) assert.equal((await set('about.p1.' + k, v)).status, 200);
+  const seen = (await anna('/api/play')).cfg; assert.deepEqual(seen.about.p1, { fondo: 'Erba sintetica', cop: 'si', luci: 'si' });
+  assert.deepEqual(R.about(seen, 'p2'), { fondo: '', cop: '', luci: '' });
+
+  const book = async court => (await desk('/api/bookings', form({ court, date: d, dates: [d], start: evening }))).b[0];
+  const a = await book('p1'), b = await book('p2');
+  assert.equal(a.light, 0); assert.equal(b.light, l); assert.equal(b.price - a.price, l);
+  assert.equal((await desk(`/api/bookings/${a.id}/light`, { rev: a.rev, on: true })).status, 400); // è già compresa
+  // Spostando la prenotazione cambia solo la luce: il resto del prezzo già concordato resta.
+  const move = async (x, court) => (await desk('/api/bookings/' + x.id, { ...form({ court, date: d, start: evening }), rev: x.rev })).b;
+  const away = await move(a, 'p3'); assert.equal(away.light, l); assert.equal(away.price, a.price + l);
+  const back = await move(away, 'p1'); assert.equal(back.light, 0); assert.equal(back.price, a.price);
+  assert.equal((await move(b, 'p3')).price, b.price);
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [d]);
+});
