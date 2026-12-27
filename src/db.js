@@ -406,6 +406,9 @@ ALTER TABLE credit_moves
   ADD CONSTRAINT credit_moves_reason CHECK (CASE kind WHEN 'ricarica' THEN company IS NOT NULL AND num_nonnulls(booking_id, sale_id, enrolment_id, rate_id) = 0
     WHEN 'rettifica' THEN company IS NULL AND paid = 0 AND bonus = 0 AND amount <> 0 AND note <> '' AND num_nonnulls(booking_id, player, sale_id, enrolment_id, rate_id) = 0
     ELSE paid = 0 AND bonus = 0 AND num_nonnulls(booking_id, sale_id, enrolment_id, rate_id) = 1 AND num_nonnulls(booking_id, player) <> 1 AND (amount < 0) = (kind = 'uso') AND amount <> 0 END);
+`, `
+-- Descrizione dei campi per i giocatori: superficie, coperto o scoperto, luci comprese o a parte.
+UPDATE config SET data = '{"about":{}}' || data;
 `];
 
 export function connect(url) {
