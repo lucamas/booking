@@ -1455,6 +1455,62 @@ test('descrizione dei campi: la vede il giocatore, e con le luci comprese il pre
   await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [d]);
 });
 
+test('registrazione di chi è già in anagrafica: si collega solo con la stessa email, e solo senza dubbi', async t => {
+  // Un server a parte: gli invii di codici hanno un limite per indirizzo, già usato dalle altre prove.
+  const was = base, app = createApp(pool, { mail }).listen(0); await new Promise(ok => app.once('listening', ok));
+  base = `http://localhost:${app.address().port}`; t.after(() => { base = was; app.close(); });
+  const { places: [place] } = await client()('/api/register/places', { q: 'bergamo' });
+  const data = (surname, i) => ({ surname, name: 'Rosa', sex: 'F', birth: '1970-03-04', place, address: 'Via Nuova 9', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '349 222330' + i, email: surname.toLowerCase() + '@example.com', password: 'password-rosa' });
+  const add = async o => (await desk('/api/people', o)).person;
+  const people = async surname => (await pool.query('SELECT rev FROM people WHERE surname = $1', [surname])).rows, sent = f => mails.filter(m => m.to === f.email).length;
+  const refused = async (f, n, why) => {
+    const r = await signUp(client(), f);
+    assert.equal(r.status, 409, why); assert.ok(!r.error.includes(f.surname) && !r.error.includes('@'), why);
+    assert.equal(sent(f), 0, why); assert.deepEqual((await people(f.surname)).map(x => x.rev), Array(n).fill(1), why);
+  };
+
+  // Dubbi: ci pensa la segreteria. Il codice non parte e la scheda resta com'è.
+  const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altradata', f => ({ email: f.email, birth: '1971-03-04' })], ['Altrosesso', f => ({ email: f.email, sex: 'M' })]];
+  for (const [i, [surname, extra]] of cases.entries()) {
+    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname);
+  }
+  const two = data('Famiglia', 5);
+  await add({ surname: 'Famiglia', name: 'Rosa', phone: two.phone, email: two.email });
+  // Una scheda di prima della regola, con la stessa email.
+  const son = await add({ surname: 'Famiglia', name: 'Figlio', phone: two.phone }); await pool.query('UPDATE people SET email = upper($2) WHERE id = $1', [son.id, two.email]);
+  await refused(two, 2, 'email su due schede');
+  const has = data('Conaccesso', 6), own = await add({ surname: 'Conaccesso', name: 'Rosa', phone: has.phone, email: has.email });
+  assert.equal((await desk('/api/users', { login: 'conaccesso', name: 'Rosa', role: 'giocatore', person: own.id })).status, 200);
+  await refused(has, 1, 'ha già un accesso');
+
+  const daughter = await signUp(client(), { ...has, surname: 'Figlia', name: 'Anna', phone: '349 2223309' });
+  assert.equal(daughter.status, 409, 'nuova, con l’email di un altro'); assert.ok(!/Conaccesso/.test(daughter.error)); assert.equal((await people('Figlia')).length, 0);
+
+  // Stessa email: entra nella sua scheda e trova il suo credito. Si aggiunge solo ciò che mancava.
+  const f = data('Ritrovata', 7), p = await add({ surname: 'Ritrovata', name: 'Rosa', phone: '035 111222', email: 'Ritrovata@Example.com', city: 'Milano' });
+  assert.equal((await desk('/api/credits', { key: crypto.randomUUID(), person: p.id, paid: 1500, bonus: 0 })).status, 200);
+  const c = client(), r = await signUp(c, f);
+  assert.equal(r.status, 200); assert.equal(r.user.role, 'giocatore'); assert.equal((await people('Ritrovata')).length, 1);
+  const now = (await desk('/api/people/' + p.id)).person;
+  assert.deepEqual([now.phone, now.email, now.city, now.address, now.birth, now.cf], ['035 111222', 'Ritrovata@Example.com', 'Milano', '', '1970-03-04', CF.compute({ ...f, code: place.code })]);
+  assert.equal((await desk('/api/people/search', { q: now.cf })).people[0].id, p.id);
+  assert.equal((await c('/api/play')).purse, 1500);
+  assert.equal((await signUp(client(), f)).status, 409, 'una volta sola');
+});
+
+test('persone: ogni email è di una persona sola, ma resta facoltativa', async () => {
+  const add = o => desk('/api/people', { surname: 'Unica', phone: '333 4445566', ...o }), save = (p, o) => desk('/api/people/' + p.id, { ...p, ...o });
+  const { person: a } = await add({ name: 'Ada', email: 'unica@example.com' }), { person: b } = await add({ name: 'Bea' }), { person: c } = await add({ name: 'Cleo' });
+  const no = await add({ name: 'Dora', email: 'UNICA@example.com' }); assert.equal(no.status, 409); assert.match(no.error, /Unica Ada/);
+  assert.equal((await save(b, { email: 'Unica@Example.com' })).status, 409);
+  // Due insieme non possono prendere lo stesso indirizzo.
+  assert.deepEqual((await Promise.all([b, c].map(p => save(p, { email: 'insieme@example.com' })))).map(r => r.status).sort(), [200, 409]);
+  const up = await save(a, { email: 'Unica@example.com', city: 'Bergamo' }); assert.equal(up.status, 200, 'la propria si può tenere');
+  // Una doppia di prima non impedisce di correggere altro.
+  await pool.query(`UPDATE people SET email = 'unica@example.com' WHERE id = $1`, [b.id]);
+  assert.equal((await save(up.person, { city: 'Milano' })).status, 200);
+});
+
 test('conto crediti del giocatore: vede solo il suo saldo e i suoi movimenti, senza gli appunti del gestore', async () => {
   const add = async n => (await desk('/api/people', { phone: '333 000 0001', surname: 'Credito', name: n })).person, [p, o] = [await add('Uno'), await add('Due')];
   const r = await desk('/api/users', { login: 'credito1', name: 'Credito', role: 'giocatore', person: p.id }), me = await enter('credito1', r.temp, 'password-credito');

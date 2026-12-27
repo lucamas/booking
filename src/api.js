@@ -291,15 +291,25 @@ function readPerson(q) {
   // Vuoto = da calcolare. Scritto a mano = quello della tessera, che in caso di omocodia è diverso.
   p.cf = CF.clean(q.cf) || CF.compute({ ...p, code: p.birth_code });
   if (p.cf && !CF.valid(p.cf)) throw bad('Il codice fiscale non è valido: ricontrolla lettere e numeri.');
-  p.search = [...CF.words(p.surname), ...CF.words(p.name), p.cf, p.email.toUpperCase(), p.phone.replace(/\D/g, '')].join(' ');
+  p.search = searchText(p);
   return p;
 }
+const searchText = p => [...CF.words(p.surname), ...CF.words(p.name), p.cf, p.email.toUpperCase(), p.phone.replace(/\D/g, '')].join(' ');
 async function sameCf(c, p, id = 0) {
   const x = p.cf && (await c.query('SELECT surname, name FROM people WHERE cf = $1 AND id <> $2', [p.cf, id])).rows[0];
   if (x) throw new Fail(409, `Questo codice fiscale è già di ${x.surname} ${x.name}.`);
 }
+/** Una richiesta alla volta per lo stesso indirizzo: due schede salvate insieme non possono averlo entrambe. */
+const lockMail = (c, email) => c.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['email ' + email.toLowerCase()]);
+/** L'email è di una persona sola, perché è il nome utente di chi si registra. Schede vecchie con la stessa email restano finché qualcuno non la cambia: per questo non c'è un indice unico. */
+async function sameMail(c, p, id = 0) {
+  if (!p.email) return;
+  await lockMail(c, p.email);
+  const x = (await c.query('SELECT surname, name FROM people WHERE lower(email) = lower($1) AND id <> $2 ORDER BY id LIMIT 1', [p.email, id])).rows[0];
+  if (x) throw new Fail(409, `Questa email è già di ${x.surname} ${x.name}: ogni persona deve avere la sua.`);
+}
 async function lockPerson(c, id, rev) {
-  const p = (await c.query('SELECT id, rev, surname, name, phone FROM people WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+  const p = (await c.query('SELECT id, rev, surname, name, phone, email FROM people WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
   if (!p) throw new Fail(404, 'Persona non trovata.');
   if (p.rev !== rev) throw new Fail(409, 'Qualcun altro ha appena modificato questa persona. Chiudi e riaprila.');
   return p;
@@ -325,12 +335,28 @@ function readSignup(q) {
   if (!LOGIN.test(login)) throw bad('Questo indirizzo email non si può usare come nome utente: scrivine un altro.');
   return { p, login, pass: password(q.password) };
 }
-/** Chi è già in anagrafica non si collega da solo: codice fiscale, nome e telefono li può conoscere anche qualcun altro. */
+/**
+ * La scheda di chi si registra, se è già in anagrafica; null se è nuovo. Codice fiscale, nome e telefono li può conoscere anche qualcun altro:
+ * la scheda si collega solo con l'email, che va poi confermata con il codice. In ogni caso dubbio ci pensa la segreteria.
+ */
 async function newcomer(db, p, login) {
   if ((await db.query('SELECT 1 FROM users WHERE login = $1', [login])).rows.length) throw new Fail(409, 'C’è già un accesso con questa email. Se hai dimenticato la password chiedine una nuova alla segreteria.');
-  const near = (await db.query(`SELECT surname, name, cf FROM people WHERE cf = $1 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL)])).rows;
-  const same = x => CF.words(x.surname + ' ' + x.name).join(' ');
-  if (near.some(x => x.cf === p.cf || same(x) === same(p))) throw new Fail(409, 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di attivare il tuo accesso.');
+  const near = (await db.query(`SELECT *, EXISTS (SELECT 1 FROM users u WHERE u.person_id = people.id) AS taken FROM people
+    WHERE cf = $1 OR lower(email) = $3 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2 ORDER BY id FOR UPDATE`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL), login])).rows;
+  const names = x => CF.words(x.surname + ' ' + x.name).join(' '), his = near.filter(x => x.cf === p.cf || names(x) === names(p)), [x] = his, mail = near.filter(x => x.email.toLowerCase() === login);
+  if (!x && mail.length) throw new Fail(409, 'Questa email è già di un’altra persona nell’anagrafica del circolo: usane una tua o chiedi alla segreteria.');
+  if (!x) return null;
+  // L'email deve essere di quella scheda e di nessun'altra, e i dati di nascita non devono dire altro.
+  const fits = ['cf', 'sex', 'birth', 'birth_code'].every(k => !x[k] || x[k] === p[k]);
+  if (his.length > 1 || mail.length !== 1 || mail[0].id !== x.id || x.taken || !fits) throw new Fail(409, 'Risulti già nell’anagrafica del circolo: per avere il tuo accesso chiedi alla segreteria.');
+  return x;
+}
+/** Collega chi si registra alla scheda x: ciò che il circolo ha già scritto resta, si aggiunge solo quello che manca. */
+async function fillPerson(c, x, p) {
+  const now = { ...p }, home = ['address', 'cap', 'city', 'prov'], keep = home.some(k => x[k]); // due indirizzi non si mescolano
+  for (const k of Object.keys(p)) if (x[k] || (keep && home.includes(k))) now[k] = x[k];
+  now.search = searchText(now);
+  return (await c.query(`UPDATE people SET ${Object.keys(now).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING *`, [x.id, ...Object.values(now)])).rows[0];
 }
 const CODE_MINUTES = 15, CODE_TRIES = 5;
 const codeHash = (login, code) => createHash('sha256').update(login + ' ' + code).digest('hex');
@@ -352,7 +378,7 @@ export async function sendCode(pool, mail, q, limit) {
   }
   return {};
 }
-/** Secondo passo: con il codice giusto nascono insieme la scheda e l'accesso collegato. */
+/** Secondo passo: con il codice giusto nascono insieme la scheda e l'accesso collegato, o si collega la scheda che c'è già. */
 export async function register(pool, q) {
   const { p, login, pass: plain } = readSignup(q);
   // Il tentativo si conta prima del confronto, così le richieste in parallelo non aggirano il limite.
@@ -363,13 +389,15 @@ export async function register(pool, q) {
   return tx(pool, async c => {
     // Una registrazione alla volta: due invii insieme non creano due schede.
     await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
-    await newcomer(c, p, login);
-    const ks = Object.keys(p), { id } = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING id`, Object.values(p))).rows[0];
-    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,false) ON CONFLICT (login) DO NOTHING RETURNING *`,
-      [login, `${p.name} ${p.surname}`.slice(0, 60), p.phone, id, pass])).rows[0];
+    await lockMail(c, login);
+    const old = await newcomer(c, p, login), ks = Object.keys(p);
+    const row = old ? await fillPerson(c, old, p) : (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0];
+    // Nel frattempo la segreteria può aver creato un accesso con la stessa email, o per la stessa scheda.
+    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,false) ON CONFLICT DO NOTHING RETURNING *`,
+      [login, `${row.name} ${row.surname}`.slice(0, 60), row.phone, row.id, pass])).rows[0];
     if (!u) throw new Fail(409, 'C’è già un accesso con questa email.');
     await c.query('DELETE FROM email_codes WHERE email = $1', [login]);
-    await logPerson(c, u, 'persona registrata da sola', id);
+    await logPerson(c, u, old ? 'persona già in anagrafica, registrata da sola' : 'persona registrata da sola', row.id);
     return { user: u, cookie: await A.openSession(c, u.id) };
   });
 }
@@ -378,6 +406,7 @@ export const places = q => ({ places: findPlaces(text(q.q, 80, ''), CF.isBirth(q
 async function savePerson(c, me, id, q) {
   const old = await lockPerson(c, id, q.rev), p = readPerson(q);
   await sameCf(c, p, old.id);
+  if (p.email.toLowerCase() !== old.email.toLowerCase()) await sameMail(c, p, old.id);
   const row = (await c.query(`UPDATE people SET ${Object.keys(p).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING ${PERSON}`, [old.id, ...Object.values(p)])).rows[0];
   // Nome e telefono corretti valgono anche per le prenotazioni da oggi in poi; quelle passate restano com'erano.
   const was = fullName(old), now = fullName(row);
@@ -933,7 +962,7 @@ export const routes = {
   'POST /api/places': [STAFF, async ({ q }) => places(q)],
   'POST /api/people': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     const p = readPerson(q), ks = Object.keys(p);
-    await sameCf(c, p);
+    await sameCf(c, p); await sameMail(c, p);
     const row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING ${PERSON}`, Object.values(p))).rows[0];
     await logPerson(c, me, 'persona inserita', row.id);
     return { person: person(row) };
