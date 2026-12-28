@@ -773,6 +773,16 @@ async function settlePlace() {
 }
 
 // ---------- giocatore ----------
+/** Il giocatore parte dall'elenco dei circoli; il circolo scelto sta nell'indirizzo, così ricaricando si resta lì e il tasto Indietro torna all'elenco. */
+const IN = '#prenota', inClub = () => location.hash === IN;
+/** Elenco dei circoli. Per ora ce n'è uno, quello di questa installazione. */
+function vClubs() {
+  const C = S.cfg;
+  return `<div class="clubs"><h2 id="top" tabindex="-1">Dove vuoi giocare?</h2><p class="mut">Scegli il circolo in cui prenotare.</p>
+ <ul><li><button id="club-1" data-a="club"><span><b>${esc(C.name)}</b><small>${sportNames(R.sportsOf(C)).map((n, i) => i ? n.toLowerCase() : n).join(', ')}</small></span><em>${R.catOn(S.mycards, today()) === 'socio' ? 'Socio' : 'Frequentatore'}</em></button></li></ul></div>`;
+}
+/** Dall'elenco al circolo e ritorno: si riparte dall'inizio della pagina. */
+function moved() { hide(); draw(); scrollTo(0, 0); $('#top')?.focus({ preventScroll: true }); }
 /** Ore libere con i campi (cs). Senza una durata vale la più breve che si può prenotare a quell'ora. */
 function freeAt(sport, date, want) {
   const C = S.cfg, { open, close: shutAt } = R.hours(C, date), o = [];
@@ -813,7 +823,7 @@ function vPlay() {
   const fixed = R.turnsOn(C, U.sport, U.pday), from = ({ t, dur, cs }) => { const ps = cs.flatMap(c => SPORTS[U.sport].pl.map(n => R.price(C, c.id, U.sport, R.catOn(S.mycards, U.pday), t, dur, n))), lo = Math.min(...ps); return (ps.some(p => p !== lo) ? 'da ' : '') + eur(lo); };
   const parts = [['Mattina', 0, 780], ['Pomeriggio', 780, 1080], ['Sera', 1080, 1440]].map(([l, a, z]) => [l, fr.filter(f => f.t >= a && f.t < z)]).filter(x => x[1].length);
   const mine = S.b.filter(b => b.mine && live(b) && R.instant(b.date, b.start + b.dur) > Date.now()), owed = S.b.filter(b => b.mine && b.st === 'tardiva' && due(b));
-  return `<div class="play"><section><h2>Prenota un campo</h2><button class="link toside" data-a="toside">Vai a tariffe${S.purse == null ? '' : ', credito'} e prenotazioni</button><div class="sports" role="group" aria-label="Sport">${kinds.map(k => { const s = SPORTS[k], q = courts().filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>
+  return `<div class="play"><section><h2 id="top" tabindex="-1">Prenota un campo</h2><button class="link toside" data-a="toside">Vai a tariffe${S.purse == null ? '' : ', credito'} e prenotazioni</button><div class="sports" role="group" aria-label="Sport">${kinds.map(k => { const s = SPORTS[k], q = courts().filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>
  <h3>${longD(U.pday)}</h3><div class="days" role="group" aria-label="Giorno">${ds.map(k => `<button data-a="pday" data-v="${k}" ${on(k === U.pday)} ${C.closed.includes(k) ? 'disabled' : ''} aria-label="${longD(k)}${C.closed.includes(k) ? ', chiuso' : ''}">${k === today() ? 'Oggi' : fmt(k, { weekday: 'short' })}<b>${day(k).getUTCDate()}</b>${C.closed.includes(k) ? 'chiuso' : fmt(k, { month: 'short' })}</button>`).join('')}</div>
  ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${from(f)}<br>${fixed.some(([a]) => a === f.t) ? `<span>fino alle ${hm(f.t + f.dur)}</span><br>` : ''}<span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
  <aside id="side" tabindex="-1">${vPrices()}${S.purse == null ? '' : wallet({ credit: S.purse, surname: S.who || ME.name, name: '' }, '<button data-a="pmoves">Movimenti</button>')}<h3 style="margin:22px 0 8px">Le mie prenotazioni</h3>${mine.map(b => `<div class="mine"><b>${sn(b)}, ${cn(b.court)}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}, ${due(b) ? 'da pagare al circolo ' + eur(due(b)) : 'pagata'}<br>${b.st === 'ok' && R.instant(b.date, b.start) > Date.now() ? `<button data-a="pcancel" data-id="${b.id}" class="danger">Disdici</button>` : ''}</div>`).join('') || '<p class="mut">Nessuna prenotazione. Scegli un’ora libera per iniziare.</p>'}${owed.map(b => `<div class="mine"><b>Disdetta tardiva</b><br>${longD(b.date)}, ${hm(b.start)}<br>Resta da pagare ${eur(due(b))}</div>`).join('')}</aside></div>`;
@@ -1156,14 +1166,15 @@ function refocus(root, id, sel) { const el = id && root.querySelector('#' + CSS.
 function draw() {
   const a = document.activeElement, f = a?.id, sel = caret(a); // prima di ridisegnare anche l'intestazione
   // Dopo l'accesso, accanto al logo c'è il nome del circolo. Dove lo spazio è poco il logo si riduce alla sua icona.
-  const club = ME && S.cfg?.name;
+  // Il giocatore lo vede dopo averlo scelto, e lo preme per cambiarlo.
+  const club = ME && (staff() || inClub()) && S.cfg?.name;
   document.title = club ? `${club} - TheClub` : 'TheClub';
-  $('#club').innerHTML = club ? `<picture><source media="(max-width:1200px)" srcset="/icon.svg"><img src="/logo.svg" alt="TheClub"></picture><span>${esc(club)}</span>` : '<img src="/logo.svg" alt="TheClub">';
+  $('#club').innerHTML = club ? `<picture><source media="(max-width:1200px)" srcset="/icon.svg"><img src="/logo.svg" alt="TheClub"></picture>${staff() ? `<span>${esc(club)}</span>` : `<button id="club-change" data-a="clubs" aria-label="${esc(club)}, cambia circolo" title="Cambia circolo">${esc(club)}</button>`}` : '<img src="/logo.svg" alt="TheClub">';
   $('#nav').innerHTML = ME ? nav() : '';
   $('#who').innerHTML = ME ? staff() ? `<span>${esc(ME.name)}</span><span class="row"><button data-a="logout">Esci</button></span>`
     : `<details class="me"${$('#who details')?.open ? ' open' : ''}><summary id="me-menu" aria-label="Menu di ${esc(ME.name)}">${ico('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>')}<span>${esc(ME.name)}</span></summary><div><p class="nm2">${esc(ME.name)}</p>${S.who ? '<button data-a="me">I miei dati</button>' : ''}<button data-a="pw">Cambia password</button><button data-a="logout">Esci</button></div></details>` : '';
   const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
-  app.innerHTML = staff() ? vSeg() : vPlay();
+  app.innerHTML = staff() ? vSeg() : inClub() ? vPlay() : vClubs();
   const c2 = $('#cal'); if (c2) { if (pos) c2.scrollTo(...pos); else c2.scrollTop = Math.max(0, px(Math.min(R.clock().min, 1020) - R.hours(S.cfg, U.date).open - 60)); }
   if (days && $('.days')) $('.days').scrollLeft = days;
   if (!dlg.open) refocus(document, f, sel);
@@ -1662,6 +1673,7 @@ const ACT = {
     hide(); await refresh(); toast('Salvato');
   },
 
+  club() { history.pushState(null, '', IN); moved(); }, clubs() { history.pushState(null, '', '/'); moved(); },
   sport(e) { U.sport = e.v; draw(); }, pday(e) { U.pday = e.v; draw(); },
   time(e) { D = { k: 'play', sport: U.sport, date: U.pday, t: +e.t, np: SPORTS[U.sport].pl[0], dur: S.cfg.sp[U.sport].dur }; show(); },
   pc(e) { D.court = e.v; show(); },
@@ -1759,6 +1771,7 @@ document.addEventListener('pointercancel',()=>dragEnd(false));
 document.addEventListener('touchmove',e=>{if(G?.on)e.preventDefault()},{passive:false});
 document.addEventListener('contextmenu',e=>{if(G?.touch)e.preventDefault()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
+addEventListener('popstate', () => { if (ME && !staff() && S.cfg) moved(); });
 // Il menu del giocatore si chiude scegliendo una voce, premendo fuori o con Esc.
 document.addEventListener('click', e => { const m = $('#who details[open]'); if (m && !e.target.closest('summary')) m.open = false; });
 document.addEventListener('keydown', e => { const m = $('#who details[open]'); if (m && e.key === 'Escape') { m.open = false; m.firstChild.focus(); } });

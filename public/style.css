@@ -68,6 +68,9 @@ main:has(.cal){flex:1;min-height:0;display:flex;flex-direction:column;padding-bo
 main .cal{flex:0 1 auto;min-height:420px;max-height:none}
 }
 /* giocatore */
+.clubs{max-width:560px;margin:22px auto 0}.clubs h2{font-size:28px}.clubs ul{list-style:none;margin:20px 0 0;padding:0;display:grid;gap:12px}
+.clubs li button{width:100%;display:flex;gap:16px;align-items:center;padding:18px;border-radius:12px;text-align:left}.clubs span{flex:1;overflow-wrap:anywhere}.clubs b{display:block;font-size:20px;line-height:1.2}
+.clubs small{display:block;margin-top:4px;font-size:16px;font-weight:400;color:var(--mut)}.clubs em{font-style:normal;color:var(--act)}#top:focus{outline:0}
 .play{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:32px;max-width:1160px;margin:auto}
 .sports{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0 22px}
 .sports button{background:var(--c);color:#fff;border:0;padding:14px;display:flex;flex-direction:column;gap:10px;align-items:center;border-radius:12px;font-size:18px;line-height:1.15}
@@ -163,6 +166,7 @@ header .ic:hover{border-color:var(--ball)}
 header .ic[aria-current]{background:var(--ball);border-color:var(--ball);color:#151a24}
 .ic.todo::after{content:"";position:absolute;top:-3px;right:-3px;width:13px;height:13px;border-radius:50%;background:var(--ball);border:2px solid var(--blue)}
 #club{display:flex;align-items:center;gap:14px;min-width:0}#club img{display:block;height:34px}#club picture{flex:none}#club picture img{height:28px}#club span{border-left:1px solid rgb(255 255 255/.45);padding-left:14px;overflow-wrap:anywhere;min-width:0;max-width:16em;line-height:1.1}
+#club button{display:flex;gap:10px;align-items:center;max-width:16em;padding:6px 12px;background:none;border-color:rgb(255 255 255/.6);text-align:left;line-height:1.1;overflow-wrap:anywhere}#club button:hover{border-color:var(--ball)}#club button::after{content:"";flex:none;width:8px;height:8px;margin-top:-4px;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}
 @media(max-width:600px){#club{gap:8px}#club span{padding-left:10px}}
 .login{max-width:400px;margin:6vh auto;display:grid;gap:16px}
 .login .err:empty{display:none}
