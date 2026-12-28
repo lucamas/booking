@@ -420,6 +420,14 @@ async function savePerson(c, me, id, q) {
   await logPerson(c, me, 'persona modificata', row.id);
   return row;
 }
+/** La scheda collegata all'accesso di un giocatore. */
+async function myCard(db, me) {
+  const r = (await db.query(`SELECT ${PERSON} FROM people WHERE id = $1`, [me.person_id])).rows[0];
+  if (!r) throw new Fail(404, 'Il tuo accesso non è collegato a una scheda: chiedi alla segreteria.');
+  return r;
+}
+/** Ciò che un giocatore vede della propria scheda. */
+const mine = r => { const { surname, name, birth, birth_place, cf, email, phone, address, cap, city, prov, rev } = r; return { surname, name, birth, birth_place, cf, email, phone, address, cap, city, prov, rev }; };
 /** Parole cercate, da confrontare con people.search. */
 function likes(q) {
   const ws = text(q, 120, '').split(/\s+/).filter(Boolean).slice(0, 8);
@@ -1388,6 +1396,15 @@ export const routes = {
     return { v, cfg: pub, mycards: cards, who: me.who, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
+  // I propri dati. Il giocatore cambia solo telefono e indirizzo: nome, nascita ed email dicono chi è, e li corregge la segreteria.
+  'GET /api/play/me': [['giocatore'], async ({ pool, me }) => ({ me: mine(await myCard(pool, me)) })],
+  'POST /api/play/me': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const old = person(await myCard(c, me)), p = { ...old, rev: q.rev, phone: realPhone(text(q.phone, 25, 'Scrivi il telefono.')) };
+    for (const [k, l] of [['address', 'via e numero civico'], ['cap', 'CAP'], ['city', 'comune'], ['prov', 'provincia']]) p[k] = text(q[k], 120, `Manca ancora: ${l}.`);
+    const row = await savePerson(c, me, old.id, p);
+    await c.query('UPDATE users SET phone = $2 WHERE id = $1', [me.id, row.phone]);
+    return { me: mine(row) };
+  })],
   // I movimenti del proprio conto crediti. La descrizione di una rettifica è un appunto del gestore: il giocatore non la riceve.
   'GET /api/play/credit': [['giocatore'], async ({ pool, me }) => {
     const r = (await pool.query(`${MOVES}\n      WHERE k.person = $1 ORDER BY k.id DESC LIMIT 200`, [me.person_id])).rows;
@@ -1407,7 +1424,7 @@ export const routes = {
     // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.
     const who = await booker(c, { type: 'gioco', person: me.person_id }), name = who ? fullName(who) : me.name;
     f.cat = R.catOn(await cardsOf(c, me.person_id), f.date);
-    return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: me.phone, by: me.id, price: R.price(cfg, f.court, f.sport, f.cat, f.start, f.dur, np), light: R.light(cfg, f.court, f.sport, f.start, f.dur), pl: players(name, np) }), mine: true } };
+    return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: who?.phone || me.phone, by: me.id, price: R.price(cfg, f.court, f.sport, f.cat, f.start, f.dur, np), light: R.light(cfg, f.court, f.sport, f.start, f.dur), pl: players(name, np) }), mine: true } };
   })],
   'POST /api/play/:id/cancel': [['giocatore'], async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id);

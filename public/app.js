@@ -1046,6 +1046,12 @@ function vDlg() {
   <p id="nerr" class="err" role="alert"></p><div class="row"><button class="main" data-a="slot-save">Salva</button>${close}${t.id ? `<button class="danger" data-a="slot-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div>`;
   }
   if (D.k === 'temp') return `<h2 id="dt">Password provvisoria</h2><p style="margin:10px 0">Per ${esc(D.user.name)}, nome utente <b>${esc(D.user.login)}</b>:</p><p class="tot temp">${esc(D.temp)}</p><p class="mut" style="margin-bottom:14px">Comunicala adesso: non si potrà rivedere. Al primo accesso ne sceglierà una sua.</p><button class="main" data-a="x">Fatto</button>`;
+  if (D.k === 'me') {
+    const p = D.me, x = (k, l, o, c = '') => `<label${c && ` class="${c}"`}>${l}<input name="${k}" id="me-${k}" value="${esc(p[k])}" ${o} required></label>`;
+    return `<h2 id="dt">I miei dati</h2><dl class="facts">${[['Nome', `${p.name} ${p.surname}`], ['Nascita', [p.birth && itD(p.birth), p.birth_place].filter(Boolean).join(', ')], ['Codice fiscale', p.cf], ['Email', p.email]].filter(([, v]) => v).map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><p class="mut small">Per correggere questi dati chiedi alla segreteria.</p>
+ <form data-f="me"><div class="f me-f">${x('phone', 'Telefono', 'type="tel" autocomplete="tel" maxlength="25"', 'w')}${x('address', 'Via e numero civico', 'autocomplete="street-address" maxlength="120"', 'w')}${x('city', 'Comune', 'autocomplete="address-level2" maxlength="80"', 'w')}${x('cap', 'CAP', 'autocomplete="postal-code" maxlength="12"')}${x('prov', 'Provincia (EE per l’estero)', 'autocomplete="address-level1" maxlength="2" autocapitalize="characters"')}</div>
+ <p class="err" role="alert"></p><div class="row"><button class="main">Salva</button><button type="button" data-a="x">Chiudi</button></div></form>`;
+  }
   if (D.k === 'pw') return `<h2 id="dt">Cambia password</h2>${pwForm()}`;
 }
 /** La segreteria la apre da Configurazione, Accessi; il giocatore, che non ha l'ingranaggio, dalla banda blu. */
@@ -1129,7 +1135,8 @@ function draw() {
   document.title = club ? `${club} - TheClub` : 'TheClub';
   $('#club').innerHTML = club ? `<picture><source media="(max-width:1200px)" srcset="/icon.svg"><img src="/logo.svg" alt="TheClub"></picture><span>${esc(club)}</span>` : '<img src="/logo.svg" alt="TheClub">';
   $('#nav').innerHTML = ME ? nav() : '';
-  $('#who').innerHTML = ME ? `<span>${esc(ME.name)}</span><span class="row">${ME.must_change || staff() ? '' : '<button data-a="pw">Cambia password</button>'}<button data-a="logout">Esci</button></span>` : '';
+  $('#who').innerHTML = ME ? ME.must_change || staff() ? `<span>${esc(ME.name)}</span><span class="row"><button data-a="logout">Esci</button></span>`
+    : `<details class="me"${$('#who details')?.open ? ' open' : ''}><summary id="me-menu" aria-label="Menu di ${esc(ME.name)}">${ico('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>')}<span>${esc(ME.name)}</span></summary><div><p class="nm2">${esc(ME.name)}</p>${S.who ? '<button data-a="me">I miei dati</button>' : ''}<button data-a="pw">Cambia password</button><button data-a="logout">Esci</button></div></details>` : '';
   if (!ME) { app.innerHTML = `<form class="login" data-f="login"><h2>Accedi</h2><label>Nome utente<input name="login" id="l-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label><label>Password<input name="password" id="l-pass" type="password" autocomplete="current-password" required></label><p class="err" role="alert"></p><button class="main">Entra</button><p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria.</p></form>`; return; }
   if (ME.must_change) { app.innerHTML = `<div class="login"><div><h2>Scegli la tua password</h2><p class="mut" style="margin-top:6px">Quella che hai usato è provvisoria.</p></div></div>`; app.firstChild.insertAdjacentHTML('beforeend', pwForm()); return; }
   const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
@@ -1641,6 +1648,7 @@ const ACT = {
   async 'pcancel-ok'() { try { const r = await post(`/api/play/${D.id}/cancel`, { late: D.late }); hide(); toast(r.late ? 'Prenotazione disdetta. La quota resta dovuta.' : 'Prenotazione disdetta.'); } catch (e) { if (D) show(); throw e; } finally { await refresh(); } },
 
   pw() { D = { k: 'pw' }; show(); },
+  async me() { const { me } = await get('/api/play/me'); D = { k: 'me', me }; show(); },
   async logout() { await post('/api/logout'); if (!staff()) return location.replace('/giocatori'); ME = null; S = empty(); hide(); draw(); },
 };
 /** Dopo una vendita o una ricarica: l'incasso è fatto, si può stampare lo scontrino. */
@@ -1675,6 +1683,7 @@ async function run(fn) {
   } finally { busy = false; }
 }
 const FORMS = {
+  async me(q) { await post('/api/play/me', { ...q, rev: D.me.rev }); hide(); await refresh(); toast('Dati salvati'); },
   async login(d) { ME = (await post('/api/login', d)).user; S = empty(); badCo = {}; // niente dati di chi era entrato prima
     U.tab = 'cal'; U.conf = ''; U.date = U.pday = today(); await refresh(); },
   async password(d) { await post('/api/password', d); ME.must_change = false; hide(); await refresh(); toast('Password cambiata'); },
@@ -1717,6 +1726,9 @@ document.addEventListener('pointercancel',()=>dragEnd(false));
 document.addEventListener('touchmove',e=>{if(G?.on)e.preventDefault()},{passive:false});
 document.addEventListener('contextmenu',e=>{if(G?.touch)e.preventDefault()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&G)dragEnd(false)});
+// Il menu del giocatore si chiude scegliendo una voce, premendo fuori o con Esc.
+document.addEventListener('click', e => { const m = $('#who details[open]'); if (m && !e.target.closest('summary')) m.open = false; });
+document.addEventListener('keydown', e => { const m = $('#who details[open]'); if (m && e.key === 'Escape') { m.open = false; m.firstChild.focus(); } });
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
