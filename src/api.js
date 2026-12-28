@@ -332,8 +332,6 @@ async function lockPerson(c, id, rev) {
   if (p.rev !== rev) throw new Fail(409, 'Qualcun altro ha appena modificato questa persona. Chiudi e riaprila.');
   return p;
 }
-/** Cifre finali di un telefono, per riconoscere lo stesso numero scritto con o senza prefisso. */
-const TAIL = 9;
 /** Un numero che esiste come formato, italiano o estero con prefisso, scritto sempre allo stesso modo. Che sia di chi lo scrive non si verifica. */
 function realPhone(v) {
   const n = parsePhoneNumberFromString(v, 'IT');
@@ -371,15 +369,15 @@ function sameName(x, p) {
 }
 /**
  * La scheda che il circolo ha già di questa persona: x se è sicura, ask se bisogna chiedere all'utente se è la sua, doubt se deve pensarci la segreteria (other: l'email è nella scheda di un'altra persona). Conta l'email, già confermata con il codice:
- * codice fiscale, nome e telefono li può conoscere anche qualcun altro, quindi da soli non bastano a collegare.
+ * codice fiscale, nome e telefono li può conoscere anche qualcun altro, quindi da soli non bastano a collegare. Senza una scheda con la sua email ne nasce una nuova, anche se è un doppione: lo sistema la segreteria, senza fermare chi prenota.
  */
 async function findCard(db, p) {
   const login = p.email.toLowerCase();
+  if (!login) return {}; // chi entra con un nome utente non ha un'email confermata
   const near = (await db.query(`SELECT *, EXISTS (SELECT 1 FROM users u WHERE u.person_id = people.id) AS taken FROM people
-    WHERE cf = $1 OR $3 <> '' AND lower(email) = $3 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2 ORDER BY id FOR UPDATE`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL), login])).rows;
-  // Chi entra con un nome utente non ha un'email confermata: nessuna scheda si collega da sola.
-  const [x, ...more] = near.filter(y => login && y.email.toLowerCase() === login);
-  if (!x) return { doubt: near.some(y => y.cf === p.cf || sameName(y, p)) };
+    WHERE cf = $1 OR lower(email) = $2 ORDER BY id FOR UPDATE`, [p.cf, login])).rows;
+  const [x, ...more] = near.filter(y => y.email.toLowerCase() === login);
+  if (!x) return {};
   // Con un altro codice fiscale è un'altra persona che usa la stessa email. Gli altri dati diversi li corregge l'utente.
   if (x.cf && x.cf !== p.cf && !CF.matches(x.cf, p.cf)) return { doubt: true, other: true };
   if (more.length || x.taken || near.some(y => y !== x && y.cf === p.cf)) return { doubt: true };
@@ -422,7 +420,11 @@ async function joinClub(c, me, share, mine) {
     x = r.x || r.ask;
   }
   if (x) row = await takeData(c, me, x, p);
-  else { const ks = Object.keys(p); row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0]; }
+  else {
+    // Il codice fiscale è di una scheda sola: se è già in un'altra, la nuova nasce senza.
+    if (p.cf && (await c.query('SELECT 1 FROM people WHERE cf = $1', [p.cf])).rows.length) { p.cf = ''; p.search = searchText(p); }
+    const ks = Object.keys(p); row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0];
+  }
   await c.query('UPDATE users SET person_id = $2, phone = $3, profile = NULL, asked = false WHERE id = $1', [me.id, row.id, row.phone]);
   await logPerson(c, me, x ? 'dati condivisi alla prima prenotazione' : 'persona inserita alla prima prenotazione', row.id);
   return row.id;
@@ -1075,7 +1077,9 @@ export const routes = {
     if (!LOGIN.test(login)) throw bad('Il nome utente deve avere almeno 3 caratteri: lettere, numeri, punto, trattino o un indirizzo email.');
     const r = await pool.query(`INSERT INTO users (login, name, phone, role, person_id, pass) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (login) DO NOTHING RETURNING ${USER}`,
       [login, u.name, u.phone, u.role, u.person, await A.hash(temp)]);
-    if (!r.rows[0]) throw new Fail(409, 'Questo nome utente è già in uso.');
+    // Chi si è registrato e non ha ancora prenotato non è in elenco: senza saperlo non si capirebbe perché non si può creare.
+    if (!r.rows[0]) throw new Fail(409, (await pool.query(`SELECT 1 FROM users WHERE login = $1 AND ${HIDDEN}`, [login])).rows.length
+      ? 'Questa persona si è già registrata da sola. Scrivi questa email nella sua scheda in Persone: si collegherà alla prima prenotazione.' : 'Questo nome utente è già in uso.');
     return { user: r.rows[0], temp };
   }],
   'POST /api/users/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
