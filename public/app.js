@@ -471,9 +471,11 @@ const itD = k => k.split('-').reverse().join('/');
 function vPeople() {
   const { people: ps, total } = S;
   return `<div class="bar"><h2>Persone</h2><input class="find" id="pfind" type="search" placeholder="Cerca una persona" aria-label="Cerca per nome, telefono, email o codice fiscale" value="${esc(U.who)}"><button class="main" data-a="person-new">Nuova persona</button></div>
- ${ps.length ? `<div class="users"><table><thead><tr><th>Cognome e nome</th><th>Categoria</th><th>Nascita</th><th>Codice fiscale</th><th>Telefono</th><th>Email</th></tr></thead><tbody>${ps.map(p => `<tr><td><button class="link" data-a="person" data-id="${p.id}">${esc(p.surname)} ${esc(p.name)}</button></td><td>${kind(p)}</td><td>${p.birth ? itD(p.birth) : ''}</td><td>${p.cf || '<span class="mut">Da completare</span>'}</td><td>${esc(p.phone)}</td><td>${esc(p.email)}</td></tr>`).join('')}</tbody></table></div>${total > ps.length ? `<p class="mut" style="margin-top:12px">Sono le prime ${ps.length} di ${total}: usa la ricerca per trovare le altre.</p>` : ''}`
+ ${ps.length ? `<div class="users"><table><thead><tr><th>Cognome e nome</th><th>Categoria</th><th>Nascita</th><th>Codice fiscale</th><th>Telefono</th><th>Email</th></tr></thead><tbody>${ps.map(p => `<tr><td>${mark(p)}<button class="link" data-a="person" data-id="${p.id}">${esc(p.surname)} ${esc(p.name)}</button></td><td>${kind(p)}</td><td>${p.birth ? itD(p.birth) : ''}</td><td>${p.cf || '<span class="mut">Da completare</span>'}</td><td>${esc(p.phone)}</td><td>${esc(p.email)}</td></tr>`).join('')}</tbody></table></div>${total > ps.length ? `<p class="mut" style="margin-top:12px">Sono le prime ${ps.length} di ${total}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${U.who.trim() ? 'Nessuna persona trovata' : 'Nessuna persona inserita'}</h3><p class="mut">${U.who.trim() ? 'Controlla la ricerca o inseriscila con “Nuova persona”.' : 'Inizia con “Nuova persona”.'}</p></div>`}`;
 }
+/** Stella piena per i soci, cerchio vuoto per i frequentatori. Il significato è scritto nella colonna Categoria. */
+const mark = p => `<svg class="mark${p.card ? ' soc' : ''}" viewBox="0 0 24 24" aria-hidden="true">${p.card ? '<path d="m12 2.2 3 6.4 7 .9-5.1 4.8 1.3 6.9L12 17.8l-6.2 3.4 1.3-6.9L2 9.5l7-.9z"/>' : '<circle cx="12" cy="12" r="7"/>'}</svg>`;
 const kind = p => p.card ? `<b>Socio</b> fino al ${itD(p.card)}` : 'Frequentatore';
 
 // ---------- tessere ----------
