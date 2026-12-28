@@ -1687,7 +1687,7 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
     // La segreteria sistema il doppione: la prenotazione, con la tariffa giusta, e l'accesso sulla scheda del socio, via l'altra, poi l'email.
     const w = await plays(c, 660); assert.equal(w.b.cat, 'esterno');
     const type = (await boss('/api/card-types', { name: 'Doppioni', price: 0, expires: R.add(R.today(), 30) })).type;
-    assert.equal((await desk('/api/memberships', { person: old.id, type: type.id, start: R.today(), price: 0, end: type.expires, details: { ...a, address: 'Via Vecchia 1', cap: '24100', city: 'Bergamo', prov: 'BG' } })).status, 200);
+    assert.equal((await desk('/api/memberships', { person: old.id, type: type.id, start: R.today(), price: 0, end: type.expires, details: { ...a, email: 'vecchia@example.com', address: 'Via Vecchia 1', cap: '24100', city: 'Bergamo', prov: 'BG' } })).status, 200);
     assert.equal((await desk('/api/credits', { key: crypto.randomUUID(), person: old.id, paid: 1500, bonus: 0 })).status, 200);
     const mv = (await desk(`/api/bookings/${w.b.id}/player`, { rev: w.b.rev, i: 0, person: old.id })).b; assert.equal(mv.person, old.id); assert.equal(mv.cat, 'socio');
     const u = (await desk('/api/users')).users.find(x => x.login === f.email);
