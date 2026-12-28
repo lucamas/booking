@@ -132,12 +132,34 @@ test('venti richieste nello stesso istante: una sola prenotazione', async () => 
 });
 
 test('campo multisport: il calcio occupa il tennis, e i minimi di durata valgono', async () => {
-  assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'calcio', start: 600, np: 10 }))).status, 200);
+  assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'calcio', start: 600, np: 1 }))).status, 200);
   assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'tennis', start: 660, dur: 60, np: 2 }))).status, 409);
   assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'tennis', start: 690, dur: 60, np: 2 }))).status, 200);
-  assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'calcio', start: 750, dur: 60, np: 10 }))).status, 400);
+  assert.equal((await desk('/api/bookings', form({ court: 'm1', sport: 'calcio', start: 750, dur: 60, np: 1 }))).status, 400);
   assert.equal((await desk('/api/bookings', form({ court: 't1', sport: 'padel' }))).status, 400);
   assert.equal((await desk('/api/bookings', form({ start: 615 }))).status, 400);
+});
+
+test('calcio a 5: quota unica, e le prenotazioni in dieci quote si adeguano solo se intatte', async () => {
+  const d = R.add(D, 40), mk = async start => (await desk('/api/bookings', form({ court: 'm2', sport: 'calcio', date: d, start, np: 1, name: 'Squadra' }))).b[0];
+  const get = async id => (await state(d, d)).b.find(b => b.id === id), ten = [{ n: 'Squadra', paid: 0 }, ...Array.from({ length: 9 }, () => ({ n: '', paid: 0 }))];
+  const a = await mk(600), paid = await mk(690), named = await mk(780), back = await mk(870);
+  assert.deepEqual(R.shares(a), [a.price]);
+  assert.equal((await desk('/api/bookings', form({ court: 'm2', sport: 'calcio', date: d, start: 960, np: 10 }))).status, 400);
+  await pool.query('UPDATE bookings SET pl = $2 WHERE id = ANY($1)', [[a.id, paid.id, named.id, back.id], JSON.stringify(ten)]);
+  const pay = (b, body) => desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, ...body });
+  const p1 = (await pay(paid, { i: 3, paid: true })).b; assert.equal(p1.pl[3].paid, R.shares(p1)[3]);
+  await desk(`/api/bookings/${named.id}/player`, { rev: named.rev, i: 1, n: 'Ospite' });
+  const b1 = (await pay(back, { i: 0, paid: true })).b; await pay(b1, { i: 0, paid: false });
+  const c0 = (await state(R.today(), R.today())).cash;
+  const v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
+  await pool.query('DELETE FROM schema_version WHERE v = $1', [v]); await migrate(pool);
+  const now = await get(a.id); assert.deepEqual([now.pl, now.price, R.due(now)], [[{ n: 'Squadra', paid: 0 }], a.price, a.price]);
+  assert.deepEqual(await get(paid.id), p1); assert.equal((await get(named.id)).pl[1].n, 'Ospite'); assert.equal((await get(back.id)).pl.length, 10);
+  assert.deepEqual((await state(R.today(), R.today())).cash, c0);
+  // Quella rimasta in dieci quote si sposta senza perdere i pagamenti.
+  const moved = await desk('/api/bookings/' + paid.id, form({ court: 'm2', sport: 'calcio', date: R.add(d, 1), start: 690, np: 10, name: 'Squadra', rev: p1.rev }));
+  assert.equal(moved.status, 200); assert.deepEqual(moved.b.pl, p1.pl);
 });
 
 test('quote, incassi e restituzioni tornano al centesimo', async () => {

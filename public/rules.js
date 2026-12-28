@@ -9,10 +9,10 @@ const START_COURTS = [
   { id: 'p1', n: 'Padel 1', sp: ['padel'] }, { id: 'p2', n: 'Padel 2', sp: ['padel'] }, { id: 'p3', n: 'Padel 3', sp: ['padel'] },
   { id: 's1', n: 'Squash', sp: ['squash'] },
 ];
-// pl = giocatori ammessi, il primo è quello proposto. dbl = singolo e doppio hanno tariffe diverse.
+// pl = quante quote, una per giocatore: la prima è quella proposta. Nel calcio a 5 la quota è unica e la paga chi prenota. dbl = singolo e doppio hanno tariffe diverse.
 export const SPORTS = {
   tennis: { n: 'Tennis', pl: [2, 4], dbl: true }, padel: { n: 'Padel', pl: [4] },
-  calcio: { n: 'Calcio a 5', pl: [10] }, squash: { n: 'Squash', pl: [2] },
+  calcio: { n: 'Calcio a 5', pl: [1] }, squash: { n: 'Squash', pl: [2] },
 };
 export const TYPES = { gioco: 'Prenotazione', lezione: 'Lezione', torneo: 'Torneo', manutenzione: 'Manutenzione', corso: 'Corso', chiusura: 'Chiusura' };
 /** Tipi che occupano il campo senza che nessuno ci giochi: se il circolo chiude non vanno spostati. */

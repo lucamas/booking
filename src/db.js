@@ -434,6 +434,12 @@ UPDATE config SET data = data #- '{credit,who}';
 -- Le chiusure erano solo giorni interi: ora hanno primo e ultimo giorno e, se non durano tutto il giorno, le ore.
 UPDATE config SET data = jsonb_set(data, '{closed}', (SELECT coalesce(jsonb_agg(CASE jsonb_typeof(x) WHEN 'string' THEN jsonb_build_object('id', n, 'from', x, 'to', x) ELSE x END ORDER BY n), '[]')
   FROM jsonb_array_elements(data->'closed') WITH ORDINALITY AS t (x, n)));
+`, `
+-- Calcio a 5: una quota unica al posto di dieci. Le prenotazioni già fatte si adeguano solo se nessuno ha mai pagato e non ci sono altri nomi né articoli: le altre restano com'erano.
+UPDATE bookings b SET pl = jsonb_build_array(b.pl->0), rev = rev + 1
+  WHERE b.sport = 'calcio' AND b.type = 'gioco' AND jsonb_array_length(b.pl) > 1
+    AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(b.pl) WITH ORDINALITY AS t(p, i) WHERE (t.p->>'paid')::int <> 0 OR t.p ? 'art' OR t.i > 1 AND coalesce(t.p->>'n', '') <> '')
+    AND NOT EXISTS (SELECT 1 FROM payments y WHERE y.booking_id = b.id) AND NOT EXISTS (SELECT 1 FROM credit_moves m WHERE m.booking_id = b.id);
 `];
 
 /** Le schede inserite prima della regola sulla forma dei dati (cf.js) si sistemano tutte insieme, con le prenotazioni da oggi in poi. */
