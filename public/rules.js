@@ -110,6 +110,8 @@ export const catOn = (cards, date) => cards.some(m => m.s <= date && date <= m.e
 export const isDouble = (sport, np) => !!SPORTS[sport].dbl && np > 2;
 export const formatName = np => np > 2 ? 'Doppio' : 'Singolo';
 /** Descrizione di un campo: ciò che il gestore non ha indicato è ''. */
+/** Dimensione massima della foto del circolo. La pagina rimpicciolisce l'immagine finché ci sta. */
+export const PHOTO_MAX = 600_000;
 export const about = (cfg, id) => ({ fondo: '', cop: '', luci: '', ...cfg.about[id] });
 export const FLOORS = ['Terra rossa', 'Erba sintetica', 'Erba naturale', 'Cemento', 'Resina', 'Sintetico', 'Moquette', 'Parquet'];
 /** Costo della luce su un campo per lo sport: nulla dove è compresa nella tariffa. */

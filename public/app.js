@@ -243,6 +243,7 @@ function vNames() {
   const sel = (k, l, v, o) => `<label>${l}<select id="c-${k.replaceAll('.', '-')}" data-cfg="${k}">${opts([['', 'Da indicare'], ...o], v)}</select></label>`;
   return `<p class="mut">Ogni valore si salva appena esci dalla casella. I nomi compaiono nel calendario e ai giocatori; le prenotazioni già fatte restano al loro posto.</p>
  <div class="names"><h3>Nome del circolo</h3>${x('name', 'Circolo', C.name)}</div>
+ <h3 style="margin-top:26px">Foto del circolo</h3><div class="logo"><div class="pic cover">${C.photo ? photo('Foto del circolo') : '<span class="mut small">Nessuna foto</span>'}</div><div><div class="row"><label class="btn">${C.photo ? 'Cambia foto' : 'Carica foto'}<input type="file" id="photo" accept="image/png,image/jpeg,image/webp" aria-label="${C.photo ? 'Cambia' : 'Carica'} la foto del circolo"></label>${C.photo ? '<button class="danger" data-a="photo-del" aria-label="Togli la foto del circolo">Togli</button>' : ''}</div><p class="mut small">I giocatori la vedono come sfondo del circolo, nell’elenco in cui scelgono dove giocare. Meglio una foto orizzontale. PNG, JPG o WebP.</p></div></div>
  <div class="bar" style="margin:26px 0 4px"><h3>Campi</h3>${us() ? '<button class="main" data-a="court-new">Nuovo campo</button>' : ''}</div><p class="mut">${us() ? '' : 'I campi e i loro sport li imposta TheClub: per aggiungerne o toglierne uno contattaci. '}Superficie e copertura descrivono il campo ai giocatori: ciò che resta da indicare non si mostra. Dove le luci sono comprese il prezzo non aumenta con il buio e il giocatore lo legge accanto alla tariffa; dove sono a parte si aggiunge, dalle ${hm(C.luci)}, il costo scritto in Orari e tariffe.</p>
  <datalist id="floors">${R.FLOORS.map(f => `<option value="${f}">`).join('')}</datalist>
  <div class="courts">${courts().map(c => { const p = `about.${c.id}.`, d = R.about(C, c.id); return `<div class="nm" role="group" aria-label="${esc(c.n)}">${pic(c.sp)}<div>${x('courts.' + c.id, sportNames(c.sp).join(' e '), c.n)}${x(p + 'fondo', 'Superficie', d.fondo).replace('<input', '<input list="floors" placeholder="Da indicare"')}${sel(p + 'cop', 'Copertura', d.cop, [['si', 'Coperto'], ['no', 'Scoperto']])}${sel(p + 'luci', 'Luci in tariffa', d.luci, [['si', 'Comprese'], ['no', 'A parte']])}</div>${us() ? `<button data-a="court" data-id="${c.id}" aria-label="Modifica ${esc(c.n)}: sport, posizione o togli">Modifica</button>` : ''}</div>`; }).join('')}</div>
@@ -416,8 +417,8 @@ async function saveCompany(id, key, value) {
   if (m) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
   $(`#${at}-e`).textContent = m;
 }
-/** Converte l'immagine scelta in PNG, rimpicciolita finché sta nel limite del server. Restituisce il contenuto in base64. */
-async function toPng(file) {
+/** Converte l'immagine scelta in PNG (loghi) o JPEG (foto), rimpicciolita finché sta nel limite del server. Restituisce il contenuto in base64, senza i dati nascosti del file, come il luogo dello scatto. */
+async function toImage(file, type, side, max) {
   const img = new Image();
   try {
     if (file.size > 20e6) throw 0;
@@ -425,19 +426,25 @@ async function toPng(file) {
     await img.decode();
     if (!img.naturalWidth || !img.naturalHeight) throw 0;
   } catch { throw new Error('Non riesco a leggere questa immagine. Usa un file PNG, JPG, WebP o SVG fino a 20 MB.'); }
-  const w = img.naturalWidth, h = img.naturalHeight, most = 1200 / Math.max(w, h);
+  const w = img.naturalWidth, h = img.naturalHeight, most = side / Math.max(w, h);
   // Un SVG si può ingrandire senza perdere qualità, una foto no.
   for (let k = file.type === 'image/svg+xml' ? most : Math.min(1, most); ; k *= .8) {
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
-    const s = c.toDataURL('image/png').split(',')[1];
-    if (s.length * .75 <= CO.LOGO_MAX) return s;
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; if (type === 'image/jpeg') { x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); } x.drawImage(img, 0, 0, c.width, c.height);
+    const s = c.toDataURL(type, .82).split(',')[1];
+    if (s.length * .75 <= max) return s;
   }
 }
 async function saveLogo(id, file) {
-  const { company } = await post('/api/companies/logo', { id, png: file ? await toPng(file) : null });
+  const { company } = await post('/api/companies/logo', { id, png: file ? await toImage(file, 'image/png', 1200, CO.LOGO_MAX) : null });
   putCompany(company); draw(); toast(file ? 'Logo caricato' : 'Logo tolto');
 }
+async function savePhoto(file) {
+  const { cfg } = await post('/api/photo', { jpg: file ? await toImage(file, 'image/jpeg', 1600, R.PHOTO_MAX) : null });
+  S.cfg = cfg; draw(); toast(file ? 'Foto caricata' : 'Foto tolta');
+}
+/** Foto del circolo. L'indirizzo cambia con la foto, così il browser può tenerne una copia. */
+const photo = alt => `<img src="/api/photo?v=${S.cfg.photo}" alt="${alt}">`;
 function vUsers() {
   return `<div class="bar"><h2>Accessi</h2><button data-a="pw">Cambia la mia password</button><button class="main" data-a="user-new">Nuovo accesso</button></div><p class="mut">Chi ha un accesso entra con nome utente e password. ${ME.role === 'gestore' ? 'Il gestore cambia anche tariffe e accessi del personale; la segreteria gestisce prenotazioni e giocatori.' : 'Qui gestisci gli accessi dei giocatori.'}</p>
  <div class="users"><table><thead><tr><th>Nome</th><th>Nome utente</th><th>Ruolo</th><th>In anagrafica</th><th>Telefono</th><th></th></tr></thead><tbody>${S.users.map(u => `<tr class="${u.active ? '' : 'off'}"><td>${esc(u.name)}</td><td>${esc(u.login)}</td><td>${u.super ? 'TheClub' : ROLES[u.role]}${u.active ? '' : ', disattivato'}</td><td>${u.person ? `${esc(u.who)}, ${u.card ? 'Socio' : 'Frequentatore'}` : u.role === 'giocatore' ? '<span class="mut">Da collegare</span>' : ''}</td><td>${esc(u.phone)}</td><td>${u.super && !us() ? '' : `<button data-a="user" data-id="${u.id}" aria-label="Modifica ${esc(u.name)}">Modifica</button>`}</td></tr>`).join('')}</tbody></table></div>`;
@@ -779,7 +786,7 @@ const IN = '#prenota', inClub = () => location.hash === IN;
 function vClubs() {
   const C = S.cfg;
   return `<div class="clubs"><h2 id="top" tabindex="-1">Dove vuoi giocare?</h2><p class="mut">Scegli il circolo in cui prenotare.</p>
- <ul><li><button id="club-1" data-a="club"><span><b>${esc(C.name)}</b><small>${sportNames(R.sportsOf(C)).map((n, i) => i ? n.toLowerCase() : n).join(', ')}</small></span><em>${R.catOn(S.mycards, today()) === 'socio' ? 'Socio' : 'Frequentatore'}</em></button></li></ul></div>`;
+ <ul><li><button id="club-1" data-a="club"${C.photo ? ' class="ph"' : ''}>${C.photo ? photo('') : ''}<span><b>${esc(C.name)}</b><small>${sportNames(R.sportsOf(C)).map((n, i) => i ? n.toLowerCase() : n).join(', ')}</small></span><em>${R.catOn(S.mycards, today()) === 'socio' ? 'Socio' : 'Frequentatore'}</em></button></li></ul></div>`;
 }
 /** Dall'elenco al circolo e ritorno: si riparte dall'inizio della pagina. */
 function moved() { hide(); draw(); scrollTo(0, 0); $('#top')?.focus({ preventScroll: true }); }
@@ -1537,7 +1544,7 @@ const ACT = {
   async del() { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev }); hide(); await refresh(); toast(refund({ ...b, st: 'annullata' }) ? 'Annullata. Ci sono quote da restituire: le trovi nel Riepilogo, dall’ingranaggio.' : due({ ...b, st: 'annullata' }) ? 'Annullata. Restano articoli da incassare: li trovi nel Riepilogo, dall’ingranaggio.' : 'Prenotazione annullata.', r.op); },
   async delall(e) { const b = cur(), r = await post(at(b) + '/cancel', { rev: b.rev, following: true, court: e.v === 'court' }); hide(); await refresh(); toast(r.n > 1 ? `Annullate ${r.n} prenotazioni` : 'Prenotazione annullata.', r.op); },
   async undo() { const op = undoOp; if (!op) return; undoOp = null; $('#toast').hidden = true; await post('/api/undo', { op }); await refresh(); toast('Ripristinata.'); },
-  'logo-del': e => saveLogo(e.v),
+  'logo-del': e => saveLogo(e.v), 'photo-del': () => savePhoto(),
   async cfg(e) { await saveCfg(e.k, e.v); },
   checked: () => saveCfg('checked', true),
   async 'close-add'() { const v = $('#newclose').value; if (!v) return; const n = await saveCfg('close-add', v); toast(n ? `Chiusura aggiunta: ${n === 1 ? 'c’è 1 prenotazione' : `ci sono ${n} prenotazioni`} da spostare` : 'Chiusura aggiunta'); },
@@ -1896,6 +1903,7 @@ document.addEventListener('change', e => {
     if (k === 'court' || k === 'sport') { const c = court(f.court); if (k === 'court' && !formSports(f).includes(f.sport)) f.sport = c.sp[0]; if (f.sport !== was) { f.dur = f.type === 'lezione' ? f.dur : S.cfg.sp[f.sport].dur; f.np = SPORTS[f.sport].pl[0]; } }
     check();
   } else if (t.dataset.co) { const { co, k } = t.dataset, v = t.value; act(() => saveCompany(co, k, v)); }
+  else if (t.id === 'photo') { const f = t.files[0]; t.value = ''; if (f) act(() => savePhoto(f)); }
   else if (t.dataset.logo) { const f = t.files[0]; t.value = ''; if (f) act(() => saveLogo(t.dataset.logo, f)); }
   else if (t.dataset.cfg) {
     const k = t.dataset.cfg, v = /^(name|courts\.|about\.|credit\.who|doc\.(ip|serial))/.test(k) ? t.value : /^doc\.(on|tls)$|\.ext$/.test(k) ? t.value === 'true' : t.value === '' ? NaN : +t.value;

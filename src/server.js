@@ -7,6 +7,7 @@ import { mailer } from './mail.js';
 import { routes, register, sendCode, places, Fail } from './api.js';
 import { printerUrl } from '../public/rules.js';
 import { LOGO_MAX } from '../public/company.js';
+import { PHOTO_MAX } from '../public/rules.js';
 
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const PUB = new URL('../public/', import.meta.url);
@@ -62,7 +63,7 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
     const token = tokenOf(req);
     // Una pagina di un altro sito non può inviare questa intestazione a nome dell'utente.
     if (req.method === 'POST' && req.headers['x-app'] !== '1') throw new Fail(403, 'Richiesta non consentita.');
-    const q = req.method === 'POST' ? await readBody(req, url.pathname === '/api/companies/logo' ? LOGO_MAX * 1.4 : 32768) : Object.fromEntries(url.searchParams);
+    const q = req.method === 'POST' ? await readBody(req, ({ '/api/companies/logo': LOGO_MAX, '/api/photo': PHOTO_MAX })[url.pathname] * 1.4 || 32768) : Object.fromEntries(url.searchParams);
     const at = req.method + ' ' + url.pathname;
     if (at === 'POST /api/login') return login(req, q);
     if (at === 'POST /api/register/code') { open(req, 'c:', 30); return sendCode(pool, mail, q, login => count('e:' + login, 4)); }
