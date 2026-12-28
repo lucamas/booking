@@ -935,6 +935,7 @@ function vDlg() {
   ${ds.length > 1 ? `<label style="margin-bottom:14px">Durata<select id="d-dur">${opts(ds.map(d => [d, d + ' minuti']), dur)}</select></label>` : ''}${SPORTS[D.sport].dbl ? `<label style="margin-bottom:14px">Singolo o doppio<select id="d-np">${opts(formats(D.sport), D.np)}</select></label>` : ''}
   <p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, D.np)[0])} a testa<br><span class="small">${playRate(D, dur)}. Si paga al circolo, ognuno la sua quota.</span></p>
   <p class="mut small" style="margin-bottom:14px">Prenoti a nome di ${esc(S.who || ME.name)}. Disdetta gratuita fino a ${C.free} ore prima.</p>
+  ${S.share ? `<p class="note">È la tua prima prenotazione in questo circolo. Confermando, i dati della tua registrazione (nome, sesso, data e luogo di nascita, codice fiscale, indirizzo, telefono ed email) saranno condivisi con la gestione dell’impianto, <b>${esc(C.name)}</b>.</p>` : ''}${D.err ? `<p class="err" role="alert" style="margin-bottom:14px">${esc(D.err)}</p>` : ''}
   <div class="row"><button class="main" data-a="pbook">Conferma la prenotazione</button><button data-a="x">Indietro</button></div>`;
   }
   if (D.k === 'pmoves') return `<h2 id="dt">Movimenti del conto</h2><p>Saldo <b>${eur(S.purse ?? 0)}</b></p><ul class="rlist pmoves">${D.moves.map(k => `<li><div>${moveText(k)}<small>${when(k.at)}</small></div><div><b class="${k.amount > 0 ? 'in' : ''}">${k.amount > 0 ? '+' : '−'} ${eur(Math.abs(k.amount))}</b><small>saldo ${eur(k.balance)}</small></div></li>`).join('')}</ul>${D.moves.length === 200 ? '<p class="mut small">Sono gli ultimi 200 movimenti.</p>' : ''}<button class="main" data-a="x">Chiudi</button>`;
@@ -1688,8 +1689,8 @@ const ACT = {
   async pmoves() { const { moves } = await get('/api/play/credit'); D = { k: 'pmoves', moves }; show(); },
   async pbook() {
     const { court, sport, date, t, dur, np } = D;
-    try { const { b } = await post('/api/play', { court, sport, date, start: t, dur, np }); S.b.push(b); D = { k: 'done', b }; show(); }
-    catch (e) { if (e.status === 409) { await load(); if (D) show(); draw(); } throw e; }
+    try { const { b } = await post('/api/play', { court, sport, date, start: t, dur, np, share: S.share }); S.b.push(b); D = { k: 'done', b }; show(); }
+    catch (e) { if (e.status === 409) { await load(); if (D) { D.err = S.share ? e.message : ''; show(); } draw(); } throw e; }
     await refresh();
   },
   pcancel(e) { D = { k: 'pcancel', id: e.id }; show(); },

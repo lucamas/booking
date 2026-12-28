@@ -422,6 +422,10 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS super boolean NOT NULL DEFAULT false 
 `, `
 -- Foto del circolo, sempre JPEG: fa da sfondo nell'elenco dei circoli. La sua versione è in config (photo), così chi ha la pagina aperta la vede cambiare.
 CREATE TABLE IF NOT EXISTS club_photo (id int PRIMARY KEY CHECK (id = 1), jpg bytea NOT NULL);
+`, `
+-- Chi si registra ha i suoi dati solo in TheClub (profile), finché non prenota: allora passano nella scheda del circolo e profile si svuota.
+-- asked: ha provato a prenotare, accettando di condividere i dati, ma la segreteria deve prima collegare la sua scheda.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile jsonb, ADD COLUMN IF NOT EXISTS asked boolean NOT NULL DEFAULT false;
 `];
 
 export function connect(url) {
