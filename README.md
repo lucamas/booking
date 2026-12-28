@@ -1,4 +1,4 @@
-# Prenotazione campi
+# TheClub
 
 Applicazione web per prenotare i campi di un circolo sportivo: tennis, padel, squash e calcio a 5.
 Le prenotazioni stanno in un unico database, quindi tutti vedono lo stesso calendario.
