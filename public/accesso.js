@@ -60,6 +60,7 @@ function resend(form, send) {
   });
 }
 
+CF.tidyFields(document);
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const txt = (id, label, attrs, w) => `<label${w ? ' class="w"' : ''}>${label}<input id="${id}" required ${attrs}></label>`;
 function register() {

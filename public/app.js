@@ -1875,6 +1875,7 @@ document.addEventListener('input', e => {
   }
   if (t.id === 'find') { U.find = t.value; draw(); }
 });
+CF.tidyFields(document);
 let findT, catT;
 // Il posto porta già un nome: entrando si seleziona, così basta scrivere per cercarne un altro.
 // L'elenco degli articoli si apre anche senza scrivere, come una casella a discesa.

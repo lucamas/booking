@@ -23,7 +23,7 @@ const text = (v, max, empty) => {
   if (s.length > max) throw bad(`Testo troppo lungo: al massimo ${max} caratteri.`);
   return s;
 };
-const phone = v => { const s = text(v, 25, ''); if (s && !/^\+?[\d\s./-]{5,}$/.test(s)) throw bad('Numero di telefono non valido.'); return s; };
+const phone = v => { const s = text(v, 25, ''); if (s && !/^\+?[\d\s./-]{5,}$/.test(s)) throw bad('Numero di telefono non valido.'); return CF.tel(s); };
 const password = v => { if (typeof v !== 'string' || v.length < 10 || v.length > 200) throw bad('La password deve avere almeno 10 caratteri.'); return v; };
 
 const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, light, light_set, pl, st, paid, series, user_id AS by, person_id AS person, coach_id AS coach, rev`;
@@ -190,7 +190,7 @@ const readNp = (q, sport, old) => old?.type === 'gioco' && old.sport === sport &
 const COACH = 'id, surname, name, sports, active';
 const oneLine = v => typeof v === 'string' ? v.replace(/\s+/g, ' ') : v;
 function readCoach(q) {
-  const k = { surname: text(oneLine(q.surname), 60, 'Scrivi il cognome.'), name: text(oneLine(q.name), 60, 'Scrivi il nome.') };
+  const k = { surname: CF.properName(text(oneLine(q.surname), 60, 'Scrivi il cognome.')), name: CF.properName(text(oneLine(q.name), 60, 'Scrivi il nome.')) };
   if (!Array.isArray(q.sports) || !q.sports.length) throw bad('Scegli almeno una disciplina.');
   for (const s of q.sports) pick(s, Object.keys(R.SPORTS), 'Disciplina');
   return { ...k, sports: Object.keys(R.SPORTS).filter(s => q.sports.includes(s)) };
@@ -259,7 +259,7 @@ const USER = `id, login, name, phone, role, super, must_change, active, person_i
 /** Chi si è registrato e non ha ancora prenotato: il circolo non lo vede. */
 const HIDDEN = '(profile IS NOT NULL AND person_id IS NULL AND NOT asked)';
 const readUser = q => ({
-  name: text(q.name, 60, 'Scrivi nome e cognome.'), phone: phone(q.phone),
+  name: CF.properName(text(q.name, 60, 'Scrivi nome e cognome.')), phone: phone(q.phone),
   role: pick(q.role, Object.keys(R.ROLES), 'Ruolo'),
   person: q.role === 'giocatore' && q.person != null ? int(q.person, 1, 2 ** 31 - 1, 'Persona') : null,
 });
@@ -292,7 +292,7 @@ async function booker(c, q) {
 const person = r => { const { birth_code: code, birth_place: label, ...p } = r; return { ...p, birth: p.birth ?? '', place: code ? getPlace(code, label) ?? { code, label, t: [] } : null }; };
 function readPerson(q) {
   const one = v => typeof v === 'string' ? v.replace(/\s+/g, ' ') : v;
-  const p = { surname: text(one(q.surname), 60, 'Scrivi il cognome.'), name: text(one(q.name), 60, 'Scrivi il nome.'), sex: pick(q.sex ?? '', ['', 'M', 'F'], 'Sesso') };
+  const p = { surname: CF.properName(text(one(q.surname), 60, 'Scrivi il cognome.')), name: CF.properName(text(one(q.name), 60, 'Scrivi il nome.')), sex: pick(q.sex ?? '', ['', 'M', 'F'], 'Sesso') };
   if (!CF.letters(p.surname) || !CF.letters(p.name)) throw bad('Scrivi nome e cognome in lettere.');
   p.birth = q.birth || null;
   if (p.birth && !CF.isBirth(p.birth, R.today())) throw bad('Data di nascita non valida.');
@@ -302,7 +302,7 @@ function readPerson(q) {
   p.address = text(one(q.address), 120, ''); p.city = text(one(q.city), 80, '');
   p.cap = text(q.cap, 12, ''); p.prov = text(q.prov, 2, '').toUpperCase();
   if (p.prov && !/^[A-Z]{2}$/.test(p.prov)) throw bad('Per la provincia servono due lettere, per esempio BG.');
-  p.email = text(q.email, 120, '');
+  p.email = CF.mail(text(q.email, 120, ''));
   if (p.email && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/.test(p.email)) throw bad('Indirizzo email non valido.');
   // Obbligatorio per chi si inserisce o si modifica; le schede più vecchie possono non averlo.
   text(q.phone, 25, 'Scrivi il telefono.'); p.phone = phone(q.phone);
@@ -403,6 +403,8 @@ async function joinClub(c, me, share, mine) {
   // Un accesso creato dalla segreteria, o rimasto senza la sua scheda: anche lui dà i suoi dati al circolo prima di prenotare.
   if (!p) throw Object.assign(new Fail(409, 'Prima di prenotare compila i tuoi dati.'), { data: { need: true } });
   if (share !== true) throw new Fail(409, 'Ricarica la pagina: prima di confermare va letto l’avviso sui tuoi dati.');
+  // Chi si è registrato prima di questa regola può averli scritti in un altro modo.
+  Object.assign(p, { surname: CF.properName(p.surname), name: CF.properName(p.name), phone: CF.tel(p.phone), email: CF.mail(p.email) }); p.search = searchText(p);
   await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
   await lockMail(c, p.email);
   let x, row;
@@ -513,10 +515,11 @@ export const places = q => ({ places: findPlaces(text(q.q, 80, ''), CF.isBirth(q
 async function updateBookings(c, me, old, row) {
   const was = fullName(old), now = fullName(row);
   if (was === now && old.phone === row.phone) return;
+  const same = v => CF.tel(v) === CF.tel(old.phone); // lo stesso numero può essere stato scritto con gli spazi
   const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE (person_id = $1 OR pl @> $3) AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today(), JSON.stringify([{ p: old.id }])])).rows;
   for (const b of bs) {
     const his = b.person === old.id, pl = b.pl.map((x, i) => (i ? x.p === old.id : his) ? { ...x, n: now } : x);
-    await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl } : b.type === 'lezione' ? { name: lessonName(pl, b.name), pl } : { pl });
+    await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: same(b.phone) ? row.phone : b.phone, pl } : b.type === 'lezione' ? { name: lessonName(pl, b.name), pl } : { pl });
   }
 }
 /** Modifica una scheda; q contiene tutti i dati e la revisione vista da chi scrive. */
@@ -546,7 +549,7 @@ const mine = r => { const { surname, name, birth, birth_place, cf, email, phone,
 function likes(q) {
   const ws = text(q, 120, '').split(/\s+/).filter(Boolean).slice(0, 8);
   // Un numero di telefono si trova anche scritto con spazi o trattini.
-  const digits = ws.join('').replace(/^\+/, '').replace(/[./-]/g, ''), keys = /^\d{5,}$/.test(digits) ? [digits] : ws.flatMap(w => w.includes('@') ? [w.toUpperCase()] : CF.words(w));
+  const digits = CF.tel(ws.join('')).replace(/^\+/, ''), keys = /^\d{5,}$/.test(digits) ? [digits] : ws.flatMap(w => w.includes('@') ? [w.toUpperCase()] : CF.words(w));
   return keys.map(k => '%' + k.replace(/[\\%_]/g, '\\$&') + '%');
 }
 /** Nel registro resta chi ha fatto cosa, non i dati personali: così eliminare una persona li elimina davvero. */

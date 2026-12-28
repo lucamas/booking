@@ -3,6 +3,20 @@ const plain = s => String(s ?? '').replace(/ß/g, 'ss').replace(/[æÆ]/g, 'ae')
   .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 /** Parole di un nome senza accenti, per confronti e ricerche. */
 export const words = s => plain(s).split(/[^A-Z0-9]+/).filter(Boolean);
+// ---------- dati scritti sempre allo stesso modo ----------
+const oneLine = s => s.normalize('NFC').replace(/\s+/g, ' ').trim();
+/** Nome o cognome: maiuscola all'inizio di ogni parola, anche dopo apostrofo e trattino, e il resto minuscolo. */
+export const properName = s => oneLine(s).replace(/[’‘`´]/g, "'").toLocaleLowerCase('it').replace(/(^|[ '-])(\p{L})/gu, (_, a, b) => a + b.toLocaleUpperCase('it'));
+/** Telefono senza spazi né altri segni. Il prefisso resta solo se è estero, così lo stesso numero è scritto in un modo solo. */
+export const tel = s => s.replace(/[\s./()\p{Cf}-]/gu, '').replace(/^00(?=[1-9])/, '+').replace(/^\+39(?=\d{6})/, '');
+export const mail = s => s.trim().toLowerCase();
+const TIDY = { surname: properName, name: properName, phone: tel, email: mail };
+/** Uscendo da una casella con i dati di una persona, il testo prende subito la forma in cui sarà salvato. */
+export const tidyFields = root => root.addEventListener('change', e => {
+  const t = e.target, f = TIDY[/^(?:(?:p|q|u|k|me)-)?(surname|name|phone|email)$/.exec(t.id)?.[1]], v = f && f(t.value);
+  if (!f || v === t.value) return;
+  t.value = v; t.dispatchEvent(new Event('input', { bubbles: true }));
+}, true);
 export const letters = s => plain(s).replace(/[^A-Z]/g, '');
 
 const MONTHS = 'ABCDEHLMPRST';
