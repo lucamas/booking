@@ -207,6 +207,7 @@ body:has(#nav [aria-current]:not(#nav-cal)) main :is(.closed,.tot,.note){backgro
 dialog h3+.chips{margin:8px 0 14px}.kinds{margin:14px 0 16px}.kinds button{flex:1}.many button:not(.link){padding:6px 12px}
 .many button:disabled{opacity:.45;cursor:not-allowed}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.week button{padding:6px 0}
+.sfees{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:4px}.sfees small{display:block;font-weight:400;margin-top:2px}
 #gerr:not(:empty){margin-bottom:14px}
 .dates{list-style:none;margin:0 0 14px;padding:0;max-height:max(200px,calc(100dvh - 380px));overflow:auto;border:1px solid var(--line);border-radius:10px}
 .dates li{display:grid;grid-template-columns:8.5em 6.5em minmax(0,1fr);gap:4px 10px;padding:9px 12px;line-height:1.25}.dates li+li{border-top:1px solid var(--line)}
