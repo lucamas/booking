@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { connect, migrate } from './db.js';
 import * as A from './auth.js';
 import { mailer } from './mail.js';
-import { routes, register, sendCode, places, Fail } from './api.js';
+import { routes, register, forgot, recover, sendCode, places, Fail } from './api.js';
 import { printerUrl } from '../public/rules.js';
 import { LOGO_MAX } from '../public/company.js';
 import { PHOTO_MAX } from '../public/rules.js';
@@ -35,7 +35,7 @@ async function readBody(req, max) {
 }
 
 export function createApp(pool, { secure = false, trustProxy = false, mail = null } = {}) {
-  const tries = A.limiter();
+  const tries = A.limiter(), day = A.limiter(24 * 60 * 60e3);
   const publicUser = u => ({ name: u.name, login: u.login, role: u.role, super: u.super, must_change: u.must_change, id: u.id });
 
   const ipOf = req => trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
@@ -68,6 +68,13 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
     if (at === 'POST /api/login') return login(req, q);
     if (at === 'POST /api/register/code') { open(req, 'c:', 30); return sendCode(pool, mail, q, login => count('e:' + login, 4)); }
     if (at === 'POST /api/register') { open(req, 'r:', 30); const r = await register(pool, q); return { user: publicUser(r.user), cookie: r.cookie }; }
+    if (at === 'POST /api/recover/code') { open(req, 'c:', 30); return forgot(pool, mail, q, login => {
+      count('e:' + login, 4);
+      // Senza un limite al giorno, a forza di codici se ne potrebbe indovinare uno.
+      if (day.full(login, 12)) throw new Fail(429, 'Troppi codici richiesti oggi. Riprova domani.');
+      day.add(login);
+    }); }
+    if (at === 'POST /api/recover') { open(req, 'r:', 30); const { user: u, cookie } = await recover(pool, q); for (const k of ['a:' + ipOf(req) + ':', 'l:']) tries.clear(k + u.login); return { user: publicUser(u), cookie }; }
     if (at === 'POST /api/register/places') { open(req, 'p:', 1000); return places(q); }
     if (at === 'POST /api/logout') { if (token) await A.closeSession(pool, token); return { cookie: '' }; }
     const me = await A.sessionUser(pool, token);

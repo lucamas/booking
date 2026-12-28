@@ -21,11 +21,42 @@ function login() {
  <label>Nome utente o email<input id="login" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="80" required></label>
  ${pass('password', 'Password', 'autocomplete="current-password"')}
  <p class="err" role="alert"></p><button class="main">Entra</button>
- <p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria del tuo circolo. Se non hai ancora prenotato, registrati di nuovo con la stessa email.</p>
+ <button type="button" class="link" data-go="forgot">Hai dimenticato la password?</button>
  <div class="new"><p>È la prima volta che prenoti qui?</p><button type="button" data-go="register">Registrati</button></div></form>`;
   submit(async v => {
     const { user } = await call('/api/login', { login: v('login'), password: v('password') });
     if (user.must_change) choose(user, v('password')); else go();
+  });
+}
+
+/** Password dimenticata: un codice all'email e si sceglie quella nuova. */
+function forgot(email = '') {
+  app.innerHTML = `<form><h2>Password dimenticata</h2><p class="mut">Scrivi l’email con cui entri: ti mandiamo un codice per scegliere una nuova password.</p>
+ <label>Email<input id="email" type="email" autocomplete="username" maxlength="80" required></label>
+ <p class="err" role="alert"></p><button class="main">Invia il codice</button><button type="button" data-go="login">Torna ad Accedi</button></form>`;
+  app.querySelector('#email').value = email;
+  submit(async v => { const to = v('email').trim(); await call('/api/recover/code', { email: to }); renew(to); });
+}
+function renew(email) {
+  app.innerHTML = `<form><h2>Scegli una nuova password</h2><p class="mut">Se <b>${esc(email)}</b> ha un accesso, riceve ora un codice di 6 cifre. Se non arriva, guarda nella posta indesiderata e controlla di aver scritto l’indirizzo giusto.</p>
+ <input id="login" autocomplete="username" hidden>${CODE}
+ ${pass('next', 'Nuova password, almeno 10 caratteri', 'autocomplete="new-password" minlength="10" maxlength="200"')}
+ <p class="err" role="alert"></p><p class="mut" role="status"></p><button class="main">Salva ed entra</button>
+ <div class="row"><button type="button" id="again">Invia un altro codice</button><button type="button" id="back">Cambia email</button></div></form>`;
+  const form = app.querySelector('form');
+  form.querySelector('#login').value = email;
+  submit(async v => { form.querySelector('[role=status]').textContent = ''; await call('/api/recover', { email, code: v('code'), password: v('next') }); go(); });
+  resend(form, () => call('/api/recover/code', { email }));
+  form.querySelector('#back').addEventListener('click', () => { forgot(email); app.querySelector('#email').focus(); });
+  scrollTo(0, 0); form.querySelector('#code').focus();
+}
+const CODE = `<label>Codice<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\\s*(\\d\\s*){6}" title="6 cifre" maxlength="12" required></label>`;
+function resend(form, send) {
+  const err = form.querySelector('.err'), info = form.querySelector('[role=status]'), again = form.querySelector('#again');
+  again.addEventListener('click', async () => {
+    again.disabled = true; err.textContent = info.textContent = '';
+    try { await send(); info.textContent = 'Codice inviato: vale solo l’ultimo.'; } catch (x) { err.textContent = x.message; }
+    again.disabled = false;
   });
 }
 
@@ -102,16 +133,12 @@ function register() {
 function confirm(reg, data) {
   reg.hidden = true; document.body.classList.remove('long');
   reg.insertAdjacentHTML('afterend', `<form class="confirm"><h2>Conferma la tua email</h2><p class="mut">Abbiamo inviato un codice di 6 cifre a <b>${esc(data.email)}</b>. Se non lo trovi, guarda anche nella posta indesiderata.</p>
- <label>Codice<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\\s*(\\d\\s*){6}" title="6 cifre" maxlength="12" required></label>
+ ${CODE}
  <p class="err" role="alert"></p><p class="mut" role="status"></p><button class="main">Conferma e registrati</button>
  <div class="row"><button type="button" id="again">Invia un altro codice</button><button type="button" id="back">Correggi i dati</button></div></form>`);
-  const form = app.querySelector('.confirm'), err = form.querySelector('.err'), info = form.querySelector('[role=status]'), again = form.querySelector('#again');
+  const form = app.querySelector('.confirm'), info = form.querySelector('[role=status]');
   submit(async v => { info.textContent = ''; await call('/api/register', { ...data, code: v('code') }); go(); }, form);
-  again.addEventListener('click', async () => {
-    again.disabled = true; err.textContent = info.textContent = '';
-    try { await call('/api/register/code', data); info.textContent = 'Codice inviato: vale solo l’ultimo.'; } catch (x) { err.textContent = x.message; }
-    again.disabled = false;
-  });
+  resend(form, () => call('/api/register/code', data));
   form.querySelector('#back').addEventListener('click', () => { form.remove(); reg.hidden = false; document.body.classList.add('long'); reg.querySelector('#email').focus(); });
   scrollTo(0, 0); form.querySelector('#code').focus();
 }
@@ -146,7 +173,10 @@ function submit(send, form = app.querySelector('form')) {
 
 app.addEventListener('click', e => {
   const to = e.target.closest('[data-go]')?.dataset.go;
-  if (to) { document.body.classList.remove('long'); ({ login, register })[to](); app.querySelector('input').focus({ preventScroll: true }); return; }
+  if (to) {
+    // L'indirizzo già scritto non si deve riscrivere.
+    const typed = app.querySelector('#login, #email')?.value ?? '';
+    document.body.classList.remove('long'); ({ login, register, forgot: () => forgot(typed.includes('@') ? typed : '') })[to](); app.querySelector('input').focus({ preventScroll: true }); return; }
   const b = e.target.closest('.pass button'); if (!b) return;
   const i = b.previousElementSibling, shown = i.type === 'password';
   i.type = shown ? 'text' : 'password';

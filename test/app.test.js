@@ -1570,6 +1570,38 @@ test('registrazione: senza il codice arrivato per email non si crea nulla', asyn
   assert.equal((await c('/api/register/code', g)).status, 429); // non si può riempire la posta di qualcuno
 });
 
+test('password dimenticata: con il codice arrivato per email se ne sceglie una nuova, per ogni ruolo', async t => {
+  await apart(t);
+  const c = client(), { places } = await c('/api/register/places', { q: 'bergamo' }), email = 'smemorata@example.com';
+  const f = { surname: 'Smemorati', name: 'Ada', sex: 'F', birth: '1985-01-02', place: places[0], address: 'Via Roma 3', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '348 9990001', email, password: 'password-ada' };
+  const code = to => mails.findLast(m => m.to === to).subject.slice(0, 6), enter = (login, password) => client()('/api/login', { login, password });
+  assert.equal((await signUp(c, f)).status, 200); // non ha ancora prenotato: il circolo non ha la sua scheda
+  assert.equal((await c('/api/recover/code', { email: 'gestore' })).status, 400);
+  // Chi non ha un accesso riceve la stessa risposta, ma nessuna email.
+  const n = mails.length;
+  assert.deepEqual(await c('/api/recover/code', { email: 'nessuno@example.com' }), { status: 200 }); assert.equal(mails.length, n);
+  // Un codice chiesto per registrarsi non cambia la password.
+  await c('/api/register/code', f);
+  assert.equal((await c('/api/recover', { email, code: code(email), password: 'password-nuova' })).status, 400);
+
+  assert.deepEqual(await c('/api/recover/code', { email: ' Smemorata@Example.com ' }), { status: 200 });
+  assert.match(mails.at(-1).text, /nuova password/); assert.doesNotMatch(mails.at(-1).html, /registra/);
+  const x = client();
+  assert.equal((await x('/api/register', { ...f, code: code(email) })).status, 400); // e viceversa
+  assert.equal((await x('/api/recover', { email, code: code(email), password: 'corta' })).status, 400);
+  assert.equal((await x('/api/recover', { email, code: code(email), password: 'password-nuova' })).user.login, email);
+  assert.equal((await x('/api/me')).user.login, email); assert.equal((await c('/api/me')).user, null); // chi era dentro esce
+  assert.equal((await enter(email, f.password)).status, 401); assert.equal((await enter(email, 'password-nuova')).status, 200);
+  assert.equal((await x('/api/recover', { email, code: code(email), password: 'password-altra' })).status, 409); // vale una volta sola
+
+  // Anche la segreteria, con una password provvisoria ancora da cambiare; chi non è più attivo no.
+  const s = 'nuova.segreteria@example.com', { user } = await boss('/api/users', { login: s, name: 'Nuova', role: 'segreteria' }), y = client();
+  await y('/api/recover/code', { email: s });
+  assert.equal((await y('/api/recover', { email: s, code: code(s), password: 'password-segr' })).user.must_change, false);
+  await boss('/api/users/' + user.id, { name: 'Nuova', role: 'segreteria', active: false });
+  const m = mails.length; assert.equal((await y('/api/recover/code', { email: s })).status, 200); assert.equal(mails.length, m);
+});
+
 test('descrizione dei campi: la vede il giocatore, e con le luci comprese il prezzo non cambia con il buio', async () => {
   const cfg = async () => (await boss('/api/state?from=' + D + '&to=' + D)).cfg, set = (key, value, c = boss) => c('/api/config', { key, value });
   const old = await cfg(), d = R.add(D, 7), evening = Math.ceil(old.luci / 30) * 30, cost = R.lightCost(old, 'p1', 'padel');
