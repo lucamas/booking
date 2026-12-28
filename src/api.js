@@ -340,16 +340,21 @@ function realPhone(v) {
   if (!n?.isValid()) throw bad('Il numero di telefono non è corretto: ricontrolla le cifre. Se è estero, scrivilo con il prefisso, per esempio +41.');
   return n.countryCallingCode === '39' ? n.formatNational() : n.formatInternational();
 }
-/** Dati di chi si registra: gli stessi obbligatori per una tessera, più l'email, che è il suo nome utente. */
-function readSignup(q) {
-  text(q.email, 80, 'Scrivi l’email.');
+/** I dati che un giocatore scrive da solo: gli stessi obbligatori per una tessera. */
+function readOwn(q) {
   // Il codice fiscale è sempre quello calcolato dai dati.
   const { cf, ...form } = q;
   if (typeof q.phone === 'string' && q.phone.trim()) form.phone = realPhone(text(q.phone, 25, ''));
-  const p = readPerson(form), login = p.email.toLowerCase();
+  const p = readPerson(form);
   if (!p.sex) throw bad('Scegli il sesso: serve per il codice fiscale.');
   const miss = R.missingData({ ...p, place: p.birth_code }).map(x => x[1]);
   if (miss.length) throw bad(`Manca ancora: ${miss.join(', ')}.`);
+  return p;
+}
+/** Dati di chi si registra: ai suoi si aggiunge l'email, che è il nome utente. */
+function readSignup(q) {
+  text(q.email, 80, 'Scrivi l’email.');
+  const p = readOwn(q), login = p.email.toLowerCase();
   if (!LOGIN.test(login)) throw bad('Questo indirizzo email non si può usare come nome utente: scrivine un altro.');
   return { p, login, pass: password(q.password) };
 }
@@ -371,8 +376,9 @@ function sameName(x, p) {
 async function findCard(db, p) {
   const login = p.email.toLowerCase();
   const near = (await db.query(`SELECT *, EXISTS (SELECT 1 FROM users u WHERE u.person_id = people.id) AS taken FROM people
-    WHERE cf = $1 OR lower(email) = $3 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2 ORDER BY id FOR UPDATE`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL), login])).rows;
-  const [x, ...more] = near.filter(y => y.email.toLowerCase() === login);
+    WHERE cf = $1 OR $3 <> '' AND lower(email) = $3 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2 ORDER BY id FOR UPDATE`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL), login])).rows;
+  // Chi entra con un nome utente non ha un'email confermata: nessuna scheda si collega da sola.
+  const [x, ...more] = near.filter(y => login && y.email.toLowerCase() === login);
   if (!x) return { doubt: near.some(y => y.cf === p.cf || sameName(y, p)) };
   // Con un altro codice fiscale è un'altra persona che usa la stessa email. Gli altri dati diversi li corregge l'utente.
   if (x.cf && x.cf !== p.cf && !CF.matches(x.cf, p.cf)) return { doubt: true, other: true };
@@ -519,17 +525,19 @@ async function savePerson(c, me, id, q) {
   await logPerson(c, me, 'persona modificata', row.id);
   return row;
 }
-/** La scheda collegata all'accesso di un giocatore. */
-async function myCard(db, me) {
-  // Finché non prenota i suoi dati sono quelli di TheClub, non quelli del circolo.
-  const { profile } = (await db.query('SELECT profile FROM users WHERE id = $1', [me.id])).rows[0];
-  if (profile) return { ...profile, rev: 0, profile: true };
-  const r = (await db.query(`SELECT ${PERSON} FROM people WHERE id = $1`, [me.person_id])).rows[0];
-  if (!r) throw new Fail(404, 'Il tuo accesso non è collegato a una scheda: chiedi alla segreteria.');
-  return r;
+/**
+ * I dati di un giocatore. Finché non passano al circolo sono solo in TheClub (own), e li cambia tutti lui; poi sono quelli della sua scheda.
+ * Un accesso senza dati né scheda, per esempio creato dalla segreteria o rimasto dopo aver eliminato la scheda, li può scrivere da zero.
+ */
+async function myData(db, me, lock = '') {
+  const u = (await db.query(`SELECT person_id, profile, phone FROM users WHERE id = $1 ${lock}`, [me.id])).rows[0];
+  if (u.profile) return { ...u.profile, own: true };
+  const r = u.person_id && (await db.query(`SELECT ${PERSON} FROM people WHERE id = $1`, [u.person_id])).rows[0];
+  // L'email è il nome utente: un'altra non sarebbe confermata.
+  return r || { surname: '', name: '', sex: '', birth: '', birth_code: '', birth_place: '', cf: '', address: '', cap: '', city: '', prov: '', phone: u.phone, email: me.login.includes('@') ? me.login : '', own: true };
 }
 /** Ciò che un giocatore vede della propria scheda. */
-const mine = r => { const { surname, name, birth, birth_place, cf, email, phone, address, cap, city, prov, rev } = r; return { surname, name, birth, birth_place, cf, email, phone, address, cap, city, prov, rev }; };
+const mine = r => { const { surname, name, birth, birth_place, cf, email, phone, address, cap, city, prov, rev = 0 } = r; return { surname, name, birth, birth_place, cf, email, phone, address, cap, city, prov, rev, ...r.own && { own: true, sex: r.sex, place: person(r).place } }; };
 /** Parole cercate, da confrontare con people.search. */
 function likes(q) {
   const ws = text(q, 120, '').split(/\s+/).filter(Boolean).slice(0, 8);
@@ -1522,16 +1530,17 @@ export const routes = {
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
   // I propri dati. Il giocatore cambia solo telefono e indirizzo: nome, nascita ed email dicono chi è, e li corregge la segreteria.
-  'GET /api/play/me': [['giocatore'], async ({ pool, me }) => ({ me: mine(await myCard(pool, me)) })],
+  'GET /api/play/me': [['giocatore'], async ({ pool, me }) => ({ me: mine(await myData(pool, me)) })],
   'POST /api/play/me': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
-    const { profile, ...old } = person(await myCard(c, me)), p = { ...old, rev: q.rev, phone: realPhone(text(q.phone, 25, 'Scrivi il telefono.')) };
-    for (const [k, l] of [['address', 'via e numero civico'], ['cap', 'CAP'], ['city', 'comune'], ['prov', 'provincia']]) p[k] = text(q[k], 120, `Manca ancora: ${l}.`);
-    if (profile) {
-      const now = readPerson(p);
-      // Se nel frattempo ha prenotato, i dati sono già nella scheda.
-      if (!(await c.query('UPDATE users SET profile = $2, phone = CASE WHEN person_id IS NULL THEN $3 ELSE phone END WHERE id = $1 AND profile IS NOT NULL', [me.id, now, now.phone])).rowCount) throw new Fail(409, 'I tuoi dati sono appena cambiati: chiudi e riapri.');
-      return { me: mine({ ...now, rev: 0 }) };
+    const { own, ...old } = person(await myData(c, me, 'FOR UPDATE'));
+    if (own) {
+      const now = readOwn({ ...old, ...q, email: old.email });
+      // Un accesso che il circolo vedeva già resta visibile (asked) anche ora che ha dei dati.
+      await c.query('UPDATE users SET asked = asked OR profile IS NULL, profile = $2, name = $3, phone = CASE WHEN person_id IS NULL THEN $4 ELSE phone END WHERE id = $1', [me.id, now, `${now.name} ${now.surname}`.slice(0, 60), now.phone]);
+      return { me: mine({ ...now, own }) };
     }
+    const p = { ...old, rev: q.rev, phone: realPhone(text(q.phone, 25, 'Scrivi il telefono.')) };
+    for (const [k, l] of [['address', 'via e numero civico'], ['cap', 'CAP'], ['city', 'comune'], ['prov', 'provincia']]) p[k] = text(q[k], 120, `Manca ancora: ${l}.`);
     const row = await savePerson(c, me, old.id, p);
     await c.query('UPDATE users SET phone = $2 WHERE id = $1', [me.id, row.phone]);
     return { me: mine(row) };
