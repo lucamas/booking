@@ -543,6 +543,70 @@ async function savePerson(c, me, id, q) {
   await logPerson(c, me, 'persona modificata', row.id);
   return row;
 }
+// ---------- unione di due schede della stessa persona ----------
+/** Dove è indicata una persona, oltre a users e bookings: unendo due schede passa tutto a quella che resta. */
+export const OWNED = ['memberships', 'sales', 'credit_moves', 'enrolments', 'course_enrolments'];
+/** Ciò che unendo due schede si sceglie dall'una o dall'altra, con le sue colonne in people. */
+const MERGE = { name: ['surname', 'name'], sex: ['sex'], birth: ['birth'], place: ['birth_code', 'birth_place'], cf: ['cf'], phone: ['phone'], email: ['email'], address: ['address', 'cap', 'city', 'prov'] };
+/** Le due schede, nell'ordine chiesto. */
+async function readPair(c, id, other, lock = '') {
+  const ids = [int(+id, 1, 2 ** 31 - 1, 'Codice'), int(other, 1, 2 ** 31 - 1, 'Persona')];
+  if (ids[0] === ids[1]) throw bad('Scegli un’altra scheda: questa è la stessa.');
+  if (lock) await c.query('SELECT id FROM people WHERE id = ANY ($1) ORDER BY id FOR UPDATE', [ids]);
+  const rows = (await c.query(`SELECT ${PERSON}, (SELECT login FROM users u WHERE u.person_id = people.id) AS login,
+    (SELECT count(*) FROM bookings b WHERE b.st <> 'annullata' AND (b.person_id = people.id OR b.pl @> jsonb_build_array(jsonb_build_object('p', people.id)))) AS games FROM people WHERE id = ANY ($1)`, [ids])).rows;
+  const pair = ids.map(i => rows.find(r => r.id === i));
+  if (pair.includes(undefined)) throw new Fail(404, 'Una delle due schede non c’è più.');
+  return pair;
+}
+/** Perché le due schede non si possono unire, oppure ''. Solo tra frequentatori: nessuna delle due con una tessera valida oggi o più avanti. */
+async function mergeProblem(c, [a, b]) {
+  const m = [a, b].find(p => p.card_last);
+  if (m) return `${fullName(m)} ha una tessera fino al ${itD(m.card_last)}: si possono unire solo le schede di due frequentatori.`;
+  const one = async (sql, ...v) => (await c.query(sql, [a.id, b.id, ...v])).rows[0];
+  const g = await one(`SELECT date, start_min AS start FROM bookings WHERE date >= $3 AND st IN ('ok','assente') AND (person_id = $1 OR pl @> $4) AND (person_id = $2 OR pl @> $5) ORDER BY date, start_min LIMIT 1`,
+    R.today(), JSON.stringify([{ p: a.id }]), JSON.stringify([{ p: b.id }]));
+  if (g) return `Sono tutti e due nella prenotazione del ${itD(g.date)} alle ${R.hm(g.start)}. Se sono la stessa persona, prima togli uno dei due nomi.`;
+  const e = await one(`SELECT k.name FROM enrolments x JOIN enrolments y ON y.activity_id = x.activity_id AND y.person_id = $2 AND y.st = 'ok' JOIN activities k ON k.id = x.activity_id WHERE x.person_id = $1 AND x.st = 'ok' LIMIT 1`)
+    ?? await one(`SELECT k.name FROM course_enrolments x JOIN course_enrolments y ON y.course_id = x.course_id AND y.person_id = $2 AND y.st = 'ok' AND y.start_date <= x.end_date AND y.end_date >= x.start_date JOIN courses k ON k.id = x.course_id WHERE x.person_id = $1 AND x.st = 'ok' LIMIT 1`);
+  if (e) return `Sono iscritti tutti e due a “${e.name}”: prima annulla una delle due iscrizioni.`;
+  const t = await one(`SELECT 1 FROM memberships x JOIN memberships y ON y.person_id = $2 AND y.st = 'ok' AND y.start_date <= x.end_date AND y.end_date >= x.start_date WHERE x.person_id = $1 AND x.st = 'ok' LIMIT 1`);
+  return t ? 'In passato hanno avuto tutti e due una tessera nello stesso periodo: non si possono unire.' : '';
+}
+/** Resta la scheda a, che prende tutto ciò che è di b. q.take = i dati da prendere da b; quelli che ad a mancano arrivano comunque. q.login = quale accesso resta, se ce l'hanno entrambe. */
+async function mergePeople(c, me, id, q) {
+  const [a, b] = await readPair(c, id, q.other, 'FOR UPDATE');
+  if (a.rev !== q.rev || b.rev !== q.other_rev) throw new Fail(409, 'Qualcun altro ha appena modificato una delle due schede. Chiudi e ricomincia.');
+  const no = await mergeProblem(c, [a, b]); if (no) throw new Fail(409, no);
+  if (!Array.isArray(q.take)) throw bad('Dati da tenere non validi.');
+  for (const k of q.take) pick(k, Object.keys(MERGE), 'Dato da tenere');
+  const p = {};
+  for (const [k, cols] of Object.entries(MERGE)) {
+    const from = cols.some(x => b[x]) && (q.take.includes(k) || !cols.some(x => a[x])) ? b : a;
+    for (const x of cols) p[x] = from[x];
+  }
+  p.search = CF.searchText(p);
+  // Nomi e telefono sulle prenotazioni da oggi in poi; poi tutte, anche quelle passate, passano alla scheda che resta.
+  for (const x of [a, b]) await updateBookings(c, me, x, p);
+  const op = randomUUID();
+  for (const x of (await c.query(`SELECT ${COLS} FROM bookings WHERE person_id = $1 OR pl @> $2 ORDER BY id FOR UPDATE`, [b.id, JSON.stringify([{ p: b.id }])])).rows)
+    await change(c, op, me, 'schede unite', x, { person: x.person === b.id ? a.id : x.person, pl: x.pl.map(y => y.p === b.id ? { ...y, p: a.id } : y) });
+  for (const t of OWNED) await c.query(`UPDATE ${t} SET person_id = $1 WHERE person_id = $2`, [a.id, b.id]);
+  // Una persona ha un accesso solo: l'altro si disattiva, e le sue prenotazioni passano a quello che resta, che così le vede e le può disdire.
+  const us = (await c.query('SELECT id, person_id AS person, login FROM users WHERE person_id = ANY ($1) ORDER BY id FOR UPDATE', [[a.id, b.id]])).rows;
+  if (us.length > 1) {
+    const keep = us.find(u => u.login === q.login), drop = us.find(u => u !== keep);
+    if (!keep) throw bad('Scegli quale accesso tenere.');
+    await c.query('UPDATE users SET person_id = NULL, profile = NULL, active = false WHERE id = $1', [drop.id]);
+    await c.query('DELETE FROM sessions WHERE user_id = $1', [drop.id]);
+    await c.query('UPDATE bookings SET user_id = $1 WHERE user_id = $2', [keep.id, drop.id]);
+  }
+  await c.query('UPDATE users SET person_id = $1 WHERE person_id = $2', [a.id, b.id]);
+  await c.query('DELETE FROM people WHERE id = $1', [b.id]); // prima della modifica: il codice fiscale è di una scheda sola
+  const row = (await c.query(`UPDATE people SET ${Object.keys(p).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING ${PERSON}`, [a.id, ...Object.values(p)])).rows[0];
+  await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [op, me.id, 'schede unite', { person: a.id, merged: b.id }]);
+  return row;
+}
 /**
  * I dati di un giocatore. Finché non passano al circolo sono solo in TheClub (own), e li cambia tutti lui; poi sono quelli della sua scheda.
  * Un accesso senza dati né scheda, per esempio creato dalla segreteria o rimasto dopo aver eliminato la scheda, li può scrivere da zero.
@@ -1150,6 +1214,14 @@ export const routes = {
     await logPerson(c, me, 'persona eliminata', p.id);
     return {};
   })],
+
+  // Due schede della stessa persona: prima si confrontano, poi si uniscono.
+  'POST /api/people/:id/compare': [STAFF, async ({ pool, q, id }) => {
+    const pair = await readPair(pool, id, q.other), [a, b] = pair, has = p => JSON.stringify([{ p: p.id }]);
+    const together = (await pool.query(`SELECT count(*) AS n FROM bookings WHERE st <> 'annullata' AND (person_id = $1 OR pl @> $3) AND (person_id = $2 OR pl @> $4)`, [a.id, b.id, has(a), has(b)])).rows[0].n;
+    return { a: person(a), b: person(b), problem: await mergeProblem(pool, pair), together };
+  }],
+  'POST /api/people/:id/merge': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => ({ person: person(await mergePeople(c, me, id, q)) }))],
 
   // --- articoli: l'elenco lo decide il gestore, li vende anche la segreteria ---
   'GET /api/articles': [STAFF, async ({ pool }) => ({ articles: (await pool.query('SELECT * FROM articles ORDER BY lower(name)')).rows })],

@@ -758,7 +758,7 @@ function showCf() {
 let placeN = 0, placeT;
 const isLes = () => D?.k === 'form' && D.f.type === 'lezione';
 /** La casella con l'elenco, in ogni finestra che ne ha una. */
-const box = () => $({ det: '#pl-' + D.at, form: isLes() ? '#l-' + D.at : '#f-name', series: '#g-name', sell: '#s-name', enrol: '#e-name', pupil: '#v-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name', adjust: '#j-name' }[D.k]);
+const box = () => $({ det: '#pl-' + D.at, form: isLes() ? '#l-' + D.at : '#f-name', series: '#g-name', sell: '#s-name', enrol: '#e-name', pupil: '#v-name', user: '#u-person', person: '#p-place', shop: '#a-find', till: D.at === 'who' ? '#b-name' : '#a-find', topup: '#r-name', adjust: '#j-name', merge: '#m-name' }[D.k]);
 /** Elenco sotto una casella: i luoghi nella scheda di una persona, le persone nelle altre finestre. */
 function showList() {
   const form = D.k !== 'person', l = $('#p-list'), i = box(); if (!l || !i) return;
@@ -777,11 +777,12 @@ function searchBooker() {
   if (name.trim().length < 2) { d.list = []; return showList(); }
   placeT = setTimeout(async () => {
     const r = await post('/api/people/search', { q: name, max: 6 }).catch(() => null);
-    if (r && D === d && n === placeN && document.activeElement === box()) { d.list = r.people; d.sel = -1; showList(); }
+    if (r && D === d && n === placeN && document.activeElement === box()) { d.list = d.k === 'merge' ? r.people.filter(p => p.id !== d.a.id) : r.people; d.sel = -1; showList(); }
   }, 180);
 }
 function chooseBooker(p) {
   clearTimeout(placeT); placeN++;
+  if (D.k === 'merge') return act(() => compare(D.a, p.id));
   if (D.k === 'det') {
     const { id, at: i } = D;
     D.list = []; D.sel = -1; showList(); $('#pl-' + i).value = p.surname + ' ' + p.name;
@@ -795,6 +796,48 @@ function chooseBooker(p) {
   else Object.assign(isLes() ? D.f.ls[D.at] : D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
   D.list = []; D.sel = -1;
   if (D.k === 'form') act(check); else show();
+}
+// ---------- unione di due schede della stessa persona ----------
+const joined = (...xs) => xs.filter(Boolean).join(', ');
+/** Ciò che si sceglie dall'una o dall'altra scheda (MERGE in api.js), com'è scritto per chi legge. */
+const FACTS = {
+  name: ['Cognome e nome', p => p.surname + ' ' + p.name], sex: ['Sesso', p => ({ F: 'Femmina', M: 'Maschio' })[p.sex] ?? ''], birth: ['Data di nascita', p => p.birth ? itD(p.birth) : ''],
+  place: ['Luogo di nascita', p => p.place?.label ?? ''], cf: ['Codice fiscale', p => p.cf], phone: ['Telefono', p => p.phone], email: ['Email', p => p.email],
+  address: ['Residenza', p => joined(p.address, [p.cap, p.city].filter(Boolean).join(' '), p.prov)], login: ['Accesso', p => p.login ?? ''],
+};
+/** Possibili doppioni: stesso nome, anche a parti invertite, o stesso telefono. */
+async function openMerge(a) {
+  const key = x => [...CF.words(x.surname), ...CF.words(x.name)].sort().join(' '), found = await Promise.all([a.surname + ' ' + a.name, a.phone].filter(q => q.trim()).map(q => post('/api/people/search', { q, max: 20 })));
+  const like = new Map(found.flatMap(r => r.people).filter(p => p.id !== a.id && !p.card_last && (key(p) === key(a) || a.phone && p.phone === a.phone)).map(p => [p.id, p]));
+  D = { k: 'merge', title: 'Unisci due schede', a, like: [...like.values()].slice(0, 5), f: { name: '' }, list: [], sel: -1 }; show();
+}
+/** Mette le due schede a confronto. Dove sono diverse si parte dai dati di chi ha un accesso, che li ha scritti di persona, o della scheda con il codice fiscale. */
+async function compare(from, other) {
+  const d = D, r = await post(`/api/people/${from.id}/compare`, { other }); if (D !== d) return;
+  const rank = p => (p.login ? 2 : 0) + (p.cf ? 1 : 0), best = rank(r.b) > rank(r.a) ? 'b' : 'a';
+  D = { k: 'merge', title: 'Unisci due schede', ...r, list: [], from: Object.fromEntries(Object.keys(FACTS).map(k => [k, best])) }; show();
+}
+function vMerge() {
+  const { a, b } = D, back = '<button data-a="merge-back">Indietro</button>';
+  if (!b) return `<h2 id="dt">Unisci due schede</h2><p style="margin:10px 0 14px">Cerca l’altra scheda di <b>${esc(a.surname + ' ' + a.name)}</b>. Prima di unirle le vedrai a confronto.</p>
+  ${D.like.length ? `<h3>Si assomigliano</h3><div class="same">${D.like.map(p => `<button data-a="merge-with" id="m-with-${p.id}" data-id="${p.id}"><b>${esc(p.surname + ' ' + p.name)}</b><small>${esc(joined(p.phone, p.email) || 'Senza telefono né email')}</small></button>`).join('')}</div>` : ''}
+  <div class="combo buyer"><label for="m-name">${D.like.length ? 'Oppure cerca un’altra persona' : 'Persona'}</label><input id="m-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(D.f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" placeholder="Cerca in anagrafica"><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div>
+  <div class="row" style="margin-top:14px">${back}</div>`;
+  const sum = p => `<li><b>${esc(p.surname + ' ' + p.name)}</b>: ${p.games === 1 ? '1 prenotazione' : p.games + ' prenotazioni'}${p.credit ? `, ${eur(p.credit)} sul conto crediti` : ''}${p.login ? ', ha un accesso' : ''}</li>`;
+  const head = `<h2 id="dt">Unisci due schede</h2><ul class="pairs">${sum(a)}${sum(b)}</ul>`;
+  if (D.problem) return `${head}<p class="err" role="alert" style="margin-bottom:14px">${esc(D.problem)}</p><div class="row">${back}</div>`;
+  const rows = Object.entries(FACTS).map(([k, [l, f]]) => {
+    const x = f(a), y = f(b); if (!x && !y) return '';
+    if (!x || !y || x === y) return `<dt>${l}</dt><dd>${esc(x || y)}</dd>`;
+    return `<dt id="m-l-${k}">${l}</dt><dd class="ab" role="group" aria-labelledby="m-l-${k}">${[['a', x], ['b', y]].map(([s, v]) => `<button data-a="merge-take" id="m-${k}-${s}" data-k="${k}" data-v="${s}" ${on(D.from[k] === s)}>${esc(v)}</button>`).join('')}</dd>`;
+  }).join('');
+  const lost = a.login && b.login ? D.from.login === 'a' ? b.login : a.login : '';
+  const warn = [a.cf && b.cf && !CF.matches(a.cf, b.cf) && !CF.matches(b.cf, a.cf) && 'I codici fiscali sono diversi.', D.together && `Hanno giocato insieme ${D.together === 1 ? 'in una prenotazione' : `in ${D.together} prenotazioni`}.`].filter(Boolean);
+  return `${head}${warn.length ? `<p class="note"><b>Controlla che siano la stessa persona.</b> ${warn.join(' ')}</p>` : ''}
+  <p>Dove i dati sono diversi, scegli quello giusto.</p><dl class="merge">${rows}</dl>
+  <p class="mut small" style="margin-bottom:12px">Resta una scheda sola, con le prenotazioni, gli acquisti, le iscrizioni e il credito di tutte e due.${lost ? ` L’accesso ${esc(lost)} viene disattivato: le sue prenotazioni passano all’altro.` : ''}</p>
+  ${D.sure ? '<p style="margin-bottom:10px"><b>Dopo l’unione non si può tornare a due schede.</b></p>' : ''}<p id="m-err" class="err" role="alert"></p>
+  <div class="row"><button class="main" id="m-ok" data-a="merge-ok">${D.sure ? 'Sì, unisci per sempre' : 'Unisci le schede'}</button>${back}</div>`;
 }
 async function searchPlaces() {
   const n = ++placeN, d = D, { places } = await post(d.own ? '/api/register/places' : '/api/places', { q: d.q, birth: d.p.birth });
@@ -1002,8 +1045,9 @@ function vDlg() {
   <div class="w town">${t('cap', 'CAP', 'maxlength="12"')}${t('city', 'Comune', 'maxlength="80"')}${t('prov', 'Prov.', 'maxlength="2" autocapitalize="characters" class="up"')}</div>
   ${t('phone', 'Telefono', 'type="tel" maxlength="25"')}${D.own ? '' : t('email', 'Email', 'type="email" maxlength="120" autocapitalize="none" spellcheck="false"')}</div>${D.own && p.email ? `<p class="mut" style="margin-bottom:12px">Email: ${esc(p.email)}. È il tuo nome utente e non si cambia da qui.</p>` : ''}
   ${D.sure ? '<p class="mut" style="margin-bottom:10px">Le sue prenotazioni restano nel calendario, con il nome.' + (p.card_last ? ` <b>Ha una tessera fino al ${itD(p.card_last)}</b>: l’incasso resta, ma non si saprà più di chi era.` : '') + (p.credit ? ` <b>Ha ${eur(p.credit)} sul conto crediti</b>: il credito va perso, gli incassi restano.` : '') + '</p>' : ''}<p id="perr" class="err" role="alert"></p>
-  <div class="row">${D.sale ? '<button class="main" data-a="person-save">Registra vendita e incasso</button><button data-a="sell-back">Indietro</button>' : '<button class="main" data-a="person-save">Salva</button>'}${close}${p.id && !D.sale ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
+  <div class="row">${D.sale ? '<button class="main" data-a="person-save">Registra vendita e incasso</button><button data-a="sell-back">Indietro</button>' : '<button class="main" data-a="person-save">Salva</button>'}${close}${p.id && !D.sale && !p.card_last ? '<button data-a="person-merge">Unisci a un’altra scheda</button>' : ''}${p.id && !D.sale ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
   }
+  if (D.k === 'merge') return vMerge();
   if (D.k === 'quick') {
     const x = D.dup, t = (k, l, a) => `<label class="w">${l}<input id="q-${k}" autocomplete="off" value="${esc(D.p[k])}" ${a}></label>`;
     return `<h2 id="dt">Nuova persona</h2><div class="f">${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}${t('phone', 'Telefono', 'type="tel" maxlength="25"')}</div>
@@ -1642,6 +1686,24 @@ const ACT = {
     await post(`/api/people/${D.p.id}/delete`, { rev: D.p.rev }); hide(); await refresh(); toast('Persona eliminata.');
   },
 
+  /** Il giocatore si è registrato con un'altra email, o è stato inserito due volte: le due schede diventano una. */
+  async 'person-merge'() {
+    if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
+    await openMerge((await get('/api/people/' + D.p.id)).person);
+  },
+  'merge-with': e => compare(D.a, +e.id),
+  'merge-take'(e) { D.from[e.k] = e.v; D.sure = false; show(); $(`#m-${e.k}-${e.v}`)?.focus(); },
+  async 'merge-back'() { const { id } = D.a, { b } = D, { person } = await get('/api/people/' + id); if (b) await openMerge(person); else openPerson(person); },
+  async 'merge-ok'() {
+    if (!D.sure) { D.sure = true; show(); $('#m-ok').focus(); return; }
+    const d = D, { a, b, from } = d, login = a.login && b.login ? (from.login === 'b' ? b : a).login : undefined;
+    let r;
+    try { r = await post(`/api/people/${a.id}/merge`, { rev: a.rev, other: b.id, other_rev: b.rev, login, take: Object.keys(FACTS).filter(k => k !== 'login' && from[k] === 'b') }); }
+    catch (e) { if (D === d) { $('#m-err').textContent = e.message; return; } throw e; }
+    if (D === d) hide();
+    await refresh(); if (!D) openPerson(r.person); toast('Schede unite.');
+  },
+
   /** Dalla prenotazione: inserisce chi non è in anagrafica e torna con la persona già scelta. */
   quick(e) {
     clearTimeout(placeT); placeN++; D.list = []; D.sel = -1;
@@ -1859,7 +1921,7 @@ document.addEventListener('keydown', e => { const m = $('#who details[open]'); i
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'adjust', 'article', 'coach', 'enrol', 'activity', 'course', 'pupil', 'shut'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'adjust', 'article', 'coach', 'enrol', 'activity', 'course', 'pupil', 'shut', 'merge'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 // Esc nell'inserimento veloce e nella vendita torna alla prenotazione, senza perderla.
@@ -1908,6 +1970,7 @@ document.addEventListener('input', e => {
   if (['y-name', 'y-price', 'y-start', 'y-end'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'j-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; showAdj(); searchBooker(); }
   if (t.id === 'j-amount') { D.amount = t.value; showAdj(); }
+  if (t.id === 'm-name') { D.f.name = t.value; D.sel = -1; searchBooker(); }
   if (t.id === 'j-note') { D.note = t.value; showAdj(); }
   if (t.id === 'r-amount') { D.amount = t.value; showTop(); }
   if (t.id === 'rfind') { U.credit = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }

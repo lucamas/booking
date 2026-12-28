@@ -7,6 +7,7 @@ import * as R from '../public/rules.js';
 import * as CF from '../public/cf.js';
 import * as CO from '../public/company.js';
 import * as P from '../public/printer.js';
+import { OWNED } from '../src/api.js';
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/test/.test(new URL(url).pathname)) throw new Error('Imposta TEST_DATABASE_URL su un database con "test" nel nome: i test lo svuotano.');
@@ -1668,6 +1669,23 @@ test('registrazione: due accessi della stessa persona, due schede e un solo codi
   assert.deepEqual((await pool.query(`SELECT cf <> '' AS cf FROM people WHERE surname = 'Doppi' ORDER BY 1`)).rows.map(x => x.cf), [false, true]);
 });
 
+test('schede doppie: di due accessi ne resta uno, con le prenotazioni di tutti e due', async t => {
+  await apart(t);
+  const cs = [client(), client()], { places } = await cs[0]('/api/register/places', { q: 'bergamo' }), day = R.add(R.today(), 13);
+  const f = { surname: 'Bis', name: 'Ezio', sex: 'M', birth: '1985-01-02', place: places[0], address: 'Via Roma 2', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '348 5556677', password: 'password-ezio' };
+  for (const [i, email] of ['ezio1@example.com', 'ezio2@example.com'].entries()) { assert.equal((await signUp(cs[i], { ...f, email })).status, 200); const r = await plays(cs[i], 600 + 60 * i); assert.equal(r.status, 200, r.error); }
+  const ps = (await desk('/api/people/search', { q: 'bis ezio' })).people, [a, b] = ['ezio1@example.com', 'ezio2@example.com'].map(e => ps.find(p => p.email === e));
+  const { a: x, b: y } = await desk(`/api/people/${a.id}/compare`, { other: b.id }); assert.deepEqual([x.login, y.login], ['ezio1@example.com', 'ezio2@example.com']);
+  const go = login => desk(`/api/people/${a.id}/merge`, { rev: a.rev, other: b.id, other_rev: b.rev, take: ['email'], login });
+  assert.equal((await go('altro')).status, 400); assert.equal((await go()).status, 400); assert.equal((await desk('/api/people/' + b.id)).status, 200, 'senza la scelta non cambia nulla');
+  const r = await go('ezio2@example.com'); assert.equal(r.status, 200); assert.equal(r.person.email, 'ezio2@example.com'); assert.equal(r.person.cf, a.cf);
+  assert.equal((await cs[0]('/api/play')).status, 401); assert.equal((await client()('/api/login', { login: 'ezio1@example.com', password: f.password })).status, 401);
+  const mine = (await cs[1]('/api/play')).b.filter(z => z.mine && z.date === day); assert.equal(mine.length, 2);
+  assert.equal((await cs[1](`/api/play/${mine.find(z => z.start === 600).id}/cancel`, {})).status, 200, 'disdice anche quella fatta con l’altro accesso');
+  const us = (await desk('/api/users')).users.filter(u => u.login.startsWith('ezio')); assert.deepEqual(us.map(u => [u.login, u.active, u.person]).sort(), [['ezio1@example.com', false, null], ['ezio2@example.com', true, a.id]]);
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [day]);
+});
+
 test('registrazione: senza il codice arrivato per email non si crea nulla', async () => {
   const c = client(), { places } = await c('/api/register/places', { q: 'bergamo' }), email = 'posta@example.com';
   const f = { surname: 'Postini', name: 'Lia', sex: 'F', birth: '1985-01-02', place: places[0], address: 'Via Roma 3', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '+41 79 123 45 67', email, password: 'password-lia' };
@@ -1956,4 +1974,54 @@ test('le schede scritte prima della regola si sistemano tutte insieme, una volta
   const now = (await state(w, w)).b.find(y => y.id === b.id); assert.deepEqual([now.name, now.phone, now.pl[0].n], ['Vecchia Ada', '3391112223', 'Vecchia Ada']);
   assert.equal((await desk('/api/people/search', { q: 'vecchia 3391112223' })).people[0].id, p.id); assert.deepEqual(await count(), was);
   const { rev } = x; await migrate(pool); assert.equal((await desk('/api/people/' + p.id)).person.rev, rev);
+});
+
+test('schede doppie: si uniscono quelle di due frequentatori, senza perdere nulla', async () => {
+  const neu = async o => (await desk('/api/people', { surname: 'Doppione', name: 'Gino', phone: '333 111 2222', ...o })).person, card = async id => (await desk('/api/people/' + id)).person;
+  const cf = CF.compute({ surname: 'Doppione', name: 'Luigi', sex: 'M', birth: '1980-01-01', code: 'A794' });
+  const a = await neu({ address: 'Via Vecchia 1' }), b = await neu({ name: 'Luigi', phone: '333 444 5555', email: 'luigi@example.com', cf, address: 'Via Nuova 2', city: 'Bergamo' }), z = await neu({ surname: 'Terzo' });
+  const book = async o => { const r = await desk('/api/bookings', form(o)); assert.equal(r.status, 200, r.error); return r.b?.[0] ?? r.b; };
+  const old = await book({ person: b.id, name: 'x', start: 1200, date: R.add(D, 1), dates: [R.add(D, 1)] }), next = await book({ person: b.id, name: 'x', start: 1290, date: R.add(D, 1), dates: [R.add(D, 1)] }), seat = await book({ person: z.id, name: 'x', court: 'p2', start: 1200, date: R.add(D, 1), dates: [R.add(D, 1)] });
+  await pool.query('UPDATE bookings SET date = $2 WHERE id = $1', [old.id, R.add(R.today(), -30)]); // già giocata
+  await pool.query(`UPDATE bookings SET pl = jsonb_set(pl, '{1}', $2) WHERE id = $1`, [seat.id, JSON.stringify({ n: 'Doppione Luigi', p: b.id, paid: 0 })]);
+  await oldTopup(a, 1000); await oldTopup(b, 500);
+  const go = (o = {}) => desk(`/api/people/${a.id}/merge`, { rev: a.rev, other: b.id, other_rev: b.rev, take: ['name', 'phone'], ...o });
+
+  // Chi può, e quando no.
+  assert.equal((await anna(`/api/people/${a.id}/merge`, { rev: a.rev, other: b.id, other_rev: b.rev, take: [] })).status, 403);
+  assert.equal((await desk(`/api/people/${a.id}/compare`, { other: a.id })).status, 400); assert.equal((await go({ take: ['rev'] })).status, 400); assert.equal((await go({ take: null })).status, 400);
+  assert.equal((await go({ other_rev: 99 })).status, 409); assert.equal((await go({ other: 999999 })).status, 404);
+  const later = R.add(R.today(), 20), { type } = await boss('/api/card-types', { name: 'Prova unione', price: 0, expires: later });
+  for (const x of [a, b]) {
+    const { rows: [m] } = await pool.query("INSERT INTO memberships (person_id, type_id, name, price, start_date, end_date, user_id) SELECT $1, $2, 'Prova', 0, $3, $3, min(id) FROM users RETURNING id", [x.id, type.id, later]);
+    const r = await go(); assert.equal(r.status, 409); assert.match(r.error, /frequentatori/); // anche se vale solo più avanti
+    // Una tessera scaduta non lo impedisce, e passa alla scheda che resta.
+    await pool.query('UPDATE memberships SET start_date = $2, end_date = $2 WHERE id = $1', [m.id, R.add(R.today(), x === a ? -60 : -400)]);
+  }
+  await pool.query(`UPDATE bookings SET pl = jsonb_set(pl, '{2}', $2) WHERE id = $1`, [seat.id, JSON.stringify({ n: 'Doppione Gino', p: a.id, paid: 0 })]);
+  assert.match((await go()).error, /tutti e due nella prenotazione/);
+  await pool.query(`UPDATE bookings SET pl = jsonb_set(pl, '{2}', '{"n":"","paid":0}') WHERE id = $1`, [seat.id]);
+  const { rows: [act] } = await pool.query("INSERT INTO activities (name, price, members) VALUES ('Gita doppia', 0, false) RETURNING id");
+  for (const x of [a, b]) await pool.query('INSERT INTO enrolments (activity_id, person_id, price, user_id) SELECT $1, $2, 0, min(id) FROM users', [act.id, x.id]);
+  assert.match((await go()).error, /Gita doppia/);
+  await pool.query("UPDATE enrolments SET st = 'annullata' WHERE person_id = $1", [a.id]);
+
+  const cmp = await desk(`/api/people/${a.id}/compare`, { other: b.id });
+  assert.equal(cmp.problem, ''); assert.equal(cmp.together, 0); assert.deepEqual([cmp.a.games, cmp.b.games], [0, 3]); assert.equal(cmp.b.id, b.id);
+  const cash = async () => (await pool.query('SELECT count(*) AS n, sum(amount) AS s FROM payments')).rows[0], before = await cash();
+  const rs = await Promise.all([go(), go()]); assert.deepEqual(rs.map(r => r.status).sort(), [200, 404], 'due volte insieme: una sola');
+  const p = await card(a.id);
+  // Scelti: nome e telefono dell'altra. L'indirizzo resta il suo; email e codice fiscale, che non aveva, arrivano.
+  assert.deepEqual([p.name, p.phone, p.address, p.city, p.email, p.cf, p.credit, p.card_last], ['Luigi', '3334445555', 'Via Vecchia 1', '', 'luigi@example.com', cf, 1500, null]);
+  assert.equal((await desk('/api/people/' + b.id)).status, 404); assert.deepEqual(await cash(), before);
+  assert.deepEqual((await desk('/api/people/search', { q: 'doppione luigi' })).people.map(x => x.id), [a.id]);
+  const bs = Object.fromEntries((await pool.query('SELECT id, person_id, name, pl FROM bookings WHERE id = ANY ($1)', [[old.id, next.id, seat.id]])).rows.map(x => [x.id, x]));
+  assert.equal(bs[old.id].person_id, a.id); assert.equal(bs[next.id].person_id, a.id); assert.equal(bs[seat.id].person_id, z.id); assert.equal(bs[seat.id].pl[1].p, a.id);
+  assert.equal((await pool.query('SELECT 1 FROM memberships WHERE person_id = $1', [a.id])).rows.length, 2); assert.equal((await pool.query('SELECT 1 FROM enrolments WHERE person_id = $1', [a.id])).rows.length, 2);
+  assert.ok(!JSON.stringify((await pool.query("SELECT * FROM audit WHERE action = 'schede unite' AND booking_id IS NULL")).rows).includes('Doppione'));
+
+  // Ogni tabella che indica una persona va considerata nell'unione: se se ne aggiunge una, qui si vede.
+  const refs = (await pool.query("SELECT DISTINCT conrelid::regclass::text AS t FROM pg_constraint WHERE contype = 'f' AND confrelid = 'people'::regclass")).rows.map(x => x.t);
+  assert.deepEqual(refs.sort(), [...OWNED, 'bookings', 'users'].sort());
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = ANY ($1)", [[old.id, next.id, seat.id]]); await pool.query('DELETE FROM enrolments WHERE activity_id = $1', [act.id]); await pool.query('DELETE FROM activities WHERE id = $1', [act.id]);
 });
