@@ -1419,7 +1419,14 @@ test('corsi: iscrizioni dei soci e rate', async () => {
   let e = two.find(r => r.status === 200).enrolment; assert.deepEqual(e.rates.map(r => [r.due, r.c, r.paid]), [[t, 1700, 1700], [at(10), 10000, 0], [at(60), 10000, 0]]);
   assert.deepEqual(await delta(), [1700, 0]); assert.deepEqual(await see(), [1, 1700, 20000, 0, 1]);
   assert.equal((await enrol({ len: 2 })).status, 409, 'periodo che si sovrappone');
-  assert.equal((await desk('/api/balance?date=' + t)).rows.corsi.soci, 1700);
+  // Nel bilancio ogni disciplina ha la sua voce.
+  const income = async () => Object.fromEntries(Object.entries((await desk('/api/balance?date=' + t)).rows).filter(([k]) => k.startsWith('corsi')).map(([k, v]) => { assert.ok(k in R.INCOME); return [k, v]; }));
+  assert.deepEqual(await income(), { 'corsi-tennis': { soci: 1700 } });
+  const { course: pad } = await boss('/api/courses', { name: 'Scuola padel', sport: 'padel', start: t, end: at(60), freqs: [1], lengths: [{ pr: { 1: 9000 }, pay: { 1: [1] } }] }), l = pad.lengths[0];
+  const other = await desk('/api/course-enrolments', { course: pad.id, person: socio.id, len: 0, start: l.start, freq: 1, n: 1, rates: R.courseRates(l, 1, 1), pay: true }); assert.equal(other.status, 200);
+  assert.deepEqual(await income(), { 'corsi-tennis': { soci: 1700 }, 'corsi-padel': { soci: 9000 } });
+  assert.equal((await desk(`/api/course-enrolments/${other.enrolment.id}/pay`, { rate: other.enrolment.rates[0].id, paid: false })).status, 200);
+  assert.deepEqual(await income(), { 'corsi-tennis': { soci: 1700 } });
 
   const pay = (i, o) => desk(`/api/course-enrolments/${e.id}/pay`, { rate: e.rates[i].id, paid: true, ...o }), paid = r => r.enrolment.rates.map(x => [x.paid, x.credit]);
   assert.equal((await pay(0, { rate: 0 })).status, 404); assert.equal((await pay(1, { credit: true })).status, 409);

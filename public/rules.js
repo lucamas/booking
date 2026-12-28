@@ -246,8 +246,8 @@ export const isOver = a => { const z = a.end ?? a.start; return !!z && z < today
 export const canEnrol = a => a.active && !isOver(a);
 
 // ---------- bilancio ----------
-/** Voci dei ricavi, nell'ordine in cui si leggono. */
-export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', attivita: 'Attività sociali', corsi: 'Corsi', ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
+/** Voci dei ricavi, nell'ordine in cui si leggono. I corsi hanno una voce per disciplina. */
+export const INCOME = { ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => [k, s.n])), lezioni: 'Lezioni', tessere: 'Tessere', attivita: 'Attività sociali', ...Object.fromEntries(Object.entries(SPORTS).map(([k, s]) => ['corsi-' + k, 'Corsi ' + s.n.toLowerCase()])), ricariche: 'Ricariche conto crediti', articoli: 'Articoli e Proshop' };
 
 // ---------- scontrini ----------
 /** Ciò che finisce sullo scontrino. Ogni voce ha un reparto del registratore. */
