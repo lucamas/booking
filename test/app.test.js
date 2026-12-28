@@ -1516,20 +1516,21 @@ test('registrazione: i dati restano in TheClub e passano al circolo con la prima
   assert.equal((await pool.query('SELECT profile FROM users WHERE id = $1', [id])).rows[0].profile, null, 'i dati stanno in un posto solo');
   assert.equal((await plays(c, 720, { share: undefined })).status, 200, 'l’avviso è solo per la prima');
 
-  // Stessa email; oppure stesso codice, o stesso nome e telefono, di chi è già in anagrafica: qui decide la segreteria.
+  // Con un'altra email nasce un'altra scheda, senza il codice fiscale, che resta alla prima.
   const other = { ...f, email: 'altra@example.com' };
   assert.equal((await signUp(c, { ...f, surname: 'Diversa' })).status, 409);
   const twin = client(); assert.equal((await signUp(twin, other)).status, 200);
-  const known = await plays(twin, 780); assert.equal(known.status, 409); assert.ok(!/Nuovi|Carla/.test(known.error)); assert.equal((await seen()).length, 1);
-  const { person: ugo } = await desk('/api/people', { surname: 'Rapido', name: 'Ugo', phone: '347 999 8877' }), u = client();
+  assert.equal((await plays(twin, 780)).status, 200); assert.deepEqual((await seen()).map(x => x.cf).sort(), ['', p.cf]);
+  // Email già scritta nella scheda di un'altra persona, con un altro codice fiscale: qui decide la segreteria.
+  const { person: ugo } = await desk('/api/people', { surname: 'Rapido', name: 'Ugo', phone: '347 999 8877', email: 'ugo@example.com', sex: 'M', birth: '1950-01-02', place: f.place }), u = client();
   assert.equal((await signUp(u, { ...other, email: 'ugo@example.com', surname: 'Rapido', name: 'Ugo', sex: 'M', phone: '+39 3479998877' })).status, 200);
   const users = async () => (await desk('/api/users')).users.find(x => x.login === 'ugo@example.com');
-  assert.equal(await users(), undefined); assert.equal((await plays(u, 780)).status, 409);
+  assert.equal(await users(), undefined); assert.equal((await plays(u, 840)).status, 409);
   // Ora la segreteria vede l'accesso, lo collega, e alla prima prenotazione la scheda si completa.
   const acc = await users(); assert.equal(acc.person, null); assert.equal(acc.profile, undefined);
   assert.equal((await desk('/api/users/' + acc.id, { name: acc.name, phone: acc.phone, role: 'giocatore', person: ugo.id, active: true })).status, 200);
   assert.equal((await desk('/api/people/' + ugo.id)).person.address, '');
-  assert.equal((await plays(u, 780)).b.person, ugo.id); assert.equal((await desk('/api/people/' + ugo.id)).person.address, 'Via Roma 1');
+  assert.equal((await plays(u, 840)).b.person, ugo.id); assert.equal((await desk('/api/people/' + ugo.id)).person.address, 'Via Roma 1');
   await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [R.add(R.today(), 13)]);
 });
 
@@ -1544,14 +1545,14 @@ test('registrazione: chi non ha ancora prenotato si può registrare di nuovo, co
   await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [R.add(R.today(), 13)]);
 });
 
-test('registrazione: due accessi della stessa persona non creano due schede', async () => {
+test('registrazione: due accessi della stessa persona, due schede e un solo codice fiscale', async () => {
   const c = client(), { places } = await c('/api/register/places', { q: 'bergamo' });
   const f = { surname: 'Doppi', name: 'Aldo', sex: 'M', birth: '1985-01-02', place: places[0], address: 'Via Roma 2', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '348 5556677', password: 'password-aldo' };
   const cs = [client(), client()], rs = await Promise.all(['uno@example.com', 'due@example.com'].map((email, i) => signUp(cs[i], { ...f, email })));
   assert.deepEqual(rs.map(r => r.status), [200, 200]);
-  assert.deepEqual((await Promise.all(cs.map((x, i) => plays(x, 600 + 60 * i)))).map(r => r.status).sort(), [200, 409]);
+  assert.deepEqual((await Promise.all(cs.map((x, i) => plays(x, 600 + 60 * i)))).map(r => r.status), [200, 200]);
   await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [R.add(R.today(), 13)]);
-  assert.equal((await pool.query(`SELECT 1 FROM people WHERE surname = 'Doppi'`)).rows.length, 1);
+  assert.deepEqual((await pool.query(`SELECT cf <> '' AS cf FROM people WHERE surname = 'Doppi' ORDER BY 1`)).rows.map(x => x.cf), [false, true]);
 });
 
 test('registrazione: senza il codice arrivato per email non si crea nulla', async () => {
@@ -1652,26 +1653,40 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
     assert.equal(r.status, 409, why); assert.match(r.error, says, why); assert.ok(!r.error.includes(f.surname) && !r.error.includes('@'), why); assert.deepEqual((await people(f.surname)).map(x => x.rev), Array(n).fill(1), why);
   };
 
-  // Dubbi: ci pensa la segreteria. Ci si registra, ma non si prenota e la scheda resta com'è.
-  const cases = [['Senzamail', () => ({})], ['Altrotelefono', () => ({ phone: '333 9998877' })], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
-  for (const [i, [surname, extra]] of cases.entries()) {
-    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname, surname === 'Altrocodice' ? /già usata in questo circolo per un’altra persona/ : /Risulti già/);
+  // L'email non è in nessuna scheda: nasce sempre la sua, anche con nome, telefono o codice fiscale di un'altra, che resta com'è.
+  const born = { sex: 'F', birth: '1970-03-04', place };
+  for (const [i, [surname, extra]] of [['Senzamail', {}], ['Altramail', { email: 'diversa@example.com' }], ['Stessocodice', born]].entries()) {
+    const f = data(surname, i), old = await add({ surname, name: 'Rosa', phone: f.phone, ...extra }), c = client();
+    assert.equal((await signUp(c, f)).status, 200, surname); const r = await plays(c, 600); assert.equal(r.status, 200, surname); assert.notEqual(r.b.person, old.id, surname);
+    await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [r.b.id]);
+    const [a, b] = await Promise.all([old.id, r.b.person].map(async id => (await desk('/api/people/' + id)).person));
+    assert.deepEqual(a, old, surname); assert.equal(b.email, f.email); assert.equal(b.cf !== '', surname !== 'Stessocodice', surname);
+    if (surname !== 'Stessocodice') continue;
+    // La segreteria sistema il doppione: la prenotazione, con la tariffa giusta, e l'accesso sulla scheda del socio, via l'altra, poi l'email.
+    const w = await plays(c, 660); assert.equal(w.b.cat, 'esterno');
+    const type = (await boss('/api/card-types', { name: 'Doppioni', price: 0, expires: R.add(R.today(), 30) })).type;
+    assert.equal((await desk('/api/memberships', { person: old.id, type: type.id, start: R.today(), price: 0, end: type.expires, details: { ...a, address: 'Via Vecchia 1', cap: '24100', city: 'Bergamo', prov: 'BG' } })).status, 200);
+    assert.equal((await desk('/api/credits', { key: crypto.randomUUID(), person: old.id, paid: 1500, bonus: 0 })).status, 200);
+    const mv = (await desk(`/api/bookings/${w.b.id}/player`, { rev: w.b.rev, i: 0, person: old.id })).b; assert.equal(mv.person, old.id); assert.equal(mv.cat, 'socio');
+    const u = (await desk('/api/users')).users.find(x => x.login === f.email);
+    assert.equal((await desk('/api/users/' + u.id, { ...u, person: old.id })).status, 200);
+    assert.equal((await desk(`/api/people/${b.id}/delete`, { rev: b.rev })).status, 200);
+    const full = (await desk('/api/people/' + old.id)).person; assert.equal((await desk('/api/people/' + old.id, { ...full, email: f.email })).status, 200);
+    const mine = await c('/api/play'); assert.equal(mine.purse, 1500); assert.ok(mine.b.some(x => x.id === w.b.id && x.mine)); await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [w.b.id]);
+    const again = await plays(c, 600); assert.equal(again.b?.person, old.id); assert.equal(again.b.cat, 'socio'); await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [again.b.id]);
   }
-  // Scheda senza email: la segreteria non vede ancora l'accesso, ma le basta scrivere l'email nella scheda.
-  const bf = data('Senzaindirizzo', 6), bare = await add({ surname: 'Senzaindirizzo', name: 'Rosa', phone: '333 9998866' }), e = client();
+  // Stessa email con un altro codice fiscale: ci pensa la segreteria. Ci si registra, ma non si prenota e la scheda resta com'è.
+  const cf = data('Altrocodice', 3); await add({ surname: 'Altrocodice', name: 'Rosa', phone: cf.phone, email: cf.email, sex: 'F', birth: '1971-03-04', place });
+  await refused(cf, 1, 'Altrocodice', /già usata in questo circolo per un’altra persona/);
+  // La segreteria non vede ancora l'accesso, ma le basta scrivere l'email nella scheda per evitare il doppione.
+  const bf = data('Indirizzata', 6), bare = await add({ surname: 'Indirizzata', name: 'Rosa', phone: '333 9998866' }), e = client();
   assert.equal((await signUp(e, bf)).status, 200);
-  const make = login => desk('/api/users', { login, name: 'Rosa', role: 'giocatore', person: bare.id });
-  assert.match((await make(bf.email)).error, /Scrivi questa email nella sua scheda/);
-  assert.equal((await plays(e, 660)).status, 409); assert.match((await make(bf.email)).error, /già in uso/); // ora è in elenco
+  assert.match((await desk('/api/users', { login: bf.email, name: 'Rosa', role: 'giocatore', person: bare.id })).error, /Scrivi questa email nella sua scheda/);
   assert.equal((await desk('/api/people/' + bare.id, { ...bare, email: bf.email })).status, 200);
-  const joined = await plays(e, 660); assert.equal(joined.b?.person, bare.id); assert.equal((await people('Senzaindirizzo')).length, 1);
+  const joined = await plays(e, 660); assert.equal(joined.b?.person, bare.id); assert.equal((await people('Indirizzata')).length, 1);
   await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [joined.b.id]);
-  // Un omonimo, con un altro codice fiscale, è un'altra persona.
-  const nf = data('Omonima', 8), other = await add({ surname: 'Omonima', name: 'Rosa', sex: 'F', birth: '1981-03-04', place, phone: '333 9998855' }), n = client();
-  assert.equal((await signUp(n, nf)).status, 200); const own2 = await plays(n, 690); assert.equal(own2.status, 200); assert.notEqual(own2.b.person, other.id);
-  await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [own2.b.id]);
   // Senza codice fiscale e con un altro nome si chiede all'utente, senza dire quale nome c'è scritto.
-  const gf = data('Altronome', 4), kid = await add({ surname: 'Altronome', name: 'Figlio', phone: gf.phone, email: gf.email }), g = client();
+  const gf = data('Cambionome', 4), kid = await add({ surname: 'Cambionome', name: 'Figlio', phone: gf.phone, email: gf.email }), g = client();
   assert.equal((await signUp(g, gf)).status, 200);
   const login = async () => (await pool.query('SELECT person_id, asked FROM users WHERE login = $1', [gf.email])).rows[0];
   for (const mine of [undefined, 'si']) { const r = await plays(g, 630, { mine }); assert.equal(r.status, 409); assert.equal(r.ask, true); assert.match(r.error, /Sei tu\?/); assert.ok(!/Figlio/.test(r.error)); }
@@ -1789,8 +1804,8 @@ test('i miei dati: li scrive anche chi non è collegato a nessuna persona del ci
   assert.equal((await desk('/api/people/' + r.b.person)).person.email, 'ivo.soli@example.com');
 
   // Con un nome utente al posto dell'email nessuna scheda già presente si collega da sola, nemmeno una senza email.
-  await add({ surname: 'Ombra', phone: '349 7770002' });
+  const shade = await add({ surname: 'Ombra', phone: '349 7770002' });
   const v = await desk('/api/users', { login: 'ombra', name: 'Ivo', role: 'giocatore' }), o = await enter('ombra', v.temp, 'password-ombra');
   assert.equal((await o('/api/play/me', { ...f, surname: 'Ombra', phone: '349 7770002' })).status, 200);
-  assert.equal((await plays(o, 660)).status, 409);
+  const mine = await plays(o, 660); assert.equal(mine.status, 200); assert.notEqual(mine.b.person, shade.id);
 });
