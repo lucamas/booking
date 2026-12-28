@@ -15,7 +15,7 @@ let pool, server, base, boss, desk, anna, marco;
 const mails = []; let mailDown = false;
 const mail = async m => { if (mailDown) throw new Error('prova'); mails.push(m); };
 /** Chiede il codice e si registra con quello arrivato. */
-const signUp = async (c, f) => { const r = await c('/api/register/code', f); return r.status === 200 ? c('/api/register', { ...f, code: mails.findLast(m => m.to === f.email).subject.slice(0, 6) }) : r; };
+const signUp = async (c, f) => { const r = await c('/api/register/code', f); return r.status === 200 ? c('/api/register', { ...f, code: mails.findLast(m => m.to === f.email.toLowerCase()).subject.slice(0, 6) }) : r; };
 /** Una tessera si vende solo con la scheda completa: nelle prove che riguardano altro si completa qui. */
 const fill = id => pool.query(`UPDATE people SET birth = coalesce(birth, '1980-01-01'), birth_code = 'A794', birth_place = 'Bergamo (BG)', cf = CASE WHEN cf = '' THEN 'PROVA' || id ELSE cf END, address = 'Via Prova 1', cap = '24100', city = 'Bergamo', prov = 'BG', email = CASE WHEN email = '' THEN 'prova' || id || '@example.com' ELSE email END WHERE id = $1 AND (address = '' OR email = '')`, [id]);
 const client = () => {
@@ -339,7 +339,7 @@ test('continuative: chi prenota viene dall’anagrafica e paga la sua tariffa, l
   assert.deepEqual(k.rows.map(r => [r.court, r.cat, r.price]), [['m1', 'socio', 3000], ['p2', 'socio', 3200], ['m1', 'socio', 3000], ['p2', 'socio', 3200], ['m1', 'esterno', 4200], ['p2', 'esterno', 4000]]);
   assert.equal((await desk('/api/series', { ...q, sig: k.sig })).n, 6);
   const b = (await state(mon, mon)).b.find(x => x.court === 'm1');
-  assert.deepEqual([b.name, b.phone, b.person, b.pl.length, b.sport], ['Fissi Ada', '333 000 0000', p.id, 4, 'tennis']);
+  assert.deepEqual([b.name, b.phone, b.person, b.pl.length, b.sport], ['Fissi Ada', '3330000000', p.id, 4, 'tennis']);
   const no = async o => { const r = await desk('/api/series/check', { ...q, ...o }); assert.equal(r.status, 400); return r.error; };
   assert.match(await no({ person: null }), /anagrafica/); assert.match(await no({ end: 660 }), /durata minima per padel/);
   assert.match(await no({ courts: [] }), /campo/); assert.match(await no({ days: [] }), /giorno/); assert.match(await no({ days: [3], to: mon }), /nessuno/);
@@ -436,7 +436,7 @@ test('chiusure: il giocatore non prenota in quelle ore, e un turno fisso che le 
 test('aggiornamento: i giorni di chiusura già inseriti restano, come chiusure di tutto il giorno', async () => {
   const { data } = (await pool.query('SELECT data FROM config')).rows[0], days = async closed => {
     await pool.query('UPDATE config SET data = $1', [{ ...data, closed }]);
-    await pool.query('DELETE FROM schema_version WHERE v >= 33'); await migrate(pool);
+    await pool.query('DELETE FROM schema_version WHERE v >= 34'); await migrate(pool);
     return (await pool.query('SELECT data FROM config')).rows[0].data.closed;
   };
   assert.deepEqual(await days(['2030-08-15', '2030-12-25']), [{ id: 1, from: '2030-08-15', to: '2030-08-15' }, { id: 2, from: '2030-12-25', to: '2030-12-25' }]);
@@ -677,7 +677,7 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   assert.equal((await desk('/api/people', { phone: '333 000 0000', surname: 'A', name: 'B', prov: '1x' })).status, 400);
   let p = await add({ address: 'Via  Roma 1', cap: '24121', city: 'Bergamo', prov: 'bg' });
   assert.deepEqual([p.address, p.cap, p.city, p.prov], ['Via Roma 1', '24121', 'Bergamo', 'BG']);
-  const w = R.add(D, 40), row = async id => (await state(w, w)).b.find(x => x.id === id), f = form({ date: w, start: 600, person: p.id, name: 'altro', phone: p.phone });
+  const w = R.add(D, 40), row = async id => (await state(w, w)).b.find(x => x.id === id), f = form({ date: w, person: p.id, name: 'altro', phone: p.phone });
   let { b: [b] } = await desk('/api/bookings', f);
   assert.equal(b.name, 'Longhi Ada'); assert.equal(b.pl[0].n, 'Longhi Ada'); assert.equal(b.person, p.id);
   assert.equal((await desk('/api/bookings', { ...f, start: 900, person: 999999 })).status, 409);
@@ -685,7 +685,7 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   // Una correzione alla scheda arriva alla prenotazione, senza toccare i pagamenti.
   p = (await desk('/api/people/' + p.id, { ...p, surname: 'Longo', phone: '333 000 2222' })).person;
   b = await row(b.id);
-  assert.equal(b.name, 'Longo Ada'); assert.equal(b.phone, '333 000 2222'); assert.equal(b.pl[0].paid, 1000);
+  assert.equal(b.name, 'Longo Ada'); assert.equal(b.phone, '3330002222'); assert.equal(b.pl[0].paid, 1000);
   // Annullata, persona eliminata, poi ripristinata: torna senza collegamento.
   const c = await desk(`/api/bookings/${b.id}/cancel`, { rev: b.rev });
   assert.equal((await desk(`/api/people/${p.id}/delete`, { rev: p.rev })).status, 200);
@@ -803,7 +803,7 @@ test('tariffa: segue la tessera di chi prenota, data per data', async () => {
   const { type } = await boss('/api/card-types', { name: 'Prova', price: 0, expires: end }), t0 = R.today();
   const { card } = await desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 0, end });
   assert.equal(card.end, end);
-  const f = form({ date: w, start: 600, person: p.id, cat: 'esterno' }), dates = [w, end, R.add(end, 7)];
+  const f = form({ date: w, person: p.id, cat: 'esterno' }), dates = [w, end, R.add(end, 7)];
   assert.deepEqual(await Promise.all(dates.map(async date => (await desk('/api/check', { ...f, date })).cat)), ['socio', 'socio', 'esterno']);
   const { b } = await desk('/api/bookings', { ...f, dates });
   assert.deepEqual(b.map(x => [x.cat, x.price]), [['socio', 3200], ['socio', 3200], ['esterno', 4000]]);
@@ -1190,7 +1190,7 @@ test('lezioni: prenotata con il solo maestro, gli allievi si aggiungono e si tol
   await go('/player', { i: 1, n: '' }, 409); await go('', { ...f, start: 660 }, 409);
   await go('/pay', { i: 1, paid: false }); await go('/player', { i: 1, n: '' });
   assert.deepEqual([b.name, b.price, R.freeSeats(b)], ['Solo Maestro', 0, 2]);
-  await go('/player', { i: 0, person: x.id }); assert.deepEqual([b.person, b.phone, b.price], [x.id, '333 111 2222', 1800]);
+  await go('/player', { i: 0, person: x.id }); assert.deepEqual([b.person, b.phone, b.price], [x.id, '3331112222', 1800]);
   await go('/player', { i: 0, n: '' }); assert.deepEqual([b.person, b.phone], [null, '']);
   // Senza tariffa per quel numero di persone resta non prenotabile.
   assert.equal((await desk('/api/bookings', { ...f, start: 900, pl: [{ p: null }] })).status, 409);
@@ -1595,7 +1595,7 @@ test('registrazione: i dati restano in TheClub e passano al circolo con la prima
   const two = await Promise.all([plays(c, 600), plays(c, 660)]); assert.deepEqual(two.map(x => x.status), [200, 200]);
   const [p, ...more] = await seen(); assert.equal(more.length, 0); assert.ok(two.every(x => x.b.person === p.id && x.b.name === 'Nuovi Carla'));
   assert.equal(p.cf, CF.compute({ surname: 'Nuovi', name: 'Carla', sex: 'F', birth: '1990-05-10', code: 'A794' })); // non quello inviato
-  assert.deepEqual(R.missingData(p), []); assert.equal(p.prov, 'BG'); assert.equal(p.phone, '347 111 2233'); assert.equal(p.address, 'Via Roma 7');
+  assert.deepEqual(R.missingData(p), []); assert.equal(p.prov, 'BG'); assert.equal(p.phone, '3471112233'); assert.equal(p.address, 'Via Roma 7');
   assert.equal((await user()).person, p.id); assert.equal((await c('/api/play')).share, false);
   assert.equal((await pool.query('SELECT profile FROM users WHERE id = $1', [id])).rows[0].profile, null, 'i dati stanno in un posto solo');
   assert.equal((await plays(c, 720, { share: undefined })).status, 200, 'l’avviso è solo per la prima');
@@ -1662,7 +1662,7 @@ test('registrazione: senza il codice arrivato per email non si crea nulla', asyn
   assert.equal((await pool.query('SELECT 1 FROM users WHERE login = $1', [email])).rows.length, 0);
   await c('/api/register/code', f);
   assert.equal((await c('/api/register', { ...f, code: ` ${last().slice(0, 3)} ${last().slice(3)}` })).status, 200);
-  assert.equal((await c('/api/play/me')).me.phone, '+41 79 123 45 67');
+  assert.equal((await c('/api/play/me')).me.phone, '+41791234567');
   assert.equal((await pool.query('SELECT 1 FROM email_codes WHERE email = $1', [email])).rows.length, 0);
 
   const g = { ...f, surname: 'Tanti', email: 'tanti@example.com', phone: '348 1112233' };
@@ -1796,7 +1796,7 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   const late = client(), lf = { ...data('Giusta', 9), name: 'Anna' }; assert.equal((await signUp(late, lf)).status, 200);
   const wrong = await add({ surname: 'ÀNNA', name: ' giu sta', sex: 'M', birth: '1971-03-04', phone: '349 2223399', email: lf.email });
   assert.equal((await plays(late, 660)).b.person, wrong.id);
-  const fixed = (await desk('/api/people/' + wrong.id)).person; assert.deepEqual([fixed.surname, fixed.name, fixed.sex, fixed.birth, fixed.phone], ['Giusta', 'Anna', 'F', '1970-03-04', '349 222 3309']);
+  const fixed = (await desk('/api/people/' + wrong.id)).person; assert.deepEqual([fixed.surname, fixed.name, fixed.sex, fixed.birth, fixed.phone], ['Giusta', 'Anna', 'F', '1970-03-04', '3492223309']);
 
   // Stessa email: entra nella sua scheda e trova il suo credito. Dove i dati sono diversi valgono i suoi.
   const f = data('Ritrovata', 7), p = await add({ surname: 'Ritrovata', name: 'Rosa', phone: '035 111222', email: 'Ritrovata@Example.com', city: 'Milano', address: 'Via Vecchia 1' });
@@ -1810,8 +1810,8 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   assert.equal((await c('/api/play')).purse, 1500); assert.equal((await c('/api/play')).share, true); assert.equal((await desk('/api/people/' + p.id)).person.city, 'Milano');
   assert.equal((await plays(c, 600)).b.person, p.id); await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [R.add(R.today(), 13)]);
   const now = (await desk('/api/people/' + p.id)).person;
-  assert.deepEqual([now.phone, now.email, now.city, now.address, now.birth, now.cf], ['349 222 3307', 'ritrovata@example.com', 'Bergamo', 'Via Nuova 9', '1970-03-04', card]);
-  assert.equal(now.credit, 1500); assert.equal((await state(w, w)).b.find(x => x.id === old.id).phone, '349 222 3307', 'anche nelle prenotazioni da fare');
+  assert.deepEqual([now.phone, now.email, now.city, now.address, now.birth, now.cf], ['3492223307', 'ritrovata@example.com', 'Bergamo', 'Via Nuova 9', '1970-03-04', card]);
+  assert.equal(now.credit, 1500); assert.equal((await state(w, w)).b.find(x => x.id === old.id).phone, '3492223307', 'anche nelle prenotazioni da fare');
   await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [old.id]);
   assert.equal((await desk('/api/people/search', { q: now.cf })).people[0].id, p.id);
   assert.equal((await signUp(client(), f)).status, 409, 'una volta sola');
@@ -1862,8 +1862,8 @@ test('i miei dati: il giocatore cambia telefono e indirizzo della sua scheda, e 
   const s = await lea('/api/play/me', { ...f, surname: 'Altra', email: 'x@example.com', cf: 'RSSMRA80A01H501U', birth: '1950-01-01', id: 1 });
   assert.equal(s.status, 200);
   const now = (await desk('/api/people/' + p.id)).person;
-  assert.deepEqual([now.surname, now.email, now.birth, now.cf, now.phone, now.address, now.prov], ['Profilo', 'lea.profilo@example.com', '1992-02-03', '', '347 123 4567', 'Via Po 3', 'BG']);
-  assert.equal((await state(w, w)).b.find(x => x.id === b.id).phone, '347 123 4567', 'anche nelle prenotazioni da fare');
+  assert.deepEqual([now.surname, now.email, now.birth, now.cf, now.phone, now.address, now.prov], ['Profilo', 'lea.profilo@example.com', '1992-02-03', '', '3471234567', 'Via Po 3', 'BG']);
+  assert.equal((await state(w, w)).b.find(x => x.id === b.id).phone, '3471234567', 'anche nelle prenotazioni da fare');
   assert.equal((await lea('/api/play/me', f)).status, 409, 'dati cambiati nel frattempo');
   assert.equal((await desk('/api/play/me')).status, 403);
   const u = await desk('/api/users', { login: 'senza.scheda', name: 'Senza', role: 'giocatore' }), none = await enter('senza.scheda', u.temp, 'password-senza-1');
@@ -1896,4 +1896,35 @@ test('i miei dati: li scrive anche chi non è collegato a nessuna persona del ci
   const v = await desk('/api/users', { login: 'ombra', name: 'Ivo', role: 'giocatore' }), o = await enter('ombra', v.temp, 'password-ombra');
   assert.equal((await o('/api/play/me', { ...f, surname: 'Ombra', phone: '349 7770002' })).status, 200);
   const mine = await plays(o, 660); assert.equal(mine.status, 200); assert.notEqual(mine.b.person, shade.id);
+});
+
+test('i dati di una persona si salvano sempre nella stessa forma, da qualsiasi finestra arrivino', async () => {
+  for (const [a, b] of [['DE LUCA', 'De Luca'], ['d’angelo', "D'Angelo"], [' anna   MARIA ', 'Anna Maria'], ['ROSSI-bianchi', 'Rossi-Bianchi'], ['àngela', 'Àngela'], ["NICOLO'", "Nicolo'"]]) assert.equal(CF.properName(a), b);
+  for (const [a, b] of [['+39 333 123 4567', '3331234567'], ['0039 030/12-34.56', '030123456'], ['0041 79 123 45 67', '+41791234567'], ['39 333 1112223', '393331112223'], ['', '']]) assert.equal(CF.tel(a), b);
+  const add = o => desk('/api/people', { surname: 'x', name: 'y', phone: '333 000 0000', ...o });
+  let { person: p } = await add({ surname: 'DE  FORMA', name: "maria d'arco", phone: '+39 335 77 88 990', email: ' Forma@Example.COM ' });
+  assert.deepEqual([p.surname, p.name, p.phone, p.email], ['De Forma', "Maria D'Arco", '3357788990', 'forma@example.com']);
+  for (const q of ['de forma', '335 7788990', '+39 335 7788990', '0039 3357788990']) assert.equal((await desk('/api/people/search', { q })).people[0]?.id, p.id, q);
+  // Una scheda di prima, con il numero scritto con gli spazi: salvandola si sistema, anche nelle prenotazioni da fare.
+  const w = R.add(D, 47), { b: [b] } = await desk('/api/bookings', form({ date: w, person: p.id, phone: p.phone }));
+  await pool.query(`UPDATE people SET surname = 'DE FORMA', phone = '335 77 88 990' WHERE id = $1`, [p.id]);
+  await pool.query(`UPDATE bookings SET phone = '335 7788990' WHERE id = $1`, [b.id]);
+  p = (await desk('/api/people/' + p.id, (await desk('/api/people/' + p.id)).person)).person;
+  assert.deepEqual([p.surname, p.phone], ['De Forma', '3357788990']);
+  const now = (await state(w, w)).b.find(x => x.id === b.id); assert.deepEqual([now.name, now.phone], ["De Forma Maria D'Arco", '3357788990']);
+  const { user } = await desk('/api/users', { login: 'forma', name: 'maria FORMA', role: 'giocatore', phone: '335 77 88 990' }); assert.deepEqual([user.name, user.phone], ['Maria Forma', '3357788990']);
+  const { coach } = await boss('/api/coaches', { surname: 'DELLA FORMA', name: 'ugo', sports: ['padel'] }); assert.deepEqual([coach.surname, coach.name], ['Della Forma', 'Ugo']);
+});
+
+test('le schede scritte prima della regola si sistemano tutte insieme, una volta sola', async () => {
+  const { person: p } = await desk('/api/people', { surname: 'Vecchia', name: 'Ada', phone: '3391112223', email: 'vecchia@example.com' }), w = R.add(D, 73);
+  const made = await desk('/api/bookings', form({ date: w, person: p.id, phone: p.phone })); assert.equal(made.status, 200, JSON.stringify(made)); const [b] = made.b;
+  await pool.query(`UPDATE people SET surname = 'VECCHIA', name = 'ada', phone = '+39 339 111 2223', email = 'Vecchia@Example.com' WHERE id = $1`, [p.id]);
+  await pool.query(`UPDATE bookings SET name = 'VECCHIA ada', phone = '339 111 2223', pl = jsonb_set(pl, '{0,n}', '"VECCHIA ada"') WHERE id = $1`, [b.id]);
+  const count = async () => (await pool.query('SELECT (SELECT count(*) FROM people) AS p, (SELECT count(*) FROM bookings) AS b, (SELECT count(*) FROM users) AS u, (SELECT sum(amount) FROM payments) AS m')).rows[0], was = await count();
+  await pool.query('DELETE FROM schema_version WHERE v >= 33'); await migrate(pool);
+  const x = (await desk('/api/people/' + p.id)).person; assert.deepEqual([x.surname, x.name, x.phone, x.email], ['Vecchia', 'Ada', '3391112223', 'vecchia@example.com']);
+  const now = (await state(w, w)).b.find(y => y.id === b.id); assert.deepEqual([now.name, now.phone, now.pl[0].n], ['Vecchia Ada', '3391112223', 'Vecchia Ada']);
+  assert.equal((await desk('/api/people/search', { q: 'vecchia 3391112223' })).people[0].id, p.id); assert.deepEqual(await count(), was);
+  const { rev } = x; await migrate(pool); assert.equal((await desk('/api/people/' + p.id)).person.rev, rev);
 });

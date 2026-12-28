@@ -28,7 +28,7 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], hits: [], bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [], courses: [], late: [], course: null, pupils: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], hits: null, /* finché non arrivano dal server */ bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [], courses: [], late: [], course: null, pupils: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
@@ -239,7 +239,7 @@ function vShuts() {
   const old = S.cfg.closed.filter(c => c.to < today()), next = S.cfg.closed.filter(c => c.to >= today());
   const when = c => c.start == null ? 'Tutto il giorno' : `Dalle ${hm(c.start)} alle ${hm(c.end)}`;
   return `<div class="bar"><h2>Chiusure</h2><button class="main" data-a="shut-new">Nuova chiusura</button></div><p class="mut">Vale per tutti i campi: in quei giorni, o in quelle ore, non prenotano né i giocatori né la segreteria. Per chiudere un solo campo usa Prenotazioni continuative, categoria Chiusura.</p>
- ${next.length ? `<div class="users shuts"><table><thead><tr><th>Giorni</th><th>Ore</th><th>Prenotazioni da spostare</th></tr></thead><tbody>${next.map(c => { const n = S.hits.filter(b => b.shut === c.id).length; return `<tr><td><button class="link" data-a="shut-edit" data-id="${c.id}" aria-label="Modifica la chiusura ${shutDays(c)}">${cap(shutDays(c))}</button></td><td>${when(c)}</td><td>${n ? `<button data-a="shut-hits" data-id="${c.id}">${n === 1 ? 'Vedi 1 prenotazione' : `Vedi ${n} prenotazioni`}</button>` : '<span class="mut">Nessuna</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
+ ${next.length ? `<div class="users shuts"><table><thead><tr><th>Giorni</th><th>Ore</th><th>Prenotazioni da spostare</th></tr></thead><tbody>${next.map(c => { const n = S.hits?.filter(b => b.shut === c.id).length; return `<tr><td><button class="link" data-a="shut-edit" data-id="${c.id}" aria-label="Modifica la chiusura ${shutDays(c)}">${cap(shutDays(c))}</button></td><td>${when(c)}</td><td>${n ? `<button data-a="shut-hits" data-id="${c.id}">${n === 1 ? 'Vedi 1 prenotazione' : `Vedi ${n} prenotazioni`}</button>` : `<span class="mut">${S.hits ? 'Nessuna' : '…'}</span>`}</td></tr>`; }).join('')}</tbody></table></div>`
     : '<div class="closed" style="margin-top:12px"><h3>Nessuna chiusura in programma</h3><p class="mut">Con “Nuova chiusura” chiudi il circolo per uno o più giorni, oppure solo per alcune ore.</p></div>'}
  ${old.length ? `<details><summary>Chiusure passate (${old.length})</summary><ul class="log">${old.reverse().map(c => `<li>${cap(shutDays(c))}, ${when(c).toLowerCase()}</li>`).join('')}</ul></details>` : ''}`;
 }
@@ -1244,7 +1244,7 @@ const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
   async tab(e) { if (D) hide(); U.tab = e.v; U.act = U.course = 0; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'acts', 'courses', 'shop', 'credit', 'docs'].includes(U.tab) || ['bal', 'users', 'cards', 'acts', 'co', 'art', 'courses'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
-  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['bal', 'users', 'cards', 'acts', 'co', 'art', 'courses'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
+  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['bal', 'shut', 'users', 'cards', 'acts', 'co', 'art', 'courses'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
   'conf-menu'() { U.menu = true; draw(); scrollTo(0, 0); $('#sec-' + conf()).focus({ preventScroll: true }); },
   filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),
@@ -1917,6 +1917,7 @@ document.addEventListener('input', e => {
   }
   if (t.id === 'find') { U.find = t.value; draw(); }
 });
+CF.tidyFields(document);
 let findT, catT;
 // Il posto porta già un nome: entrando si seleziona, così basta scrivere per cercarne un altro.
 // L'elenco degli articoli si apre anche senza scrivere, come una casella a discesa.
