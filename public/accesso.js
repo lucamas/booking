@@ -21,7 +21,7 @@ function login() {
  <label>Nome utente o email<input id="login" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="80" required></label>
  ${pass('password', 'Password', 'autocomplete="current-password"')}
  <p class="err" role="alert"></p><button class="main">Entra</button>
- <p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria del tuo circolo.</p>
+ <p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria del tuo circolo. Se non hai ancora prenotato, registrati di nuovo con la stessa email.</p>
  <div class="new"><p>È la prima volta che prenoti qui?</p><button type="button" data-go="register">Registrati</button></div></form>`;
   submit(async v => {
     const { user } = await call('/api/login', { login: v('login'), password: v('password') });
@@ -32,7 +32,7 @@ function login() {
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const txt = (id, label, attrs, w) => `<label${w ? ' class="w"' : ''}>${label}<input id="${id}" required ${attrs}></label>`;
 function register() {
-  app.innerHTML = `<form class="reg"><h2>Registrati</h2><p class="mut">Tutti i dati sono obbligatori.</p>
+  app.innerHTML = `<form class="reg"><h2>Registrati</h2><p class="mut">Tutti i dati sono obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>
  <fieldset><legend>Chi sei</legend><div class="f">
   ${txt('surname', 'Cognome', 'autocomplete="family-name" maxlength="60" autocapitalize="words"')}${txt('name', 'Nome', 'autocomplete="given-name" maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="sex" required><option value="">Scegli</option><option value="F">Femmina</option><option value="M">Maschio</option></select></label>

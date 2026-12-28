@@ -256,6 +256,8 @@ const LOGIN = /^[a-z0-9._@+-]{3,80}$/;
 const USER = `id, login, name, phone, role, super, must_change, active, person_id AS person,
   (SELECT p.surname || ' ' || p.name FROM people p WHERE p.id = users.person_id) AS who,
   (SELECT max(end_date) FROM memberships m WHERE m.person_id = users.person_id AND m.st = 'ok' AND (now() AT TIME ZONE '${R.TZ}')::date BETWEEN start_date AND end_date) AS card`;
+/** Chi si è registrato e non ha ancora prenotato: il circolo non lo vede. */
+const HIDDEN = '(profile IS NOT NULL AND person_id IS NULL AND NOT asked)';
 const readUser = q => ({
   name: text(q.name, 60, 'Scrivi nome e cognome.'), phone: phone(q.phone),
   role: pick(q.role, Object.keys(R.ROLES), 'Ruolo'),
@@ -264,7 +266,7 @@ const readUser = q => ({
 /** La segreteria gestisce solo i giocatori; gli accessi del personale li gestisce il gestore. */
 const mayManage = (me, role) => { if (role !== 'giocatore' && me.role !== 'gestore') throw new Fail(403, 'Solo il gestore può gestire gli accessi del personale.'); };
 async function lockUser(c, me, id) {
-  const u = (await c.query(`SELECT ${USER} FROM users WHERE id = $1 FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+  const u = (await c.query(`SELECT ${USER} FROM users WHERE id = $1 AND NOT ${HIDDEN} FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
   if (!u) throw new Fail(404, 'Accesso non trovato.');
   mayManage(me, u.role);
   // Altrimenti un gestore potrebbe darsi una nuova password di TheClub ed entrare al suo posto.
@@ -351,21 +353,25 @@ function readSignup(q) {
   if (!LOGIN.test(login)) throw bad('Questo indirizzo email non si può usare come nome utente: scrivine un altro.');
   return { p, login, pass: password(q.password) };
 }
+/** L'accesso con questa email: null se non c'è. Chi non ha ancora prenotato si può registrare di nuovo, per esempio se ha dimenticato la password: la segreteria non lo vede e non può aiutarlo. */
+async function sameLogin(db, login) {
+  const u = (await db.query(`SELECT id, ${HIDDEN} AS hidden FROM users WHERE login = $1`, [login])).rows[0];
+  if (u && !u.hidden) throw new Fail(409, 'C’è già un accesso con questa email. Se hai dimenticato la password chiedine una nuova alla segreteria.');
+  return u;
+}
 /**
- * La scheda di chi si registra, se è già in anagrafica; null se è nuovo. Codice fiscale, nome e telefono li può conoscere anche qualcun altro:
- * la scheda si collega solo con l'email, che va poi confermata con il codice. In ogni caso dubbio ci pensa la segreteria.
+ * La scheda che il circolo ha già di questa persona: x se è sicura, doubt se deve pensarci la segreteria. Codice fiscale, nome e telefono li può
+ * conoscere anche qualcun altro: la scheda si collega da sola soltanto con l'email, già confermata con il codice.
  */
-async function newcomer(db, p, login) {
-  if ((await db.query('SELECT 1 FROM users WHERE login = $1', [login])).rows.length) throw new Fail(409, 'C’è già un accesso con questa email. Se hai dimenticato la password chiedine una nuova alla segreteria.');
+async function findCard(db, p) {
+  const login = p.email.toLowerCase();
   const near = (await db.query(`SELECT *, EXISTS (SELECT 1 FROM users u WHERE u.person_id = people.id) AS taken FROM people
     WHERE cf = $1 OR lower(email) = $3 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2 ORDER BY id FOR UPDATE`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL), login])).rows;
   const names = x => CF.words(x.surname + ' ' + x.name).join(' '), his = near.filter(x => x.cf === p.cf || names(x) === names(p)), [x] = his, mail = near.filter(x => x.email.toLowerCase() === login);
-  if (!x && mail.length) throw new Fail(409, 'Questa email è già di un’altra persona nell’anagrafica del circolo: usane una tua o chiedi alla segreteria.');
-  if (!x) return null;
+  if (!x) return { doubt: mail.length > 0 };
   // L'email deve essere di quella scheda e di nessun'altra, e i dati di nascita non devono dire altro.
   const fits = ['cf', 'sex', 'birth', 'birth_code'].every(k => !x[k] || x[k] === p[k]);
-  if (his.length > 1 || mail.length !== 1 || mail[0].id !== x.id || x.taken || !fits) throw new Fail(409, 'Risulti già nell’anagrafica del circolo: per avere il tuo accesso chiedi alla segreteria.');
-  return x;
+  return his.length > 1 || mail.length !== 1 || mail[0].id !== x.id || x.taken || !fits ? { doubt: true } : { x };
 }
 /** Collega chi si registra alla scheda x: ciò che il circolo ha già scritto resta, si aggiunge solo quello che manca. */
 async function fillPerson(c, x, p) {
@@ -374,13 +380,40 @@ async function fillPerson(c, x, p) {
   now.search = searchText(now);
   return (await c.query(`UPDATE people SET ${Object.keys(now).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING *`, [x.id, ...Object.values(now)])).rows[0];
 }
+/**
+ * Alla prima prenotazione i dati di chi si è registrato passano al circolo: nasce la sua scheda, o si completa quella che c'è già.
+ * share = ha letto l'avviso sulla condivisione dei dati. Restituisce il codice della scheda, null per un accesso creato dalla segreteria senza scheda.
+ */
+async function joinClub(c, me, share) {
+  const u = (await c.query('SELECT person_id, profile AS p FROM users WHERE id = $1 FOR UPDATE', [me.id])).rows[0], { p } = u; // riletto: due prenotazioni insieme non creano due schede
+  if (!p) return u.person_id;
+  if (share !== true) throw new Fail(409, 'Ricarica la pagina: prima di confermare va letto l’avviso sui tuoi dati.');
+  await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
+  await lockMail(c, p.email);
+  let x, row;
+  if (u.person_id) {
+    // Collegata già alla registrazione, o dalla segreteria: ciò che è di un'altra scheda non si aggiunge.
+    x = (await c.query('SELECT * FROM people WHERE id = $1 FOR UPDATE', [u.person_id])).rows[0];
+    const used = async (k, v) => v && (await c.query(`SELECT 1 FROM people WHERE lower(${k}) = lower($1) AND id <> $2`, [v, x.id])).rows.length;
+    for (const k of ['cf', 'email']) if (await used(k, p[k])) p[k] = '';
+  } else {
+    const r = await findCard(c, p);
+    if (r.doubt) throw Object.assign(new Fail(409, 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di collegare il tuo accesso, poi potrai prenotare.'), { asked: true });
+    x = r.x;
+  }
+  if (x) row = await fillPerson(c, x, p);
+  else { const ks = Object.keys(p); row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0]; }
+  await c.query('UPDATE users SET person_id = $2, phone = $3, profile = NULL, asked = false WHERE id = $1', [me.id, row.id, row.phone]);
+  await logPerson(c, me, x ? 'dati condivisi alla prima prenotazione' : 'persona inserita alla prima prenotazione', row.id);
+  return row.id;
+}
 const CODE_MINUTES = 15, CODE_TRIES = 5;
 const codeHash = (login, code) => createHash('sha256').update(login + ' ' + code).digest('hex');
 /** Primo passo della registrazione: controlla i dati e manda un codice all'email. Dei dati non si conserva nulla. limit = controllo sugli invii allo stesso indirizzo. */
 export async function sendCode(pool, mail, q, limit) {
   if (!mail) throw new Fail(503, 'La registrazione online non è ancora attiva: chiedi l’accesso alla segreteria.');
   const { p, login } = readSignup(q);
-  await newcomer(pool, p, login);
+  await sameLogin(pool, login);
   limit(login);
   const code = String(randomInt(1e6)).padStart(6, '0'), { name } = await config(pool);
   await pool.query('DELETE FROM email_codes WHERE expires_at < now()');
@@ -394,7 +427,7 @@ export async function sendCode(pool, mail, q, limit) {
   }
   return {};
 }
-/** Secondo passo: con il codice giusto nascono insieme la scheda e l'accesso collegato, o si collega la scheda che c'è già. */
+/** Secondo passo: con il codice giusto nasce l'accesso, con i dati solo in TheClub. Se il circolo ha già la sua scheda si collega subito, per trovare tariffa e credito; i dati nuovi però aspettano la prima prenotazione. */
 export async function register(pool, q) {
   const { p, login, pass: plain } = readSignup(q);
   // Il tentativo si conta prima del confronto, così le richieste in parallelo non aggirano il limite.
@@ -403,17 +436,17 @@ export async function register(pool, q) {
   if (!timingSafeEqual(Buffer.from(sent.hash, 'hex'), Buffer.from(codeHash(login, String(q.code ?? '').replace(/\s/g, '')), 'hex'))) throw bad('Il codice non è corretto.');
   const pass = await A.hash(plain);
   return tx(pool, async c => {
-    // Una registrazione alla volta: due invii insieme non creano due schede.
+    // Una registrazione alla volta: due invii insieme non prendono la stessa scheda.
     await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
     await lockMail(c, login);
-    const old = await newcomer(c, p, login), ks = Object.keys(p);
-    const row = old ? await fillPerson(c, old, p) : (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0];
-    // Nel frattempo la segreteria può aver creato un accesso con la stessa email, o per la stessa scheda.
-    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,false) ON CONFLICT DO NOTHING RETURNING *`,
-      [login, `${row.name} ${row.surname}`.slice(0, 60), row.phone, row.id, pass])).rows[0];
+    const again = await sameLogin(c, login), { x } = await findCard(c, p);
+    if (again) await c.query('DELETE FROM sessions WHERE user_id = $1', [again.id]);
+    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, profile, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,$6,false)
+      ON CONFLICT (login) DO UPDATE SET name = excluded.name, phone = excluded.phone, person_id = excluded.person_id, profile = excluded.profile, pass = excluded.pass, must_change = false, active = true WHERE users.id = ${again?.id ?? 0} RETURNING *`,
+      [login, `${p.name} ${p.surname}`.slice(0, 60), x ? x.phone : p.phone, x?.id ?? null, p, pass])).rows[0];
     if (!u) throw new Fail(409, 'C’è già un accesso con questa email.');
     await c.query('DELETE FROM email_codes WHERE email = $1', [login]);
-    await logPerson(c, u, old ? 'persona già in anagrafica, registrata da sola' : 'persona registrata da sola', row.id);
+    if (x) await logPerson(c, u, 'persona già in anagrafica, registrata da sola', x.id);
     return { user: u, cookie: await A.openSession(c, u.id) };
   });
 }
@@ -438,6 +471,9 @@ async function savePerson(c, me, id, q) {
 }
 /** La scheda collegata all'accesso di un giocatore. */
 async function myCard(db, me) {
+  // Finché non prenota i suoi dati sono quelli di TheClub, non quelli del circolo.
+  const { profile } = (await db.query('SELECT profile FROM users WHERE id = $1', [me.id])).rows[0];
+  if (profile) return { ...profile, rev: 0, profile: true };
   const r = (await db.query(`SELECT ${PERSON} FROM people WHERE id = $1`, [me.person_id])).rows[0];
   if (!r) throw new Fail(404, 'Il tuo accesso non è collegato a una scheda: chiedi alla segreteria.');
   return r;
@@ -964,7 +1000,7 @@ export const routes = {
 
   // --- accessi ---
   'GET /api/users': [STAFF, async ({ pool, me }) => ({
-    users: (await pool.query(`SELECT ${USER} FROM users WHERE $1 OR role = 'giocatore' ORDER BY active DESC, role = 'giocatore', lower(name)`, [me.role === 'gestore'])).rows,
+    users: (await pool.query(`SELECT ${USER} FROM users WHERE ($1 OR role = 'giocatore') AND NOT ${HIDDEN} ORDER BY active DESC, role = 'giocatore', lower(name)`, [me.role === 'gestore'])).rows,
   })],
   'POST /api/users': [STAFF, async ({ pool, me, q }) => {
     const u = readUser(q), login = text(q.login, 80, 'Scrivi il nome utente.').toLowerCase(), temp = A.tempPassword();
@@ -1432,14 +1468,20 @@ export const routes = {
     const { doc, ...pub } = cfg; // il registratore riguarda solo la segreteria
     // Il conto crediti compare solo a chi l'ha usato almeno una volta; un accesso senza scheda non ne ha.
     const purse = (await pool.query('SELECT sum(amount) AS n FROM credit_moves WHERE person_id = $1', [me.person_id])).rows[0].n;
-    return { v, cfg: pub, mycards: cards, who: me.who, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
+    return { v, cfg: pub, mycards: cards, who: me.who, share: me.fresh, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
   // I propri dati. Il giocatore cambia solo telefono e indirizzo: nome, nascita ed email dicono chi è, e li corregge la segreteria.
   'GET /api/play/me': [['giocatore'], async ({ pool, me }) => ({ me: mine(await myCard(pool, me)) })],
   'POST /api/play/me': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
-    const old = person(await myCard(c, me)), p = { ...old, rev: q.rev, phone: realPhone(text(q.phone, 25, 'Scrivi il telefono.')) };
+    const { profile, ...old } = person(await myCard(c, me)), p = { ...old, rev: q.rev, phone: realPhone(text(q.phone, 25, 'Scrivi il telefono.')) };
     for (const [k, l] of [['address', 'via e numero civico'], ['cap', 'CAP'], ['city', 'comune'], ['prov', 'provincia']]) p[k] = text(q[k], 120, `Manca ancora: ${l}.`);
+    if (profile) {
+      const now = readPerson(p);
+      // Se nel frattempo ha prenotato, i dati sono già nella scheda.
+      if (!(await c.query('UPDATE users SET profile = $2, phone = CASE WHEN person_id IS NULL THEN $3 ELSE phone END WHERE id = $1 AND profile IS NOT NULL', [me.id, now, now.phone])).rowCount) throw new Fail(409, 'I tuoi dati sono appena cambiati: chiudi e riapri.');
+      return { me: mine({ ...now, rev: 0 }) };
+    }
     const row = await savePerson(c, me, old.id, p);
     await c.query('UPDATE users SET phone = $2 WHERE id = $1', [me.id, row.phone]);
     return { me: mine(row) };
@@ -1461,9 +1503,13 @@ export const routes = {
     const np = readNp(q, f.sport);
     if (await findClash(c, f)) throw new Fail(409, 'Qualcuno ha appena prenotato questo campo. Scegline un altro.');
     // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.
-    const who = await booker(c, { type: 'gioco', person: me.person_id }), name = who ? fullName(who) : me.name;
-    f.cat = R.catOn(await cardsOf(c, me.person_id), f.date);
+    const card = await joinClub(c, me, q.share), who = await booker(c, { type: 'gioco', person: card }), name = who ? fullName(who) : me.name;
+    f.cat = R.catOn(await cardsOf(c, card), f.date);
     return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: who?.phone || me.phone, by: me.id, price: R.price(cfg, f.court, f.sport, f.cat, f.start, f.dur, np), light: R.light(cfg, f.court, f.sport, f.start, f.dur), pl: players(name, np) }), mine: true } };
+  }).catch(async e => {
+    // La segreteria ora vede il suo accesso, e può collegarlo alla scheda.
+    if (e.asked) await pool.query('UPDATE users SET asked = true WHERE id = $1', [me.id]);
+    throw e;
   })],
   'POST /api/play/:id/cancel': [['giocatore'], async ({ pool, me, q, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id);
