@@ -360,7 +360,7 @@ async function sameLogin(db, login) {
   return u;
 }
 /**
- * La scheda che il circolo ha già di questa persona: x se è sicura, doubt se deve pensarci la segreteria. Conta l'email, già confermata con il codice:
+ * La scheda che il circolo ha già di questa persona: x se è sicura, doubt se deve pensarci la segreteria (other: l'email è nella scheda di un'altra persona). Conta l'email, già confermata con il codice:
  * codice fiscale, nome e telefono li può conoscere anche qualcun altro, quindi da soli non bastano a collegare.
  */
 async function findCard(db, p) {
@@ -371,7 +371,8 @@ async function findCard(db, p) {
   if (!x) return { doubt: near.some(y => y.cf === p.cf || names(y) === names(p)) };
   // Con un altro codice fiscale può essere un'altra persona che usa la stessa email. Gli altri dati diversi li corregge l'utente.
   const other = x.cf && x.cf !== p.cf && !CF.matches(x.cf, p.cf);
-  return more.length || x.taken || other || near.some(y => y !== x && y.cf === p.cf) ? { doubt: true } : { x };
+  if (other) return { doubt: true, other };
+  return more.length || x.taken || near.some(y => y !== x && y.cf === p.cf) ? { doubt: true } : { x };
 }
 /** Scrive nella scheda x i dati dell'utente: dove sono diversi valgono i suoi. Quello che in p è vuoto resta com'era. */
 async function takeData(c, me, x, p) {
@@ -400,7 +401,8 @@ async function joinClub(c, me, share) {
     for (const k of ['cf', 'email']) if (await used(k, p[k])) p[k] = '';
   } else {
     const r = await findCard(c, p);
-    if (r.doubt) throw Object.assign(new Fail(409, 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di collegare il tuo accesso, poi potrai prenotare.'), { asked: true });
+    if (r.doubt) throw Object.assign(new Fail(409, r.other ? 'Questa email è già usata in questo circolo per un’altra persona. Rivolgiti alla segreteria per sistemarla.'
+      : 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di collegare il tuo accesso, poi potrai prenotare.'), { asked: true });
     x = r.x;
   }
   if (x) row = await takeData(c, me, x, p);

@@ -1632,16 +1632,16 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   const data = (surname, i) => ({ surname, name: 'Rosa', sex: 'F', birth: '1970-03-04', place, address: 'Via Nuova 9', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '349 222330' + i, email: surname.toLowerCase() + '@example.com', password: 'password-rosa' });
   const add = async o => (await desk('/api/people', o)).person;
   const people = async surname => (await pool.query('SELECT rev FROM people WHERE surname = $1', [surname])).rows;
-  const refused = async (f, n, why) => {
+  const refused = async (f, n, why, says = /Risulti già/) => {
     const c = client(); assert.equal((await signUp(c, f)).status, 200, why);
     const r = await plays(c, 600);
-    assert.equal(r.status, 409, why); assert.ok(!r.error.includes(f.surname) && !r.error.includes('@'), why); assert.deepEqual((await people(f.surname)).map(x => x.rev), Array(n).fill(1), why);
+    assert.equal(r.status, 409, why); assert.match(r.error, says, why); assert.ok(!r.error.includes(f.surname) && !r.error.includes('@'), why); assert.deepEqual((await people(f.surname)).map(x => x.rev), Array(n).fill(1), why);
   };
 
   // Dubbi: ci pensa la segreteria. Ci si registra, ma non si prenota e la scheda resta com'è.
   const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
   for (const [i, [surname, extra]] of cases.entries()) {
-    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname);
+    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname, surname === 'Altrocodice' ? /già usata in questo circolo per un’altra persona/ : /Risulti già/);
   }
   const two = data('Famiglia', 5);
   await add({ surname: 'Famiglia', name: 'Rosa', phone: two.phone, email: two.email });
