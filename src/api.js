@@ -65,6 +65,17 @@ async function findClash(c, b, skip = 0) {
 }
 const clashText = (cfg, x) => `${R.courtName(cfg, x.court)} è già occupato dalle ${R.hm(x.start)} alle ${R.hm(x.start + x.dur)}: ${x.name}, ${R.SPORTS[x.sport].n.toLowerCase()}.`;
 
+/** Perché non si può mettere lì una prenotazione: il circolo è chiuso. Una già fatta (old) può restare dov'è, per esempio se cambia solo il nome. */
+const shutWhy = (cfg, f, old) => old && old.date === f.date && old.start === f.start && f.dur <= old.dur ? '' : R.shutProblem(cfg, f);
+/** Prenotazioni ancora da giocare che cadono nelle chiusure date: restano in calendario, le sposta o annulla la segreteria. Ognuna ha in shut il codice della chiusura. */
+async function inClosures(c, shuts) {
+  const now = R.clock();
+  return (await c.query(`SELECT s.id AS shut, b.id, b.court, b.sport, b.date, b.start_min AS start, b.dur, b.type, b.name
+    FROM jsonb_to_recordset($1) AS s (id int, "from" date, "to" date, start int, "end" int)
+      JOIN bookings b ON b.date BETWEEN s."from" AND s."to" AND b.start_min < coalesce(s."end", 1440) AND b.start_min + b.dur > coalesce(s.start, 0)
+    WHERE b.st = 'ok' AND b.type <> ALL ($4) AND (b.date > $2 OR b.date = $2 AND b.start_min + b.dur > $3) ORDER BY b.date, b.start_min, b.id`, [JSON.stringify(shuts), now.date, now.min, R.NO_PLAY])).rows;
+}
+
 /**
  * dates = i giorni richiesti: l'orario deve andare bene in ognuno, perché nel weekend può essere diverso.
  * old = la prenotazione da modificare: può restare sul suo campo e con il suo sport, anche se il gestore nel frattempo li ha tolti.
@@ -124,7 +135,7 @@ async function planSeries(c, q, lock) {
     AND st IN ('ok','assente') ORDER BY start_min`, [[...ids], dates, end, start])).rows;
   const cards = await cardsOf(c, who?.id);
   const rows = dates.flatMap(date => {
-    const shut = cfg.closed.includes(date) ? 'Circolo chiuso.' : R.hoursProblem(cfg, { date, start, dur }), cat = R.catOn(cards, date);
+    const shut = R.isClosed(cfg, date) ? 'Circolo chiuso.' : R.hoursProblem(cfg, { date, start, dur }) || (R.inShut(cfg, { date, start, dur }) ? `Circolo chiuso ${R.shutText(cfg, date)}.` : ''), cat = R.catOn(cards, date);
     return courts.map(x => {
       const why = shut || taken.filter(b => b.court === x.court && b.date === date).map(b => `${b.type === 'gioco' ? 'Già prenotato' : R.TYPES[b.type]}: ${b.name}, ${R.hm(b.start)}-${R.hm(b.start + b.dur)}`).join('; ');
       return { date, ...x, cat, price: g ? R.price(cfg, x.court, x.sport, cat, start, dur, x.np) : 0, light: g ? R.light(cfg, x.court, x.sport, start, dur) : 0, why };
@@ -809,7 +820,7 @@ export const routes = {
   'POST /api/check': [STAFF, async ({ pool, q }) => {
     const cfg = await config(pool), d0 = date(q.date), old = q.id ? (await pool.query(`SELECT ${COLS} FROM bookings WHERE id = $1`, [int(q.id, 1, 2 ** 31 - 1, 'Codice')])).rows[0] : null;
     const f = readForm(cfg, q, [d0], old), x = await findClash(pool, { ...f, date: d0 }, q.id || 0);
-    const why = cfg.closed.includes(d0) ? 'Quel giorno il circolo è chiuso.' : x ? clashText(cfg, x) : '';
+    const why = shutWhy(cfg, { ...f, date: d0 }, old) || (x ? clashText(cfg, x) : '');
     if (f.type === 'lezione') {
       // Ciò che manca ancora non è un errore: si controlla solo quello già scelto.
       const b = { ...f, date: d0 }, one = async fn => { try { return { v: await fn() }; } catch (e) { if (e instanceof Fail) return { m: e.message }; throw e; } };
@@ -840,7 +851,8 @@ export const routes = {
     const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), pl: players(name, np), series: dates.length > 1 ? randomUUID() : null };
     const op = randomUUID(), out = [], cats = await tariffs(c, base.person, name, dates);
     for (const [i, d] of dates.entries()) {
-      if (cfg.closed.includes(d)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
+      const shut = shutWhy(cfg, { ...f, date: d });
+      if (shut) throw new Fail(409, shut);
       const x = await findClash(c, { ...f, date: d });
       if (x) throw new Fail(409, clashText(cfg, x));
       if (les) { out.push(await insert(c, op, me, { ...base, date: d, ...await readLesson(c, cfg, { ...f, date: d }, q) })); continue; }
@@ -859,7 +871,8 @@ export const routes = {
     f.name = les ? '' : who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
     f.phone = phone(q.phone);
     const moved = b.date !== f.date || b.start !== f.start || b.court !== f.court;
-    if (cfg.closed.includes(f.date) && b.date !== f.date) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
+    const shut = shutWhy(cfg, f, b);
+    if (shut) throw new Fail(409, shut);
     const x = await findClash(c, f, b.id);
     if (x) throw new Fail(409, clashText(cfg, x));
     [f.cat] = await tariffs(c, f.person, f.name, [f.date], b);
@@ -1019,9 +1032,15 @@ export const routes = {
     if (q.key === 'court-del' || q.key === 'court' && q.value.id != null) await freeCourt(c, r.cfg, q);
     await c.query('UPDATE config SET data = $1 WHERE id = 1', [r.cfg]);
     await c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, 'impostazioni: ' + q.key, old, r.cfg]);
-    const n = q.key === 'close-add' ? (await c.query(`SELECT count(*) AS n FROM bookings WHERE date = $1 AND st IN ('ok','assente')`, [q.value])).rows[0].n : 0;
-    return { cfg: r.cfg, n };
+    return { cfg: r.cfg };
   })],
+  // --- chiusure del circolo: quali prenotazioni ci cadono, per quelle salvate e per una ancora da salvare ---
+  'GET /api/closures': [['gestore'], async ({ pool }) => ({ hits: await inClosures(pool, (await config(pool)).closed) })],
+  'POST /api/closures/check': [['gestore'], async ({ pool, q }) => {
+    const { shut, error } = R.readShut(await config(pool), q);
+    if (error) throw bad(error);
+    return { hits: await inClosures(pool, [shut]) };
+  }],
 
   // --- foto del circolo: la vede chiunque sia entrato, la cambia solo il gestore ---
   'GET /api/photo': [[...STAFF, 'giocatore'], async ({ pool }) => {
@@ -1572,7 +1591,8 @@ export const routes = {
     f.date = date(q.date);
     if (f.date > R.add(t, cfg.adv)) throw bad(`Puoi prenotare fino a ${cfg.adv} giorni prima.`);
     if (R.instant(f.date, f.start) <= Date.now()) throw bad('Quest’ora è già passata.');
-    if (cfg.closed.includes(f.date)) throw new Fail(409, 'Quel giorno il circolo è chiuso.');
+    const shut = shutWhy(cfg, f);
+    if (shut) throw new Fail(409, shut);
     const fixed = R.turnProblem(cfg, f);
     if (fixed) throw new Fail(409, fixed); // 409: la regola può essere cambiata mentre il giocatore sceglieva
     if (!R.playerDurations(cfg, f.sport, f.date, f.start).includes(f.dur)) throw bad('Durata non disponibile.');

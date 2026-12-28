@@ -306,7 +306,7 @@ const monday = n => { let d = R.add(R.today(), n); while (R.day(d).getUTCDay() !
 test('continuative: elenco data per data con il motivo, si creano solo le disponibili, si annullano insieme', async () => {
   const mon = monday(120), q = { type: 'corso', title: 'Scuola tennis', courts: ['t2', 't1'], days: [1, 4], from: mon, to: R.add(mon, 13), start: 1020, end: 1110 };
   await desk('/api/bookings', form({ court: 't1', sport: 'tennis', date: mon, start: 1080, dur: 60, np: 2, name: 'Bianchi' }));
-  const shut = R.add(mon, 3); await boss('/api/config', { key: 'close-add', value: shut });
+  const shut = R.add(mon, 3); const { cfg } = await boss('/api/config', { key: 'shut', value: { from: shut, to: shut } });
   const k = await desk('/api/series/check', q);
   assert.deepEqual(k.rows.map(r => [r.date, r.court, r.why]), [[mon, 't1', 'Già prenotato: Bianchi, 18:00-19:00'], [mon, 't2', ''], [shut, 't1', 'Circolo chiuso.'], [shut, 't2', 'Circolo chiuso.'],
     [R.add(mon, 7), 't1', ''], [R.add(mon, 7), 't2', ''], [R.add(mon, 10), 't1', ''], [R.add(mon, 10), 't2', '']]);
@@ -327,7 +327,7 @@ test('continuative: elenco data per data con il motivo, si creano solo le dispon
   assert.equal((await desk('/api/undo', { op: one.op })).n, 2);
   assert.equal((await desk(`/api/bookings/${at(7, 't2').id}/cancel`, { rev: 1, following: true })).n, 3);
   assert.deepEqual((await mine()).map(b => b.date), [mon]);
-  await boss('/api/config', { key: 'close-del', value: shut });
+  await boss('/api/config', { key: 'shut-del', value: cfg.closed.find(c => c.from === shut).id });
 });
 
 test('continuative: chi prenota viene dall’anagrafica e paga la sua tariffa, le chiusure prendono qualsiasi campo', async () => {
@@ -382,9 +382,66 @@ test('impostazioni: valori sbagliati rifiutati, chiusure rispettate', async () =
   for (const [key, value] of [['open', 1380], ['open', 485], ['sp.padel.gs', -1], ['sp.padel.gs', null], ['sp.__proto__.dur', 60], ['courts.zz', 'x'], ['boh', 1]])
     assert.equal((await boss('/api/config', { key, value })).status, 400, key);
   const x = R.add(D, 3);
-  await boss('/api/config', { key: 'close-add', value: x });
+  await boss('/api/config', { key: 'shut', value: { from: x, to: x } });
   assert.equal((await desk('/api/bookings', form({ dates: [x] }))).status, 409);
   assert.equal((await anna('/api/play', { court: 's1', sport: 'squash', date: x, start: 600, dur: 60, np: 2 })).status, 409);
+});
+
+test('chiusure: giorni interi o solo alcune ore, chi ha già prenotato resta in calendario', async () => {
+  const d = monday(200), e = R.add(d, 2), save = (value, who = boss) => who('/api/config', { key: 'shut', value }), cfgOf = async () => (await state()).cfg;
+  const at = (start, o) => desk('/api/bookings', form({ court: 't1', sport: 'tennis', dur: 60, np: 2, dates: [d], date: d, start, name: 'Verdi', ...o }));
+  const { b: [old] } = await at(900), { b: [edge] } = await at(780);
+  const v = { from: d, to: e, start: 840, end: 1080 };
+  assert.equal((await save(v, desk)).status, 403); assert.equal((await desk('/api/closures')).status, 403);
+  for (const bad of [null, {}, { from: d }, { from: e, to: d }, { from: '2020-01-01', to: '2020-01-02' }, { from: d, to: R.add(d, 400) }, { ...v, end: 840 }, { ...v, start: 845 }, { ...v, end: undefined }, { ...v, start: 0, end: 60 }, { ...v, id: 999 }])
+    assert.equal((await save(bad)).status, 400, JSON.stringify(bad));
+  // Prima di salvare si sa quali prenotazioni ci cadono: quella che finisce all'inizio della chiusura no.
+  const hits = (await boss('/api/closures/check', v)).hits;
+  assert.deepEqual(hits.map(b => [b.id, b.date, b.start]), [[old.id, d, 900]]);
+  const c = (await save(v)).cfg.closed.find(c => c.from === d);
+  assert.equal((await save(v)).status, 400, 'uguale a una già inserita');
+  assert.deepEqual((await boss('/api/closures')).hits.filter(b => b.shut === c.id).map(b => b.id), [old.id]);
+  const cfg = await cfgOf();
+  assert.deepEqual([R.shutOn(cfg, d), R.openSpans(cfg, d), R.isClosed(cfg, d), R.isClosed(cfg, R.add(e, 1))], [[[840, 1080]], [[480, 840], [1080, 1380]], false, false]);
+  // Segreteria: dentro no, a cavallo no, prima e dopo sì.
+  for (const start of [840, 810, 1050]) { const r = await at(start, { court: 't2' }); assert.equal(r.status, 409); assert.match(r.error, /chiuso dalle 14:00 alle 18:00/); }
+  assert.match((await desk('/api/check', form({ court: 't2', sport: 'tennis', date: d, start: 840, dur: 60, np: 2 }))).why, /chiuso dalle 14:00/);
+  assert.equal((await at(1080, { court: 't2' })).status, 200);
+  const rows = (await desk('/api/series/check', { type: 'corso', title: 'X', courts: ['p3'], days: [1, 2, 3, 4], from: d, to: R.add(d, 3), start: 1020, end: 1110 })).rows;
+  assert.deepEqual(rows.map(r => r.why), [...Array(3).fill('Circolo chiuso dalle 14:00 alle 18:00.'), '']);
+  // Quella già fatta resta: si può cambiare il nome, spostarla fuori, non rimetterla dentro.
+  const edit = (b, o) => desk('/api/bookings/' + b.id, form({ court: 't1', sport: 'tennis', dur: 60, np: 2, date: d, start: b.start, name: 'Verdi', rev: b.rev, ...o }));
+  const named = await edit(old, { name: 'Neri' }); assert.equal(named.status, 200);
+  assert.equal((await edit(named.b, { start: 930 })).status, 409);
+  const out = await edit(named.b, { start: 1200 }); assert.equal(out.status, 200);
+  assert.equal((await edit(out.b, { start: 900 })).status, 409);
+  assert.equal((await edit(edge, { dur: 90 })).status, 409, 'non si allunga dentro la chiusura');
+  assert.equal((await boss('/api/closures')).hits.filter(b => b.shut === c.id).length, 0);
+  // Due chiusure che si toccano si leggono come una; se coprono tutto l'orario il giorno è chiuso.
+  const all = (await save({ id: c.id, from: d, to: d, start: 0, end: 900 })).cfg, more = (await save({ from: d, to: d, start: 900, end: 1440 })).cfg;
+  assert.equal(all.closed.filter(x => x.id === c.id).length, 1); assert.deepEqual(R.shutOn(more, d), [[480, 1380]]); assert.ok(R.isClosed(more, d));
+  for (const x of more.closed.filter(x => x.from === d)) await boss('/api/config', { key: 'shut-del', value: x.id });
+  assert.equal((await at(900, { court: 't2' })).status, 200);
+});
+
+test('chiusure: il giocatore non prenota in quelle ore, e un turno fisso che le tocca quel giorno non vale', async () => {
+  const x = R.add(D, 1), play = start => anna('/api/play', { court: 's1', sport: 'squash', date: x, start, dur: 60, np: 2 });
+  const { cfg } = await boss('/api/config', { key: 'shut', value: { from: x, to: x, start: 600, end: 720 } });
+  const r = await play(630); assert.equal(r.status, 409); assert.match(r.error, /chiuso dalle 10:00 alle 12:00/);
+  const slots = [{ id: 1, sport: 'squash', days: [0, 1, 2, 3, 4, 5, 6], turns: [[570, 630], [720, 780]] }];
+  assert.deepEqual(R.turnsOn({ ...cfg, slots }, 'squash', x), [[720, 780]]);
+  await boss('/api/config', { key: 'shut-del', value: cfg.closed.find(c => c.from === x).id });
+});
+
+test('aggiornamento: i giorni di chiusura già inseriti restano, come chiusure di tutto il giorno', async () => {
+  const { data } = (await pool.query('SELECT data FROM config')).rows[0], days = async closed => {
+    await pool.query('UPDATE config SET data = $1', [{ ...data, closed }]);
+    await pool.query('DELETE FROM schema_version WHERE v >= 34'); await migrate(pool);
+    return (await pool.query('SELECT data FROM config')).rows[0].data.closed;
+  };
+  assert.deepEqual(await days(['2030-08-15', '2030-12-25']), [{ id: 1, from: '2030-08-15', to: '2030-08-15' }, { id: 2, from: '2030-12-25', to: '2030-12-25' }]);
+  assert.deepEqual(await days([]), []);
+  await pool.query('UPDATE config SET data = $1', [data]);
 });
 
 test('orari: sabato e domenica separati dal lunedì-venerdì', async () => {
@@ -539,8 +596,8 @@ test('i campi li decide solo chi gestisce TheClub, e nessun gestore può prender
 });
 
 test('i campi scritti con la configurazione di prima restano gli stessi, con il loro nome', async () => {
-  const now = (await pool.query('SELECT data FROM config')).rows[0].data, v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
-  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 5]);
+  const now = (await pool.query('SELECT data FROM config')).rows[0].data;
+  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= 28');
   await pool.query('UPDATE users SET super = false'); await migrate(pool);
   assert.equal((await pool.query('SELECT 1 FROM users WHERE super')).rows.length, 0, 'l’aggiornamento non dà a nessuno i poteri di TheClub');
   const got = (await pool.query('SELECT data FROM config')).rows[0].data; await pool.query('UPDATE config SET data = $1', [now]);
@@ -1865,7 +1922,7 @@ test('le schede scritte prima della regola si sistemano tutte insieme, una volta
   await pool.query(`UPDATE people SET surname = 'VECCHIA', name = 'ada', phone = '+39 339 111 2223', email = 'Vecchia@Example.com' WHERE id = $1`, [p.id]);
   await pool.query(`UPDATE bookings SET name = 'VECCHIA ada', phone = '339 111 2223', pl = jsonb_set(pl, '{0,n}', '"VECCHIA ada"') WHERE id = $1`, [b.id]);
   const count = async () => (await pool.query('SELECT (SELECT count(*) FROM people) AS p, (SELECT count(*) FROM bookings) AS b, (SELECT count(*) FROM users) AS u, (SELECT sum(amount) FROM payments) AS m')).rows[0], was = await count();
-  await pool.query('DELETE FROM schema_version WHERE v = (SELECT max(v) FROM schema_version)'); await migrate(pool);
+  await pool.query('DELETE FROM schema_version WHERE v >= 33'); await migrate(pool);
   const x = (await desk('/api/people/' + p.id)).person; assert.deepEqual([x.surname, x.name, x.phone, x.email], ['Vecchia', 'Ada', '3391112223', 'vecchia@example.com']);
   const now = (await state(w, w)).b.find(y => y.id === b.id); assert.deepEqual([now.name, now.phone, now.pl[0].n], ['Vecchia Ada', '3391112223', 'Vecchia Ada']);
   assert.equal((await desk('/api/people/search', { q: 'vecchia 3391112223' })).people[0].id, p.id); assert.deepEqual(await count(), was);
