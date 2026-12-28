@@ -66,7 +66,8 @@ before(async () => {
   const capo = (await boss('/api/users')).users.find(u => u.login === 'capo'); assert.equal(capo.role, 'gestore'); assert.equal(capo.super, false);
   assert.equal((await boss('/api/config', { key: 'court', value: { n: 'Extra', sp: ['padel'], after: '' } })).status, 403);
   const mk = async (login, role, person = null) => { const r = await boss('/api/users', { login, name: login, role, person }); assert.equal(r.status, 200); return enter(login, r.temp, 'password-' + login); };
-  desk = await mk('segreteria', 'segreteria'); marco = await mk('marco', 'giocatore');
+  desk = await mk('segreteria', 'segreteria'); 
+  marco = await mk('marco', 'giocatore', (await boss('/api/people', { phone: '333 000 0009', surname: 'Esterno', name: 'Marco' })).person.id);
   // Anna è socia: il suo accesso è collegato a una scheda con la tessera.
   const { person } = await boss('/api/people', { phone: '333 000 0000', surname: 'Socia', name: 'Anna' }), start = R.today(), expires = R.add(start, 100);
   const { type } = await boss('/api/card-types', { name: 'Iniziale', price: 0, expires });
@@ -342,7 +343,7 @@ test('continuative: chi prenota viene dall’anagrafica e paga la sua tariffa, l
 test('giocatore: vede solo orari occupati, paga la sua tariffa, rispetta i limiti', async () => {
   const f = { court: 's1', sport: 'squash', date: D, start: 600, dur: 60, np: 2 };
   const r = await marco('/api/play', { ...f, cat: 'socio', price: 1, name: 'Altro' });
-  assert.equal(r.b.price, 1400); assert.equal(r.b.name, 'marco');
+  assert.equal(r.b.price, 1400); assert.equal(r.b.name, 'Esterno Marco');
   const seen = (await anna('/api/play')).b.find(b => b.id === 'x' + r.b.id);
   assert.deepEqual(Object.keys(seen).sort(), ['court', 'date', 'dur', 'id', 'st', 'start']);
   assert.equal((await anna(`/api/play/${r.b.id}/cancel`, {})).status, 404);
@@ -755,11 +756,11 @@ test('accesso collegato: la tariffa del giocatore segue la tessera della sua sch
   assert.deepEqual((await rita('/api/play?v=' + v)).mycards, [{ s: t0, e: w }]);
   assert.equal((await rita('/api/play', { ...f, start: 660 })).b.price, 1000);
   assert.equal((await rita('/api/play', { ...f, date: R.add(w, 1), start: 660 })).b.price, 1400, 'dopo la scadenza');
-  // Tolto il collegamento torna esterno, anche con la pagina già aperta.
+  // Tolto il collegamento non è più socio, anche con la pagina già aperta, e per prenotare deve dare i suoi dati.
   const v2 = (await rita('/api/play')).v;
   assert.equal((await desk('/api/users/' + r.user.id, { ...r.user, person: null })).status, 200);
   assert.deepEqual((await rita('/api/play?v=' + v2)).mycards, []);
-  assert.equal((await rita('/api/play', { ...f, start: 720, cat: 'socio' })).b.price, 1400);
+  const no = await rita('/api/play', { ...f, start: 720 }); assert.equal(no.status, 409); assert.equal(no.need, true);
   assert.equal((await desk(`/api/memberships/${card.id}/cancel`, {})).status, 200);
 });
 
@@ -1751,11 +1752,14 @@ test('i miei dati: li scrive anche chi non è collegato a nessuna persona del ci
   // La scheda a cui era collegato è stata eliminata.
   const old = await add({ surname: 'Soli', email: 'ivo.soli@example.com' }), u = await desk('/api/users', { login: 'ivo.soli@example.com', name: 'Ivo', role: 'giocatore', person: old.id }), ivo = await enter('ivo.soli@example.com', u.temp, 'password-ivo-1');
   assert.equal((await desk(`/api/people/${old.id}/delete`, { rev: old.rev })).status, 200);
+  // Senza dati non prenota: prima li compila, poi legge l'avviso e conferma. La pagina già aperta se ne accorge.
+  const seen = await ivo('/api/play'); assert.equal(seen.need, true); assert.equal(seen.share, false); assert.equal((await plays(ivo, 600)).need, true);
   const { me } = await ivo('/api/play/me'); assert.deepEqual([me.own, me.surname, me.email], [true, '', 'ivo.soli@example.com']);
   for (const k of ['surname', 'name', 'sex', 'birth', 'place', 'phone', 'address', 'cap', 'city', 'prov']) assert.equal((await ivo('/api/play/me', { ...f, [k]: '' })).status, 400, k);
   const s = await ivo('/api/play/me', { ...f, email: 'altri@example.com', cf: 'RSSMRA80A01H501U' });
   assert.equal(s.me.email, 'ivo.soli@example.com'); assert.equal(s.me.cf, CF.compute({ ...f, code: 'A794' })); assert.equal((await ivo('/api/play/me')).me.address, 'Via Po 3');
   assert.equal((await ivo('/api/me')).user.name, 'Ivo Soli');
+  const then = await ivo('/api/play?v=' + seen.v); assert.equal(then.need, false); assert.equal(then.share, true); assert.equal((await plays(ivo, 600, { share: false })).status, 409);
   assert.equal((await desk('/api/people/search', { q: 'soli ivo' })).total, 0); // al circolo passano prenotando
   assert.ok((await desk('/api/users')).users.some(x => x.id === u.user.id)); // l'accesso, che vedeva già, resta visibile
   const r = await plays(ivo, 600); assert.equal(r.status, 200);

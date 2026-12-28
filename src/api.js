@@ -397,11 +397,13 @@ async function takeData(c, me, x, p) {
 }
 /**
  * Alla prima prenotazione i dati di chi si è registrato passano al circolo: nasce la sua scheda, o si aggiorna quella che c'è già.
- * share = ha letto l'avviso sulla condivisione dei dati; mine = ha risposto che la scheda con la sua email è sua (true) o di un altro (false). Restituisce il codice della scheda, null per un accesso creato dalla segreteria senza scheda.
+ * share = ha letto l'avviso sulla condivisione dei dati; mine = ha risposto che la scheda con la sua email è sua (true) o di un altro (false). Restituisce il codice della scheda.
  */
 async function joinClub(c, me, share, mine) {
   const u = (await c.query('SELECT person_id, profile AS p FROM users WHERE id = $1 FOR UPDATE', [me.id])).rows[0], { p } = u; // riletto: due prenotazioni insieme non creano due schede
-  if (!p) return u.person_id;
+  if (!p && u.person_id) return u.person_id;
+  // Un accesso creato dalla segreteria, o rimasto senza la sua scheda: anche lui dà i suoi dati al circolo prima di prenotare.
+  if (!p) throw Object.assign(new Fail(409, 'Prima di prenotare compila i tuoi dati.'), { data: { need: true } });
   if (share !== true) throw new Fail(409, 'Ricarica la pagina: prima di confermare va letto l’avviso sui tuoi dati.');
   await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
   await lockMail(c, p.email);
@@ -1519,14 +1521,15 @@ export const routes = {
 
   // --- giocatore: degli altri vede solo gli orari occupati ---
   'GET /api/play': [['giocatore'], async ({ pool, me, q }) => {
-    const t = R.today(), v = t + await version(pool);
+    // Anche i dati di chi legge: senza una scheda, cambiarli non lascia traccia nel registro del circolo.
+    const t = R.today(), v = t + await version(pool) + createHash('sha256').update(`${me.who} ${me.fresh} ${me.person_id}`).digest('hex').slice(0, 8);
     if (q.v === v) return { same: true };
     const cfg = await config(pool), cards = await cardsOf(pool, me.person_id);
     const r = await pool.query(`SELECT ${COLS} FROM bookings WHERE date >= $1 AND (user_id = $3 OR date <= $2) AND st <> 'annullata' ORDER BY date, start_min`, [t, R.add(t, cfg.adv), me.id]);
     const { doc, ...pub } = cfg; // il registratore riguarda solo la segreteria
     // Il conto crediti compare solo a chi l'ha usato almeno una volta; un accesso senza scheda non ne ha.
     const purse = (await pool.query('SELECT sum(amount) AS n FROM credit_moves WHERE person_id = $1', [me.person_id])).rows[0].n;
-    return { v, cfg: pub, mycards: cards, who: me.who, share: me.fresh, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
+    return { v, cfg: pub, mycards: cards, who: me.who, share: me.fresh, need: !me.fresh && !me.person_id, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
   // I propri dati. Il giocatore cambia solo telefono e indirizzo: nome, nascita ed email dicono chi è, e li corregge la segreteria.
