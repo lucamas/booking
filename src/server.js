@@ -35,7 +35,7 @@ async function readBody(req, max) {
 
 export function createApp(pool, { secure = false, trustProxy = false, mail = null } = {}) {
   const tries = A.limiter();
-  const publicUser = u => ({ name: u.name, login: u.login, role: u.role, must_change: u.must_change, id: u.id });
+  const publicUser = u => ({ name: u.name, login: u.login, role: u.role, super: u.super, must_change: u.must_change, id: u.id });
 
   const ipOf = req => trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
   /** Ciò che si può fare senza accesso ha un limite per indirizzo; dal circolo più persone possono avere lo stesso. */
@@ -141,7 +141,7 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
 export async function firstUser(pool, login = 'gestore', pass) {
   if ((await pool.query('SELECT 1 FROM users LIMIT 1')).rows.length) return;
   if (!pass || pass.length < 10) { console.warn('Nessun utente: imposta ADMIN_PASSWORD (almeno 10 caratteri) e riavvia per creare il primo accesso.'); return; }
-  await pool.query(`INSERT INTO users (login, name, role, pass) VALUES ($1, 'Gestore', 'gestore', $2) ON CONFLICT DO NOTHING`, [login.toLowerCase(), await A.hash(pass)]);
+  await pool.query(`INSERT INTO users (login, name, role, super, pass) VALUES ($1, 'Gestore', 'gestore', true, $2) ON CONFLICT DO NOTHING`, [login.toLowerCase(), await A.hash(pass)]);
   console.log(`Creato il primo accesso: ${login.toLowerCase()}`);
 }
 

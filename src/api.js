@@ -30,6 +30,8 @@ const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone
 const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', light: 'light', light_set: 'light_set', pl: 'pl', st: 'st', paid: 'paid', person: 'person_id', coach: 'coach_id' };
 const val = (k, v) => k === 'pl' ? JSON.stringify(v) : v;
 const config = async (db, lock = '') => (await db.query(`SELECT data FROM config WHERE id = 1 ${lock}`)).rows[0].data;
+/** Per chi prenota: finché non ha finito il gestore non può togliere il campo. Più prenotazioni insieme non si aspettano. */
+const KEEP = 'FOR SHARE';
 /** Posti di una prenotazione: il primo è di chi prenota, gli altri restano vuoti finché non si assegnano. p = persona in anagrafica. */
 const players = (name, n) => Array.from({ length: n }, (_, i) => ({ n: i ? '' : name, paid: 0 }));
 
@@ -61,14 +63,17 @@ async function findClash(c, b, skip = 0) {
   return (await c.query(`SELECT ${COLS} FROM bookings WHERE court = $1 AND date = $2 AND start_min < $3 AND start_min + dur > $4
     AND st IN ('ok','assente') AND id <> $5 ORDER BY start_min LIMIT 1`, [b.court, b.date, b.start + b.dur, b.start, skip])).rows[0];
 }
-const clashText = (cfg, x) => `${cfg.courts[x.court]} è già occupato dalle ${R.hm(x.start)} alle ${R.hm(x.start + x.dur)}: ${x.name}, ${R.SPORTS[x.sport].n.toLowerCase()}.`;
+const clashText = (cfg, x) => `${R.courtName(cfg, x.court)} è già occupato dalle ${R.hm(x.start)} alle ${R.hm(x.start + x.dur)}: ${x.name}, ${R.SPORTS[x.sport].n.toLowerCase()}.`;
 
-/** dates = i giorni richiesti: l'orario deve andare bene in ognuno, perché nel weekend può essere diverso. */
-function readForm(cfg, q, dates) {
-  const type = pick(q.type, Object.keys(R.TYPES), 'Tipo'), ct = R.court(q.court);
-  if (!ct) throw bad('Campo non valido.');
+/**
+ * dates = i giorni richiesti: l'orario deve andare bene in ognuno, perché nel weekend può essere diverso.
+ * old = la prenotazione da modificare: può restare sul suo campo e con il suo sport, anche se il gestore nel frattempo li ha tolti.
+ */
+function readForm(cfg, q, dates, old) {
+  const type = pick(q.type, Object.keys(R.TYPES), 'Tipo'), ct = R.court(cfg, q.court), here = !!old && old.court === ct?.id;
+  if (!ct || ct.off && !here) throw bad('Questo campo non c’è più: scegline un altro.');
   let sport = q.sport;
-  if (!ct.sp.includes(sport)) {
+  if (!ct.sp.includes(sport) && !(here && R.isPlay(type) && old.sport === sport)) {
     if (R.isPlay(type)) throw bad('Questo campo non è adatto allo sport scelto.');
     sport = ct.sp[0];
   }
@@ -92,10 +97,10 @@ async function tariffs(db, person, name, dates, old) {
  * Prenotazioni continuative: ogni data del periodo che cade nei giorni della settimana scelti, per ogni campo, con il motivo se non è disponibile.
  * sig = impronta di ciò che verrà prenotato: chi conferma ottiene esattamente l'elenco che ha visto.
  */
-async function planSeries(c, q) {
-  const cfg = await config(c), type = pick(q.type, Object.keys(R.SERIES), 'Categoria'), g = type === 'gioco';
+async function planSeries(c, q, lock) {
+  const cfg = await config(c, lock), type = pick(q.type, Object.keys(R.SERIES), 'Categoria'), g = type === 'gioco';
   const some = (v, ok, empty) => { if (!Array.isArray(v) || !v.length) throw bad(empty); if (!v.every(ok)) throw bad('Scelta non valida.'); return new Set(v); };
-  const ids = some(q.courts, R.court, 'Scegli almeno un campo.'), days = some(q.days, d => Number.isInteger(d) && d >= 0 && d <= 6, 'Scegli almeno un giorno della settimana.');
+  const ids = some(q.courts, id => R.courts(cfg).some(x => x.id === id), 'Scegli almeno un campo.'), days = some(q.days, d => Number.isInteger(d) && d >= 0 && d <= 6, 'Scegli almeno un giorno della settimana.');
   if (!R.isDate(q.from) || !R.isDate(q.to)) throw bad('Scegli la data di inizio e quella di fine.');
   const { from, to } = q, start = int(q.start, 0, 1410, 'Ora di inizio'), end = int(q.end, 30, 1440, 'Ora di fine'), dur = end - start;
   if (from < R.today()) throw bad('La data di inizio è già passata.');
@@ -103,7 +108,7 @@ async function planSeries(c, q) {
   if (to > R.add(from, 366)) throw bad('Il periodo può durare al massimo un anno.');
   if (dur <= 0) throw bad('L’ora di fine deve essere dopo quella di inizio.');
   if (start % R.SLOT || dur % R.SLOT) throw bad('Gli orari vanno di 30 in 30 minuti.');
-  const courts = R.COURTS.filter(x => ids.has(x.id)).map(({ id, sp }) => {
+  const courts = R.courts(cfg).filter(x => ids.has(x.id)).map(({ id, sp }) => {
     const sport = R.isPlay(type) && sp.length > 1 ? pick(q.sport, sp, 'Sport') : sp[0], s = R.SPORTS[sport], min = cfg.sp[sport].dur;
     if (g && dur < min) throw bad(`La durata minima per ${s.n.toLowerCase()} è ${min} minuti.`);
     return { court: id, sport, np: !g ? 0 : s.dbl ? pick(q.np, s.pl, 'Numero di giocatori') : s.pl[0] };
@@ -127,6 +132,15 @@ async function planSeries(c, q) {
   });
   const free = rows.filter(r => !r.why), base = { type, start, dur, name, person: who?.id ?? null, phone: who?.phone ?? '' };
   return { rows, free, base, sig: createHash('sha256').update(JSON.stringify([base, free])).digest('hex') };
+}
+/** Un campo si toglie, o perde uno sport, solo se non ci sono prenotazioni che ne hanno ancora bisogno. Se non è mai stato usato sparisce del tutto. */
+async function freeCourt(c, cfg, { key, value }) {
+  const del = key === 'court-del', id = del ? value : value.id, now = R.clock(), { sp } = R.court(cfg, id);
+  const { n, on } = (await c.query(`SELECT count(*) AS n, min(date) AS on FROM bookings WHERE court = $1 AND st = 'ok' AND (date > $2 OR date = $2 AND start_min + dur > $3)
+    AND ($4::text[] IS NULL OR type IN ('gioco','lezione','corso') AND sport <> ALL ($4))`, [id, now.date, now.min, del ? null : sp])).rows[0];
+  if (n) throw new Fail(409, `${n === 1 ? 'C’è ancora 1 prenotazione' : `Ci sono ancora ${n} prenotazioni`} ${del ? 'su questo campo' : 'per lo sport che vuoi togliere'}, ${n === 1 ? 'il' : 'la prima il'} ${itD(on)}: prima ${n === 1 ? 'spostala o annullala' : 'spostale o annullale'}.`);
+  if (!del || (await c.query('SELECT 1 FROM bookings WHERE court = $1 LIMIT 1', [id])).rows.length) return;
+  cfg.courts = cfg.courts.filter(x => x.id !== id); delete cfg.about[id];
 }
 const cardsOf = async (db, person) => person ? (await db.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok'`, [person])).rows : [];
 
@@ -239,7 +253,7 @@ async function readLesson(c, cfg, b, q, old) {
 
 // ---------- utenti ----------
 const LOGIN = /^[a-z0-9._@+-]{3,80}$/;
-const USER = `id, login, name, phone, role, must_change, active, person_id AS person,
+const USER = `id, login, name, phone, role, super, must_change, active, person_id AS person,
   (SELECT p.surname || ' ' || p.name FROM people p WHERE p.id = users.person_id) AS who,
   (SELECT max(end_date) FROM memberships m WHERE m.person_id = users.person_id AND m.st = 'ok' AND (now() AT TIME ZONE '${R.TZ}')::date BETWEEN start_date AND end_date) AS card`;
 const readUser = q => ({
@@ -253,6 +267,8 @@ async function lockUser(c, me, id) {
   const u = (await c.query(`SELECT ${USER} FROM users WHERE id = $1 FOR UPDATE`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
   if (!u) throw new Fail(404, 'Accesso non trovato.');
   mayManage(me, u.role);
+  // Altrimenti un gestore potrebbe darsi una nuova password di TheClub ed entrare al suo posto.
+  if (u.super && !me.super) throw new Fail(403, 'Questo accesso è di chi gestisce TheClub: non si può modificare da qui.');
   return u;
 }
 
@@ -684,9 +700,9 @@ export const routes = {
     return { date: d, rows };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
-    const cfg = await config(pool), d0 = date(q.date), f = readForm(cfg, q, [d0]), x = await findClash(pool, { ...f, date: d0 }, q.id || 0);
+    const cfg = await config(pool), d0 = date(q.date), old = q.id ? (await pool.query(`SELECT ${COLS} FROM bookings WHERE id = $1`, [int(q.id, 1, 2 ** 31 - 1, 'Codice')])).rows[0] : null;
+    const f = readForm(cfg, q, [d0], old), x = await findClash(pool, { ...f, date: d0 }, q.id || 0);
     const why = cfg.closed.includes(d0) ? 'Quel giorno il circolo è chiuso.' : x ? clashText(cfg, x) : '';
-    const old = q.id ? (await pool.query(`SELECT ${COLS} FROM bookings WHERE id = $1`, [int(q.id, 1, 2 ** 31 - 1, 'Codice')])).rows[0] : null;
     if (f.type === 'lezione') {
       // Ciò che manca ancora non è un errore: si controlla solo quello già scelto.
       const b = { ...f, date: d0 }, one = async fn => { try { return { v: await fn() }; } catch (e) { if (e instanceof Fail) return { m: e.message }; throw e; } };
@@ -702,7 +718,7 @@ export const routes = {
     return { rows, sig };
   }],
   'POST /api/series': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
-    const { free, base, sig } = await planSeries(c, q);
+    const { free, base, sig } = await planSeries(c, q, KEEP);
     // Nel frattempo qualcuno può aver prenotato, o una tariffa può essere cambiata.
     if (sig !== q.sig) throw new Fail(409, 'Nel frattempo l’elenco è cambiato: ricontrollalo e conferma di nuovo.');
     if (!free.length) throw new Fail(409, 'Non c’è nessuna data disponibile.');
@@ -712,7 +728,7 @@ export const routes = {
   })],
   'POST /api/bookings': [STAFF, async ({ pool, me, q }) => tx(pool, async c => {
     if (!Array.isArray(q.dates) || !q.dates.length || q.dates.length > 24) throw bad('Scegli il giorno.');
-    const cfg = await config(c), dates = [...new Set(q.dates.map(date))].sort(), f = readForm(cfg, q, dates), g = f.type === 'gioco', les = f.type === 'lezione', np = g ? readNp(q, f.sport) : 0;
+    const cfg = await config(c, KEEP), dates = [...new Set(q.dates.map(date))].sort(), f = readForm(cfg, q, dates), g = f.type === 'gioco', les = f.type === 'lezione', np = g ? readNp(q, f.sport) : 0;
     const who = await booker(c, q), name = les ? '' : who ? fullName(who) : text(q.name, 60, g ? 'Scrivi il nome di chi prenota.' : 'Scrivi una descrizione.');
     const base = { ...f, name, person: who?.id ?? null, phone: phone(q.phone), pl: players(name, np), series: dates.length > 1 ? randomUUID() : null };
     const op = randomUUID(), out = [], cats = await tariffs(c, base.person, name, dates);
@@ -726,7 +742,7 @@ export const routes = {
     return { b: out };
   })],
   'POST /api/bookings/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
-    const cfg = await config(c), b = await lockBooking(c, +id, q.rev), f = readForm(cfg, q, [date(q.date)]), g = f.type === 'gioco';
+    const cfg = await config(c, KEEP), b = await lockBooking(c, +id, q.rev), f = readForm(cfg, q, [date(q.date)], b), g = f.type === 'gioco';
     if (!R.live(b)) throw new Fail(409, 'Questa prenotazione è stata disdetta.');
     f.date = date(q.date);
     const who = await booker(c, q);
@@ -872,9 +888,10 @@ export const routes = {
     if (!/^[0-9a-f-]{36}$/.test(q.op)) throw bad('Operazione non valida.');
     const rows = (await c.query(`SELECT action, before, after FROM audit WHERE op = $1 AND user_id = $2 AND action IN ('spostata','modificata','annullata') ORDER BY booking_id`, [q.op, me.id])).rows;
     if (!rows.length) throw new Fail(404, 'Non c’è nulla da ripristinare.');
-    const op = randomUUID(), cfg = await config(c);
+    const op = randomUUID(), cfg = await config(c, KEEP);
     for (const { before: o, after } of rows) {
       const b = await lockBooking(c, o.id, after.rev);
+      if (R.live(o) && R.court(cfg, o.court)?.off) throw new Fail(409, `Non si può ripristinare: il campo ${R.courtName(cfg, o.court)} è stato tolto.`);
       const x = await findClash(c, o, o.id);
       if (x) throw new Fail(409, 'Non si può ripristinare. ' + clashText(cfg, x));
       const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid = false, light = b.light, light_set = b.light_set, coach = null } = o;
@@ -888,8 +905,11 @@ export const routes = {
     log: (await pool.query(`SELECT a.at, a.action, u.name AS who FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE booking_id = $1 ORDER BY a.id`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows,
   })],
   'POST /api/config': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    // Quanti campi ha il circolo, e per quali sport, lo decide chi gestisce TheClub. Nome e descrizione li cambia anche il gestore.
+    if (['court', 'court-del', 'court-back'].includes(q.key) && !me.super) throw new Fail(403, 'I campi del circolo li imposta TheClub.');
     const old = await config(c, 'FOR UPDATE'), r = R.setConfig(old, q.key, q.value);
     if (r.error) throw bad(r.error);
+    if (q.key === 'court-del' || q.key === 'court' && q.value.id != null) await freeCourt(c, r.cfg, q);
     await c.query('UPDATE config SET data = $1 WHERE id = 1', [r.cfg]);
     await c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, 'impostazioni: ' + q.key, old, r.cfg]);
     const n = q.key === 'close-add' ? (await c.query(`SELECT count(*) AS n FROM bookings WHERE date = $1 AND st IN ('ok','assente')`, [q.value])).rows[0].n : 0;
@@ -1411,7 +1431,7 @@ export const routes = {
     return { moves: r.map(({ id, kind, amount, paid, bonus, pct, at, balance, sale, enrol, rate, court, date, start, activity, course }) => ({ id, kind, amount, paid, bonus, pct, at, balance, sale, enrol, rate, court, date, start, activity, course })) };
   }],
   'POST /api/play': [['giocatore'], async ({ pool, me, q }) => tx(pool, async c => {
-    const cfg = await config(c), f = readForm(cfg, { ...q, type: 'gioco' }, [date(q.date)]), t = R.today();
+    const cfg = await config(c, KEEP), f = readForm(cfg, { ...q, type: 'gioco' }, [date(q.date)]), t = R.today();
     f.date = date(q.date);
     if (f.date > R.add(t, cfg.adv)) throw bad(`Puoi prenotare fino a ${cfg.adv} giorni prima.`);
     if (R.instant(f.date, f.start) <= Date.now()) throw bad('Quest’ora è già passata.');
