@@ -1125,7 +1125,10 @@ const caret = el => { try { return el && el.selectionStart !== null ? [el.select
 function refocus(root, id, sel) { const el = id && root.querySelector('#' + CSS.escape(id)); if (!el) return; el.focus({ preventScroll: true }); if (sel) try { el.setSelectionRange(...sel); } catch { /* caselle senza cursore */ } }
 function draw() {
   const a = document.activeElement, f = a?.id, sel = caret(a); // prima di ridisegnare anche l'intestazione
-  $('#club').textContent = document.title = S.cfg && ME ? S.cfg.name : 'Prenotazione campi';
+  // Dopo l'accesso la banda è del circolo: il logo del programma si vede solo prima.
+  const club = ME && S.cfg?.name;
+  document.title = club ? `${club} - TheClub` : 'TheClub';
+  if (club) $('#club').textContent = club; else $('#club').innerHTML = '<img src="/logo.svg" alt="TheClub">';
   $('#nav').innerHTML = ME ? nav() : '';
   $('#who').innerHTML = ME ? `<span>${esc(ME.name)}</span><span class="row">${ME.must_change || staff() ? '' : '<button data-a="pw">Cambia password</button>'}<button data-a="logout">Esci</button></span>` : '';
   if (!ME) { app.innerHTML = `<form class="login" data-f="login"><h2>Accedi</h2><label>Nome utente<input name="login" id="l-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label><label>Password<input name="password" id="l-pass" type="password" autocomplete="current-password" required></label><p class="err" role="alert"></p><button class="main">Entra</button><p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria.</p></form>`; return; }
