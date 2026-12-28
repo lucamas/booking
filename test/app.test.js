@@ -1639,9 +1639,9 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   };
 
   // Dubbi: ci pensa la segreteria. Ci si registra, ma non si prenota e la scheda resta com'è.
-  const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
+  const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altronome', f => ({ email: f.email, name: 'Figlio' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
   for (const [i, [surname, extra]] of cases.entries()) {
-    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname, surname === 'Altrocodice' ? /già usata in questo circolo per un’altra persona/ : /Risulti già/);
+    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname, surname.startsWith('Altr') && surname !== 'Altramail' ? /già usata in questo circolo per un’altra persona/ : /Risulti già/);
   }
   const two = data('Famiglia', 5);
   await add({ surname: 'Famiglia', name: 'Rosa', phone: two.phone, email: two.email });
@@ -1656,7 +1656,7 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   await refused(code, 2, 'il codice fiscale è di un’altra scheda');
   // Scheda inserita dopo la registrazione, con la stessa email e altri dati: vale l'email.
   const late = client(), lf = { ...data('Giusta', 9), name: 'Anna' }; assert.equal((await signUp(late, lf)).status, 200);
-  const wrong = await add({ surname: 'Sbagliata', name: 'Ana', sex: 'M', birth: '1971-03-04', phone: '349 2223399', email: lf.email });
+  const wrong = await add({ surname: 'ÀNNA', name: ' giu sta', sex: 'M', birth: '1971-03-04', phone: '349 2223399', email: lf.email });
   assert.equal((await plays(late, 660)).b.person, wrong.id);
   const fixed = (await desk('/api/people/' + wrong.id)).person; assert.deepEqual([fixed.surname, fixed.name, fixed.sex, fixed.birth, fixed.phone], ['Giusta', 'Anna', 'F', '1970-03-04', '349 222 3309']);
 

@@ -359,6 +359,11 @@ async function sameLogin(db, login) {
   if (u && !u.hidden) throw new Fail(409, 'C’è già un accesso con questa email. Torna ad Accedi: se hai dimenticato la password puoi sceglierne una nuova.');
   return u;
 }
+/** Stesso nome e cognome, senza badare a maiuscole, accenti, spazi e ordine. */
+function sameName(x, p) {
+  const [s, n, a, b] = [x.surname, x.name, p.surname, p.name].map(v => CF.words(v).join(''));
+  return s + n === a + b || s + n === b + a;
+}
 /**
  * La scheda che il circolo ha già di questa persona: x se è sicura, doubt se deve pensarci la segreteria (other: l'email è nella scheda di un'altra persona). Conta l'email, già confermata con il codice:
  * codice fiscale, nome e telefono li può conoscere anche qualcun altro, quindi da soli non bastano a collegare.
@@ -367,10 +372,10 @@ async function findCard(db, p) {
   const login = p.email.toLowerCase();
   const near = (await db.query(`SELECT *, EXISTS (SELECT 1 FROM users u WHERE u.person_id = people.id) AS taken FROM people
     WHERE cf = $1 OR lower(email) = $3 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2 ORDER BY id FOR UPDATE`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL), login])).rows;
-  const names = x => CF.words(x.surname + ' ' + x.name).join(' '), [x, ...more] = near.filter(y => y.email.toLowerCase() === login);
-  if (!x) return { doubt: near.some(y => y.cf === p.cf || names(y) === names(p)) };
-  // Con un altro codice fiscale può essere un'altra persona che usa la stessa email. Gli altri dati diversi li corregge l'utente.
-  const other = x.cf && x.cf !== p.cf && !CF.matches(x.cf, p.cf);
+  const [x, ...more] = near.filter(y => y.email.toLowerCase() === login);
+  if (!x) return { doubt: near.some(y => y.cf === p.cf || sameName(y, p)) };
+  // Con un altro codice fiscale può essere un'altra persona che usa la stessa email. Se nella scheda manca, come per quasi tutti i frequentatori, decide il nome. Gli altri dati diversi li corregge l'utente.
+  const other = x.cf ? x.cf !== p.cf && !CF.matches(x.cf, p.cf) : !sameName(x, p);
   if (other) return { doubt: true, other };
   return more.length || x.taken || near.some(y => y !== x && y.cf === p.cf) ? { doubt: true } : { x };
 }
