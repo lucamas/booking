@@ -152,6 +152,10 @@ footer{padding:0 max(16px,2.5vw) 32px;font-size:14px;color:var(--mut)}footer .ro
 /* accesso e intestazione */
 header .who{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 header .who button{background:none;color:#fff;border-color:rgb(255 255 255/.6)}header .who button:hover{border-color:var(--ball)}
+header .me{position:relative;margin:0}.me summary{display:flex;gap:8px;align-items:center;min-height:44px;padding:0 14px;border:1px solid rgb(255 255 255/.6);border-radius:8px;cursor:pointer;list-style:none;font-weight:600}.me summary::-webkit-details-marker{display:none}.me summary:hover{border-color:var(--ball)}.me summary::after{content:"";width:8px;height:8px;margin:-4px 0 0 4px;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.me>div{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:max(100%,200px);display:grid;padding:6px;border-radius:10px;background:var(--bg);box-shadow:0 8px 28px rgb(0 0 0/.3)}header .who .me button{border:0;color:var(--ink);text-align:left}header .who .me button:hover{background:var(--pan)}.me>div :focus-visible{outline-color:var(--act)}
+.nm2{display:none;margin:0;padding:8px 14px 10px;border-bottom:1px solid var(--line);color:var(--mut)}.me-f{align-items:end}
+.facts{margin:12px 0 6px;display:grid;gap:6px}.facts div{display:flex;gap:12px}.facts dt{flex:0 0 120px;color:var(--mut)}.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 header nav{display:flex;gap:8px;margin-right:auto}header nav:empty{display:none}
 header .ic{position:relative;display:grid;place-items:center;width:44px;padding:0;background:none;color:#fff;border-color:transparent}
 header .ic:hover{border-color:var(--ball)}
@@ -217,7 +221,7 @@ details{margin-top:16px}summary{cursor:pointer;font-weight:600;min-height:32px}
 [hidden]{display:none!important}
 @media(max-width:600px){.wallet .bot .row{width:100%}.wallet .bot button{flex:1}header h1{flex:1}header nav{margin:0}header .who{width:100%;justify-content:space-between}
 /* In segreteria le icone hanno una riga loro, altrimenti coprono il nome del circolo. */
-header nav:not(:empty){gap:4px;order:1;width:100%;justify-content:space-between}header nav:not(:empty)+.who{width:auto}}
+header .who:has(.me){width:auto}.me summary>span{display:none}.me .nm2{display:block}header nav:not(:empty){gap:4px;order:1;width:100%;justify-content:space-between}header nav:not(:empty)+.who{width:auto}}
 /* lezioni */
 .lessons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:26px 40px;margin-top:22px;max-width:900px}.lessons table{table-layout:fixed}.lessons th:first-child{width:6.5em;white-space:nowrap}
 .lessons th{color:inherit;font-size:15px;font-weight:600;text-align:left}.lessons td{padding:4px 6px}

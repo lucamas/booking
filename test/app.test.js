@@ -1527,3 +1527,22 @@ test('conto crediti del giocatore: vede solo il suo saldo e i suoi movimenti, se
   assert.equal((await none('/api/play')).purse, null); assert.deepEqual((await none('/api/play/credit')).moves, []);
   await pool.query("DELETE FROM credit_moves WHERE kind = 'rettifica'");
 });
+
+test('i miei dati: il giocatore cambia telefono e indirizzo della sua scheda, e nient’altro', async () => {
+  const { person: p } = await desk('/api/people', { surname: 'Profilo', name: 'Lea', sex: 'F', birth: '1992-02-03', phone: '333 1110000', email: 'lea.profilo@example.com' });
+  const r = await desk('/api/users', { login: 'lea.profilo', name: 'Lea', role: 'giocatore', person: p.id }), lea = await enter('lea.profilo', r.temp, 'password-lea-1');
+  const { me } = await lea('/api/play/me'), f = { phone: '347 1234567', address: 'Via Po 3', cap: '24100', city: 'Bergamo', prov: 'bg', rev: me.rev };
+  assert.equal(me.email, 'lea.profilo@example.com'); assert.ok(!('id' in me) && !('credit' in me));
+  for (const k of ['phone', 'address', 'cap', 'city', 'prov']) assert.equal((await lea('/api/play/me', { ...f, [k]: ' ' })).status, 400, k);
+  for (const o of [{ phone: '123456' }, { prov: 'B1' }]) assert.equal((await lea('/api/play/me', { ...f, ...o })).status, 400);
+  const w = R.add(R.today(), 4), { b } = await lea('/api/play', { court: 's1', sport: 'squash', date: w, dur: 60, np: 2, start: 540 });
+  const s = await lea('/api/play/me', { ...f, surname: 'Altra', email: 'x@example.com', cf: 'RSSMRA80A01H501U', birth: '1950-01-01', id: 1 });
+  assert.equal(s.status, 200);
+  const now = (await desk('/api/people/' + p.id)).person;
+  assert.deepEqual([now.surname, now.email, now.birth, now.cf, now.phone, now.address, now.prov], ['Profilo', 'lea.profilo@example.com', '1992-02-03', '', '347 123 4567', 'Via Po 3', 'BG']);
+  assert.equal((await state(w, w)).b.find(x => x.id === b.id).phone, '347 123 4567', 'anche nelle prenotazioni da fare');
+  assert.equal((await lea('/api/play/me', f)).status, 409, 'dati cambiati nel frattempo');
+  assert.equal((await desk('/api/play/me')).status, 403);
+  const u = await desk('/api/users', { login: 'senza.scheda', name: 'Senza', role: 'giocatore' }), none = await enter('senza.scheda', u.temp, 'password-senza-1');
+  assert.equal((await none('/api/play/me')).status, 404); assert.equal((await none('/api/play/me', f)).status, 404);
+});
