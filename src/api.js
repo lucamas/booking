@@ -412,12 +412,12 @@ const CODE_MINUTES = 15, CODE_TRIES = 5;
 const codeHash = (what, login, code) => createHash('sha256').update(what + ' ' + login + ' ' + code).digest('hex');
 /** Manda un codice nuovo all'indirizzo. Vale solo l'ultimo. */
 async function mailCode(pool, mail, what, { login, to, name }) {
-  const code = String(randomInt(1e6)).padStart(6, '0'), { name: club } = await config(pool);
+  const code = String(randomInt(1e6)).padStart(6, '0');
   await pool.query('DELETE FROM email_codes WHERE expires_at < now()');
   await pool.query(`INSERT INTO email_codes (email, hash, expires_at) VALUES ($1, $2, now() + interval '${CODE_MINUTES} minutes')
     ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, tries = 0, expires_at = excluded.expires_at`, [login, codeHash(what, login, code)]);
   try {
-    await mail({ to, from: club, ...codeMail({ what, club, name, code, minutes: CODE_MINUTES }) });
+    await mail({ to, from: 'TheClub', ...codeMail({ what, name, code, minutes: CODE_MINUTES }) });
   } catch (e) {
     console.error('Email non inviata:', e.message);
     throw new Fail(502, 'Non siamo riusciti a inviare il codice. Controlla l’indirizzo email e riprova tra poco.');
