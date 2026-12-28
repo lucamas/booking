@@ -702,8 +702,8 @@ function openPerson(p, sale) {
   D.was = JSON.stringify(D.p); show(); showCf();
 }
 /** I dati di un giocatore che il circolo non ha ancora: li cambia tutti lui, tranne l'email, che è il suo nome utente. Il codice fiscale è sempre quello calcolato. */
-function openOwn(p) {
-  D = { k: 'person', own: true, title: 'I miei dati', p: { ...p, cf: '' }, q: p.place?.label ?? '', list: [], sel: -1 };
+function openOwn(p, back) {
+  D = { k: 'person', own: true, back, title: 'I miei dati', p: { ...p, cf: '' }, q: p.place?.label ?? '', list: [], sel: -1 };
   show(); showCf();
 }
 /** Codice da mostrare e messaggio: calcolato dai dati, oppure scritto a mano da chi ha la tessera davanti. */
@@ -943,7 +943,8 @@ function vDlg() {
   <p class="tot"><b>${eur(pr)}</b> in totale, ${eur(split(pr, D.np)[0])} a testa<br><span class="small">${playRate(D, dur)}. Si paga al circolo, ognuno la sua quota.</span></p>
   <p class="mut small" style="margin-bottom:14px">Prenoti a nome di ${esc(S.who || ME.name)}. Disdetta gratuita fino a ${C.free} ore prima.</p>
   ${S.share ? `<p class="note">È la tua prima prenotazione in questo circolo. Confermando, i dati della tua registrazione (nome, sesso, data e luogo di nascita, codice fiscale, indirizzo, telefono ed email) saranno condivisi con la gestione dell’impianto, <b>${esc(C.name)}</b>. Se ha già una tua scheda, sarà aggiornata con questi dati.</p>` : ''}${D.err ? `<p class="err" role="alert" style="margin-bottom:14px">${esc(D.err)}</p>` : ''}
-  <div class="row"><button class="main" data-a="pbook">Conferma la prenotazione</button><button data-a="x">Indietro</button></div>`;
+  ${S.need ? '<p class="note">Prima di prenotare servono i tuoi dati: li compili una volta sola, poi torni qui a confermare.</p>' : ''}
+  <div class="row">${S.need ? '<button class="main" data-a="pdata">Compila i tuoi dati</button>' : '<button class="main" data-a="pbook">Conferma la prenotazione</button>'}<button data-a="x">Indietro</button></div>`;
   }
   if (D.k === 'pmoves') return `<h2 id="dt">Movimenti del conto</h2><p>Saldo <b>${eur(S.purse ?? 0)}</b></p><ul class="rlist pmoves">${D.moves.map(k => `<li><div>${moveText(k)}<small>${when(k.at)}</small></div><div><b class="${k.amount > 0 ? 'in' : ''}">${k.amount > 0 ? '+' : '−'} ${eur(Math.abs(k.amount))}</b><small>saldo ${eur(k.balance)}</small></div></li>`).join('')}</ul>${D.moves.length === 200 ? '<p class="mut small">Sono gli ultimi 200 movimenti.</p>' : ''}<button class="main" data-a="x">Chiudi</button>`;
   if (D.k === 'done') { const b = D.b; return `<div class="row" style="flex-wrap:nowrap;gap:20px"><div style="width:84px;flex:none">${pic(court(b.court).sp)}</div><div><h2 id="dt">Campo prenotato</h2><p style="margin:10px 0 16px"><b>${cn(b.court)}, ${sn(b).toLowerCase()}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}<br>${eur(b.price)} da pagare al circolo</p></div></div><button class="main" data-a="x">Fatto</button>`; }
@@ -1581,7 +1582,9 @@ const ACT = {
       const d = D, [first, ...more] = R.missingData({ ...p, cf: cfInfo().v });
       if (first) return fail(`${more.length ? 'Mancano' : 'Manca'}: ${[first, ...more].map(x => x[1]).join(', ')}.`, first[0]);
       try { await post('/api/play/me', p); ME = (await get('/api/me')).user; } catch (e) { if (D === d) return fail(e.message); throw e; }
-      hide(); await refresh(); toast('Dati salvati'); return;
+      await refresh(); if (D !== d) return;
+      if (d.back) { D = d.back; show(); } else hide(); // si torna alla prenotazione, che ora mostra l'avviso
+      toast('Dati salvati'); return;
     }
     if (D.sale) {
       const d = D, { sale } = d, [first, ...more] = R.missingData({ ...p, cf: cfInfo().v });
@@ -1708,6 +1711,7 @@ const ACT = {
     catch (e) { if (e.ask) { if (D) { D.ask = e.message; D.err = ''; show(); } return; } if (D) D.ask = ''; if (e.status === 409) { await load(); if (D) { D.err = S.share ? e.message : ''; show(); } draw(); } throw e; }
     await refresh();
   },
+  async pdata() { const d = D, { me } = await get('/api/play/me'); if (D !== d) return; if (me.own) openOwn(me, d); else await refresh(); },
   pcancel(e) { D = { k: 'pcancel', id: e.id }; show(); },
   async 'pcancel-ok'() { try { const r = await post(`/api/play/${D.id}/cancel`, { late: D.late }); hide(); toast(r.late ? 'Prenotazione disdetta. La quota resta dovuta.' : 'Prenotazione disdetta.'); } catch (e) { if (D) show(); throw e; } finally { await refresh(); } },
 
