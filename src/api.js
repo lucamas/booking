@@ -359,32 +359,41 @@ async function sameLogin(db, login) {
   if (u && !u.hidden) throw new Fail(409, 'C’è già un accesso con questa email. Torna ad Accedi: se hai dimenticato la password puoi sceglierne una nuova.');
   return u;
 }
+/** Stesso nome e cognome, senza badare a maiuscole, accenti, spazi e ordine. */
+function sameName(x, p) {
+  const [s, n, a, b] = [x.surname, x.name, p.surname, p.name].map(v => CF.words(v).join(''));
+  return s + n === a + b || s + n === b + a;
+}
 /**
- * La scheda che il circolo ha già di questa persona: x se è sicura, doubt se deve pensarci la segreteria. Codice fiscale, nome e telefono li può
- * conoscere anche qualcun altro: la scheda si collega da sola soltanto con l'email, già confermata con il codice.
+ * La scheda che il circolo ha già di questa persona: x se è sicura, ask se bisogna chiedere all'utente se è la sua, doubt se deve pensarci la segreteria (other: l'email è nella scheda di un'altra persona). Conta l'email, già confermata con il codice:
+ * codice fiscale, nome e telefono li può conoscere anche qualcun altro, quindi da soli non bastano a collegare.
  */
 async function findCard(db, p) {
   const login = p.email.toLowerCase();
   const near = (await db.query(`SELECT *, EXISTS (SELECT 1 FROM users u WHERE u.person_id = people.id) AS taken FROM people
     WHERE cf = $1 OR lower(email) = $3 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2 ORDER BY id FOR UPDATE`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL), login])).rows;
-  const names = x => CF.words(x.surname + ' ' + x.name).join(' '), his = near.filter(x => x.cf === p.cf || names(x) === names(p)), [x] = his, mail = near.filter(x => x.email.toLowerCase() === login);
-  if (!x) return { doubt: mail.length > 0 };
-  // L'email deve essere di quella scheda e di nessun'altra, e i dati di nascita non devono dire altro.
-  const fits = ['cf', 'sex', 'birth', 'birth_code'].every(k => !x[k] || x[k] === p[k]);
-  return his.length > 1 || mail.length !== 1 || mail[0].id !== x.id || x.taken || !fits ? { doubt: true } : { x };
+  const [x, ...more] = near.filter(y => y.email.toLowerCase() === login);
+  if (!x) return { doubt: near.some(y => y.cf === p.cf || sameName(y, p)) };
+  // Con un altro codice fiscale è un'altra persona che usa la stessa email. Gli altri dati diversi li corregge l'utente.
+  if (x.cf && x.cf !== p.cf && !CF.matches(x.cf, p.cf)) return { doubt: true, other: true };
+  if (more.length || x.taken || near.some(y => y !== x && y.cf === p.cf)) return { doubt: true };
+  // Il codice fiscale manca, come per quasi tutti i frequentatori: con un altro nome può essere un'altra persona, o la stessa scritta in modo diverso.
+  return x.cf || sameName(x, p) ? { x } : { ask: x };
 }
-/** Collega chi si registra alla scheda x: ciò che il circolo ha già scritto resta, si aggiunge solo quello che manca. */
-async function fillPerson(c, x, p) {
-  const now = { ...p }, home = ['address', 'cap', 'city', 'prov'], keep = home.some(k => x[k]); // due indirizzi non si mescolano
-  for (const k of Object.keys(p)) if (x[k] || (keep && home.includes(k))) now[k] = x[k];
-  now.search = searchText(now);
-  return (await c.query(`UPDATE people SET ${Object.keys(now).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING *`, [x.id, ...Object.values(now)])).rows[0];
+/** Scrive nella scheda x i dati dell'utente: dove sono diversi valgono i suoi. Quello che in p è vuoto resta com'era. */
+async function takeData(c, me, x, p) {
+  const now = Object.fromEntries(Object.entries(p).filter(([, v]) => v));
+  if (x.cf && now.cf && CF.matches(x.cf, now.cf)) now.cf = x.cf; // quello della tessera, che in caso di omocodia non è quello calcolato
+  now.search = searchText({ ...x, ...now });
+  const row = (await c.query(`UPDATE people SET ${Object.keys(now).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING *`, [x.id, ...Object.values(now)])).rows[0];
+  await updateBookings(c, me, x, row);
+  return row;
 }
 /**
- * Alla prima prenotazione i dati di chi si è registrato passano al circolo: nasce la sua scheda, o si completa quella che c'è già.
- * share = ha letto l'avviso sulla condivisione dei dati. Restituisce il codice della scheda, null per un accesso creato dalla segreteria senza scheda.
+ * Alla prima prenotazione i dati di chi si è registrato passano al circolo: nasce la sua scheda, o si aggiorna quella che c'è già.
+ * share = ha letto l'avviso sulla condivisione dei dati; mine = ha risposto che la scheda con la sua email è sua (true) o di un altro (false). Restituisce il codice della scheda, null per un accesso creato dalla segreteria senza scheda.
  */
-async function joinClub(c, me, share) {
+async function joinClub(c, me, share, mine) {
   const u = (await c.query('SELECT person_id, profile AS p FROM users WHERE id = $1 FOR UPDATE', [me.id])).rows[0], { p } = u; // riletto: due prenotazioni insieme non creano due schede
   if (!p) return u.person_id;
   if (share !== true) throw new Fail(409, 'Ricarica la pagina: prima di confermare va letto l’avviso sui tuoi dati.');
@@ -398,10 +407,13 @@ async function joinClub(c, me, share) {
     for (const k of ['cf', 'email']) if (await used(k, p[k])) p[k] = '';
   } else {
     const r = await findCard(c, p);
-    if (r.doubt) throw Object.assign(new Fail(409, 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di collegare il tuo accesso, poi potrai prenotare.'), { asked: true });
-    x = r.x;
+    // La domanda non dice il nome scritto nella scheda.
+    if (r.ask && typeof mine !== 'boolean') throw Object.assign(new Fail(409, 'In questo circolo c’è già una scheda con la tua email, ma con un nome diverso. Sei tu?'), { data: { ask: true } });
+    if (r.doubt || r.ask && !mine) throw Object.assign(new Fail(409, r.other || r.ask ? 'Questa email è già usata in questo circolo per un’altra persona. Rivolgiti alla segreteria per sistemarla.'
+      : 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di collegare il tuo accesso, poi potrai prenotare.'), { asked: true });
+    x = r.x || r.ask;
   }
-  if (x) row = await fillPerson(c, x, p);
+  if (x) row = await takeData(c, me, x, p);
   else { const ks = Object.keys(p); row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0]; }
   await c.query('UPDATE users SET person_id = $2, phone = $3, profile = NULL, asked = false WHERE id = $1', [me.id, row.id, row.phone]);
   await logPerson(c, me, x ? 'dati condivisi alla prima prenotazione' : 'persona inserita alla prima prenotazione', row.id);
@@ -487,21 +499,23 @@ export async function recover(pool, q) {
   });
 }
 export const places = q => ({ places: findPlaces(text(q.q, 80, ''), CF.isBirth(q.birth, R.today()) ? q.birth : '') });
+/** Nome e telefono corretti nella scheda valgono anche per le prenotazioni da oggi in poi; quelle passate restano com'erano. */
+async function updateBookings(c, me, old, row) {
+  const was = fullName(old), now = fullName(row);
+  if (was === now && old.phone === row.phone) return;
+  const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE (person_id = $1 OR pl @> $3) AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today(), JSON.stringify([{ p: old.id }])])).rows;
+  for (const b of bs) {
+    const his = b.person === old.id, pl = b.pl.map((x, i) => (i ? x.p === old.id : his) ? { ...x, n: now } : x);
+    await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl } : b.type === 'lezione' ? { name: lessonName(pl, b.name), pl } : { pl });
+  }
+}
 /** Modifica una scheda; q contiene tutti i dati e la revisione vista da chi scrive. */
 async function savePerson(c, me, id, q) {
   const old = await lockPerson(c, id, q.rev), p = readPerson(q);
   await sameCf(c, p, old.id);
   if (p.email.toLowerCase() !== old.email.toLowerCase()) await sameMail(c, p, old.id);
   const row = (await c.query(`UPDATE people SET ${Object.keys(p).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING ${PERSON}`, [old.id, ...Object.values(p)])).rows[0];
-  // Nome e telefono corretti valgono anche per le prenotazioni da oggi in poi; quelle passate restano com'erano.
-  const was = fullName(old), now = fullName(row);
-  if (was !== now || old.phone !== row.phone) {
-    const op = randomUUID(), bs = (await c.query(`SELECT ${COLS} FROM bookings WHERE (person_id = $1 OR pl @> $3) AND date >= $2 AND st = 'ok' ORDER BY id FOR UPDATE`, [old.id, R.today(), JSON.stringify([{ p: old.id }])])).rows;
-    for (const b of bs) {
-      const his = b.person === old.id, pl = b.pl.map((x, i) => (i ? x.p === old.id : his) ? { ...x, n: now } : x);
-      await change(c, op, me, 'scheda aggiornata', b, his ? { name: now, phone: b.phone === old.phone ? row.phone : b.phone, pl } : b.type === 'lezione' ? { name: lessonName(pl, b.name), pl } : { pl });
-    }
-  }
+  await updateBookings(c, me, old, row);
   await logPerson(c, me, 'persona modificata', row.id);
   return row;
 }
@@ -1539,7 +1553,7 @@ export const routes = {
     const np = readNp(q, f.sport);
     if (await findClash(c, f)) throw new Fail(409, 'Qualcuno ha appena prenotato questo campo. Scegline un altro.');
     // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.
-    const card = await joinClub(c, me, q.share), who = await booker(c, { type: 'gioco', person: card }), name = who ? fullName(who) : me.name;
+    const card = await joinClub(c, me, q.share, q.mine), who = await booker(c, { type: 'gioco', person: card }), name = who ? fullName(who) : me.name;
     f.cat = R.catOn(await cardsOf(c, card), f.date);
     return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: who?.phone || me.phone, by: me.id, price: R.price(cfg, f.court, f.sport, f.cat, f.start, f.dur, np), light: R.light(cfg, f.court, f.sport, f.start, f.dur), pl: players(name, np) }), mine: true } };
   }).catch(async e => {
