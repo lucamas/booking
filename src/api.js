@@ -702,6 +702,10 @@ const paySale = (c, me, s, amount, fisc) => amount && c.query('INSERT INTO payme
 const logSale = (c, me, action, s) => c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, action, { sale: s.id, person: s.person }]);
 
 // ---------- conto crediti ----------
+/** Il credito si carica solo a chi è socio oggi. Quello di chi non lo è più resta suo, e si può ancora spendere. */
+async function onlyMember(c, person) {
+  if (R.catOn(await cardsOf(c, person), R.today()) !== 'socio') throw new Fail(409, 'Il conto crediti è solo per i soci: questa persona oggi non ha una tessera valida.');
+}
 const CREDIT = `k.id, k.person_id AS person, k.kind, k.amount, k.paid, k.bonus, k.pct, k.note, k.company, k.at, k.booking_id AS booking, k.sale_id AS sale, k.enrolment_id AS enrol, k.rate_id AS rate, ${DOC('credit_id', 'k.id')}`;
 /** Movimenti di tutti, con il saldo dopo ognuno: chi la usa aggiunge quali leggere e in che ordine. */
 const MOVES = `SELECT k.*, p.surname || ' ' || p.name AS who, b.court, b.date, b.start_min AS start, a.name AS activity, (SELECT s.name FROM course_rates r JOIN course_enrolments x ON x.id = r.enrolment_id JOIN courses s ON s.id = x.course_id WHERE r.id = k.rate) AS course, count(*) OVER () AS n
@@ -1433,16 +1437,16 @@ export const routes = {
     const balance = async () => (await c.query('SELECT coalesce(sum(amount), 0) AS n FROM credit_moves WHERE person_id = $1', [p.id])).rows[0].n;
     const done = (await c.query(`SELECT ${CREDIT} FROM credit_moves k WHERE key = $1`, [q.key])).rows[0];
     if (done) return { credit: done, balance: await balance() }; // già registrata: la risposta si era persa per strada
-    const cfg = await config(c), cat = R.catOn(await cardsOf(c, p.id), R.today()), bonus = R.creditBonus(cfg, cat, paid);
+    await onlyMember(c, p.id);
+    const cfg = await config(c), bonus = R.creditBonus(cfg, paid);
     // Chi ha visto un altro sconto deve ricontrollare prima di incassare.
-    if (q.bonus !== bonus) throw new Fail(409, 'Lo sconto per questa persona è appena cambiato: ricontrolla e riprova.');
-    // È un incasso della sola cifra pagata, come le quote: azienda dei soci se è socio oggi, altrimenti fiscale.
-    const credit = (await c.query(`INSERT INTO credit_moves AS k (key, person_id, kind, amount, paid, bonus, pct, company, user_id) VALUES ($1,$2,'ricarica',$3,$4,$5,$6,$7,$8) RETURNING ${CREDIT}`,
-      [q.key, p.id, paid + bonus, paid, bonus, R.creditPct(cfg, cat), cat === 'socio' ? 'soci' : 'fiscale', me.id])).rows[0];
-    const fisc = credit.company === 'fiscale' && cfg.doc.on;
-    await c.query('INSERT INTO payments (credit_id, amount, user_id, company, fisc) VALUES ($1,$2,$3,$4,$5)', [credit.id, paid, me.id, credit.company, fisc]);
+    if (q.bonus !== bonus) throw new Fail(409, 'Lo sconto è appena cambiato: ricontrolla e riprova.');
+    // È un incasso della sola cifra pagata, sempre dell'azienda dei soci: quindi senza scontrino.
+    const credit = (await c.query(`INSERT INTO credit_moves AS k (key, person_id, kind, amount, paid, bonus, pct, company, user_id) VALUES ($1,$2,'ricarica',$3,$4,$5,$6,'soci',$7) RETURNING ${CREDIT}`,
+      [q.key, p.id, paid + bonus, paid, bonus, cfg.credit.pct, me.id])).rows[0];
+    await c.query("INSERT INTO payments (credit_id, amount, user_id, company) VALUES ($1,$2,$3,'soci')", [credit.id, paid, me.id]);
     await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'ricarica del conto', { credit: credit.id, person: p.id }]);
-    return { credit: { ...credit, todo: fisc ? paid : 0 }, balance: await balance() };
+    return { credit, balance: await balance() };
   })],
   // Rettifica a mano: aggiunge (amount positivo) o toglie credito senza denaro. Non passa da payments, quindi resta fuori da incassi, bilancio e scontrini.
   'POST /api/credits/adjust': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
@@ -1453,6 +1457,7 @@ export const routes = {
     if (!(await c.query('SELECT 1 FROM people WHERE id = $1', [person])).rows[0]) throw new Fail(409, 'La persona scelta non è più in anagrafica.');
     const done = (await c.query(`SELECT ${CREDIT} FROM credit_moves k WHERE key = $1`, [q.key])).rows[0];
     if (done) return { credit: done, balance: had }; // già registrata: la risposta si era persa per strada
+    if (amount > 0) await onlyMember(c, person);
     if (had + amount < 0) throw new Fail(409, 'Sul conto non c’è abbastanza credito da togliere: ricontrolla e riprova.');
     const credit = (await c.query(`INSERT INTO credit_moves AS k (key, person_id, kind, amount, note, user_id) VALUES ($1,$2,'rettifica',$3,$4,$5) RETURNING ${CREDIT}`, [q.key, person, amount, note, me.id])).rows[0];
     await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'rettifica del conto', { credit: credit.id, person, amount }]);
@@ -1530,8 +1535,8 @@ export const routes = {
     const cfg = await config(pool), cards = await cardsOf(pool, me.person_id);
     const r = await pool.query(`SELECT ${COLS} FROM bookings WHERE date >= $1 AND (user_id = $3 OR date <= $2) AND st <> 'annullata' ORDER BY date, start_min`, [t, R.add(t, cfg.adv), me.id]);
     const { doc, ...pub } = cfg; // il registratore riguarda solo la segreteria
-    // Il conto crediti compare solo a chi l'ha usato almeno una volta; un accesso senza scheda non ne ha.
-    const purse = (await pool.query('SELECT sum(amount) AS n FROM credit_moves WHERE person_id = $1', [me.person_id])).rows[0].n;
+    // Il conto crediti compare ai soci che l'hanno usato almeno una volta, e a chi non è più socio finché gli resta del credito.
+    const sum = (await pool.query('SELECT sum(amount) AS n FROM credit_moves WHERE person_id = $1', [me.person_id])).rows[0].n, purse = sum || R.catOn(cards, t) === 'socio' ? sum : null;
     return { v, cfg: pub, mycards: cards, who: me.who, share: me.fresh, need: !me.fresh && !me.person_id, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
