@@ -786,7 +786,7 @@ const IN = '#prenota', inClub = () => location.hash === IN;
 function vClubs() {
   const C = S.cfg;
   return `<div class="clubs"><h2 id="top" tabindex="-1">Dove vuoi giocare?</h2><p class="mut">Scegli il circolo in cui prenotare.</p>
- <ul><li><button id="club-1" data-a="club"${C.photo ? ' class="ph"' : ''}>${C.photo ? photo('') : ''}<span><b>${esc(C.name)}</b>${C.addr || C.city ? `<small>${esc([C.addr, C.city].filter(Boolean).join(', '))}</small>` : ''}<small>${sportNames(R.sportsOf(C)).map((n, i) => i ? n.toLowerCase() : n).join(', ')}</small></span></button></li></ul></div>`;
+ <ul><li><button id="club-1" data-a="club"${C.photo ? ' class="ph"' : ''}>${C.photo ? photo('') : ''}<span><b>${esc(C.name)}</b>${C.addr || C.city ? `<small>${esc([C.addr, C.city].filter(Boolean).join(', '))}</small>` : ''}<small>${sportNames(R.sportsOf(C)).map((n, i) => i ? n.toLowerCase() : n).join(', ')}</small></span>${S.purse > 0 ? `<em>Credito <b>${eur(S.purse)}</b></em>` : ''}</button></li></ul></div>`;
 }
 /** Dall'elenco al circolo e ritorno: si riparte dall'inizio della pagina. */
 function moved() { hide(); draw(); scrollTo(0, 0); $('#top')?.focus({ preventScroll: true }); }
