@@ -701,6 +701,11 @@ function openPerson(p, sale) {
   D = { k: 'person', sale, title: p.id ? p.surname + ' ' + p.name : 'Nuova persona', p: { ...p, cf: auto ? '' : p.cf }, q: p.place?.label ?? '', list: [], sel: -1 };
   D.was = JSON.stringify(D.p); show(); showCf();
 }
+/** I dati di un giocatore che il circolo non ha ancora: li cambia tutti lui, tranne l'email, che è il suo nome utente. Il codice fiscale è sempre quello calcolato. */
+function openOwn(p) {
+  D = { k: 'person', own: true, title: 'I miei dati', p: { ...p, cf: '' }, q: p.place?.label ?? '', list: [], sel: -1 };
+  show(); showCf();
+}
 /** Codice da mostrare e messaggio: calcolato dai dati, oppure scritto a mano da chi ha la tessera davanti. */
 function cfInfo() {
   const p = D.p, calc = CF.compute({ ...p, code: p.place?.code }), typed = CF.clean(p.cf);
@@ -714,7 +719,7 @@ function cfInfo() {
   }
   const miss = [[CF.letters(p.surname), 'cognome'], [CF.letters(p.name), 'nome'], [p.sex, 'sesso'], [p.birth, 'data di nascita'], [p.place, 'luogo di nascita']].filter(x => !x[0]).map(x => x[1]);
   if (miss.length) return { v: '', m: `Si calcola da solo. ${miss.length > 1 ? 'Mancano' : 'Manca'}: ${miss.join(', ')}.` };
-  return { v: calc, err: !!gone, m: gone || 'Calcolato dai dati. Se sulla tessera sanitaria è diverso, scrivi quello della tessera.' };
+  return { v: calc, err: !!gone, m: gone || D.own && 'Calcolato dai dati.' || 'Calcolato dai dati. Se sulla tessera sanitaria è diverso, scrivi quello della tessera.' };
 }
 function showCf() {
   const i = cfInfo(), el = $('#p-cf'), m = $('#p-msg');
@@ -766,7 +771,7 @@ function chooseBooker(p) {
   if (D.k === 'form') act(check); else show();
 }
 async function searchPlaces() {
-  const n = ++placeN, d = D, { places } = await post('/api/places', { q: d.q, birth: d.p.birth });
+  const n = ++placeN, d = D, { places } = await post(d.own ? '/api/register/places' : '/api/places', { q: d.q, birth: d.p.birth });
   if (n !== placeN || D !== d) return null; // superata da una ricerca più recente
   return places;
 }
@@ -958,17 +963,17 @@ function vDlg() {
   }
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
-    return `<h2 id="dt">${esc(D.title)}</h2>${D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono per il modulo di tesseramento. Solo l’email è facoltativa.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
+    return `<h2 id="dt">${esc(D.title)}</h2>${D.own ? `<p class="mut" style="margin-bottom:12px">Sono tutti obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>` : D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono per il modulo di tesseramento. Solo l’email è facoltativa.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
       : `<div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>`}${p.id && !D.sale ? wallet(p, '<button data-a="person-moves">Movimenti</button><button class="go" data-a="person-topup">Ricarica</button>') : ''}<div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
   ${t('birth', 'Data di nascita', `type="date" min="1900-01-01" max="${today()}"`)}
   <div class="w combo"><label for="p-place">Comune o Stato estero di nascita</label><input id="p-place" autocomplete="off" spellcheck="false" maxlength="80" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" placeholder="Scrivi le prime lettere" value="${esc(D.q)}"><div id="p-list" role="listbox" aria-label="Luoghi trovati" hidden></div></div>
-  <label class="w">Codice fiscale<input id="p-cf" class="cf" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" aria-describedby="p-msg"></label>
+  <label class="w">Codice fiscale<input id="p-cf" class="cf" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" aria-describedby="p-msg"${D.own ? ' readonly' : ''}></label>
   <p id="p-msg" class="w small mut" aria-live="polite"></p>
   ${t('address', 'Residenza: via e numero civico', 'data-w maxlength="120"')}
   <div class="w town">${t('cap', 'CAP', 'maxlength="12"')}${t('city', 'Comune', 'maxlength="80"')}${t('prov', 'Prov.', 'maxlength="2" autocapitalize="characters" class="up"')}</div>
-  ${t('phone', 'Telefono', 'type="tel" maxlength="25"')}${t('email', 'Email', 'type="email" maxlength="120" autocapitalize="none" spellcheck="false"')}</div>
+  ${t('phone', 'Telefono', 'type="tel" maxlength="25"')}${D.own ? '' : t('email', 'Email', 'type="email" maxlength="120" autocapitalize="none" spellcheck="false"')}</div>${D.own && p.email ? `<p class="mut" style="margin-bottom:12px">Email: ${esc(p.email)}. È il tuo nome utente e non si cambia da qui.</p>` : ''}
   ${D.sure ? '<p class="mut" style="margin-bottom:10px">Le sue prenotazioni restano nel calendario, con il nome.' + (p.card_last ? ` <b>Ha una tessera fino al ${itD(p.card_last)}</b>: l’incasso resta, ma non si saprà più di chi era.` : '') + (p.credit ? ` <b>Ha ${eur(p.credit)} sul conto crediti</b>: il credito va perso, gli incassi restano.` : '') + '</p>' : ''}<p id="perr" class="err" role="alert"></p>
   <div class="row">${D.sale ? '<button class="main" data-a="person-save">Registra vendita e incasso</button><button data-a="sell-back">Indietro</button>' : '<button class="main" data-a="person-save">Salva</button>'}${close}${p.id && !D.sale ? `<button class="danger" data-a="person-del">${D.sure ? 'Sì, elimina per sempre' : 'Elimina'}</button>` : ''}</div>`;
   }
@@ -1182,7 +1187,7 @@ function draw() {
   $('#club').innerHTML = club ? `<picture><source media="(max-width:1200px)" srcset="/icon.svg"><img src="/logo.svg" alt="TheClub"></picture>${staff() ? `<span>${esc(club)}</span>` : `<button id="club-change" data-a="clubs" aria-label="${esc(club)}, cambia circolo" title="Cambia circolo">${esc(club)}</button>`}` : '<img src="/logo.svg" alt="TheClub">';
   $('#nav').innerHTML = ME ? nav() : '';
   $('#who').innerHTML = ME ? staff() ? `<span>${esc(ME.name)}</span><span class="row"><button data-a="logout">Esci</button></span>`
-    : `<details class="me"${$('#who details')?.open ? ' open' : ''}><summary id="me-menu" aria-label="Menu di ${esc(ME.name)}">${ico('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>')}<span>${esc(ME.name)}</span></summary><div><p class="nm2">${esc(ME.name)}</p>${S.who ? '<button data-a="me">I miei dati</button>' : ''}<button data-a="pw">Cambia password</button><button data-a="logout">Esci</button></div></details>` : '';
+    : `<details class="me"${$('#who details')?.open ? ' open' : ''}><summary id="me-menu" aria-label="Menu di ${esc(ME.name)}">${ico('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>')}<span>${esc(ME.name)}</span></summary><div><p class="nm2">${esc(ME.name)}</p><button data-a="me">I miei dati</button><button data-a="pw">Cambia password</button><button data-a="logout">Esci</button></div></details>` : '';
   const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
   app.innerHTML = staff() ? vSeg() : inClub() ? vPlay() : vClubs();
   const c2 = $('#cal'); if (c2) { if (pos) c2.scrollTo(...pos); else c2.scrollTop = Math.max(0, px(Math.min(R.clock().min, 1020) - R.hours(S.cfg, U.date).open - 60)); }
@@ -1571,6 +1576,13 @@ const ACT = {
     if (!p.phone.trim()) return fail('Scrivi il telefono.', 'phone');
     if ($('#p-birth').validity.badInput) return fail('Completa la data di nascita.', 'birth');
     if (D.q.trim() && !p.place) return fail('Scegli il luogo di nascita dall’elenco, oppure svuota la casella.', 'place');
+    if (D.own) {
+      if (!p.sex) return fail('Scegli il sesso: serve per il codice fiscale.', 'sex');
+      const d = D, [first, ...more] = R.missingData({ ...p, cf: cfInfo().v });
+      if (first) return fail(`${more.length ? 'Mancano' : 'Manca'}: ${[first, ...more].map(x => x[1]).join(', ')}.`, first[0]);
+      try { await post('/api/play/me', p); ME = (await get('/api/me')).user; } catch (e) { if (D === d) return fail(e.message); throw e; }
+      hide(); await refresh(); toast('Dati salvati'); return;
+    }
     if (D.sale) {
       const d = D, { sale } = d, [first, ...more] = R.missingData({ ...p, cf: cfInfo().v });
       if (first) return fail(`Per la tessera ${more.length ? 'mancano' : 'manca'}: ${[first, ...more].map(x => x[1]).join(', ')}.`, first[0]);
@@ -1700,7 +1712,7 @@ const ACT = {
   async 'pcancel-ok'() { try { const r = await post(`/api/play/${D.id}/cancel`, { late: D.late }); hide(); toast(r.late ? 'Prenotazione disdetta. La quota resta dovuta.' : 'Prenotazione disdetta.'); } catch (e) { if (D) show(); throw e; } finally { await refresh(); } },
 
   pw() { D = { k: 'pw' }; show(); },
-  async me() { const { me } = await get('/api/play/me'); D = { k: 'me', me }; show(); },
+  async me() { const { me } = await get('/api/play/me'); if (me.own) return openOwn(me); D = { k: 'me', me }; show(); },
   async logout() { await post('/api/logout'); toLogin(); },
 };
 /** Dopo una vendita o una ricarica: l'incasso è fatto, si può stampare lo scontrino. */

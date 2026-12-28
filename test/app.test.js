@@ -1489,7 +1489,10 @@ test('registrazione: i dati restano in TheClub e passano al circolo con la prima
   assert.equal((await client()('/api/login', { login: 'carla@example.com', password: 'password-carla' })).status, 200);
   // I suoi dati li vede e li corregge già ora.
   const { me } = await c('/api/play/me'); assert.equal(me.city, 'Bergamo'); assert.ok(!('id' in me) && !('profile' in me));
-  assert.equal((await c('/api/play/me', { ...me, address: 'Via Roma 7', surname: 'Altra' })).me.address, 'Via Roma 7'); assert.deepEqual(await seen(), []);
+  // Il circolo non li vede, quindi li corregge tutti lui. L'email no: è il nome utente, confermato con il codice.
+  assert.equal(me.own, true); assert.equal((await c('/api/play/me', { ...me, surname: 'Altra', email: 'x@example.com' })).me.email.toLowerCase(), 'carla@example.com');
+  assert.equal((await c('/api/play')).who, 'Altra Carla'); assert.equal((await c('/api/play/me', { ...me, birth: '' })).status, 400);
+  assert.equal((await c('/api/play/me', { ...me, address: 'Via Roma 7' })).me.address, 'Via Roma 7'); assert.deepEqual(await seen(), []); assert.equal(await user(), undefined);
 
   // Senza l'avviso, o se la prenotazione non riesce, i dati non passano.
   assert.equal((await plays(c, 600, { share: undefined })).status, 409); assert.equal((await plays(c, 600, { dur: 90 })).status, 400); assert.deepEqual(await seen(), []);
@@ -1737,5 +1740,30 @@ test('i miei dati: il giocatore cambia telefono e indirizzo della sua scheda, e 
   assert.equal((await lea('/api/play/me', f)).status, 409, 'dati cambiati nel frattempo');
   assert.equal((await desk('/api/play/me')).status, 403);
   const u = await desk('/api/users', { login: 'senza.scheda', name: 'Senza', role: 'giocatore' }), none = await enter('senza.scheda', u.temp, 'password-senza-1');
-  assert.equal((await none('/api/play/me')).status, 404); assert.equal((await none('/api/play/me', f)).status, 404);
+  // Un nome utente non è un'email confermata.
+  assert.equal((await none('/api/play/me')).me.email, '');
+});
+
+test('i miei dati: li scrive anche chi non è collegato a nessuna persona del circolo', async t => {
+  await apart(t);
+  const { places: [place] } = await client()('/api/register/places', { q: 'bergamo' }), add = async o => (await desk('/api/people', { name: 'Ivo', sex: 'M', birth: '1988-03-04', place, phone: '349 7770001', ...o })).person;
+  const f = { surname: 'Soli', name: 'Ivo', sex: 'M', birth: '1988-03-04', place, phone: '349 7770001', address: 'Via Po 3', cap: '24100', city: 'Bergamo', prov: 'bg' };
+  // La scheda a cui era collegato è stata eliminata.
+  const old = await add({ surname: 'Soli', email: 'ivo.soli@example.com' }), u = await desk('/api/users', { login: 'ivo.soli@example.com', name: 'Ivo', role: 'giocatore', person: old.id }), ivo = await enter('ivo.soli@example.com', u.temp, 'password-ivo-1');
+  assert.equal((await desk(`/api/people/${old.id}/delete`, { rev: old.rev })).status, 200);
+  const { me } = await ivo('/api/play/me'); assert.deepEqual([me.own, me.surname, me.email], [true, '', 'ivo.soli@example.com']);
+  for (const k of ['surname', 'name', 'sex', 'birth', 'place', 'phone', 'address', 'cap', 'city', 'prov']) assert.equal((await ivo('/api/play/me', { ...f, [k]: '' })).status, 400, k);
+  const s = await ivo('/api/play/me', { ...f, email: 'altri@example.com', cf: 'RSSMRA80A01H501U' });
+  assert.equal(s.me.email, 'ivo.soli@example.com'); assert.equal(s.me.cf, CF.compute({ ...f, code: 'A794' })); assert.equal((await ivo('/api/play/me')).me.address, 'Via Po 3');
+  assert.equal((await ivo('/api/me')).user.name, 'Ivo Soli');
+  assert.equal((await desk('/api/people/search', { q: 'soli ivo' })).total, 0); // al circolo passano prenotando
+  assert.ok((await desk('/api/users')).users.some(x => x.id === u.user.id)); // l'accesso, che vedeva già, resta visibile
+  const r = await plays(ivo, 600); assert.equal(r.status, 200);
+  assert.equal((await desk('/api/people/' + r.b.person)).person.email, 'ivo.soli@example.com');
+
+  // Con un nome utente al posto dell'email nessuna scheda già presente si collega da sola, nemmeno una senza email.
+  await add({ surname: 'Ombra', phone: '349 7770002' });
+  const v = await desk('/api/users', { login: 'ombra', name: 'Ivo', role: 'giocatore' }), o = await enter('ombra', v.temp, 'password-ombra');
+  assert.equal((await o('/api/play/me', { ...f, surname: 'Ombra', phone: '349 7770002' })).status, 200);
+  assert.equal((await plays(o, 660)).status, 409);
 });
