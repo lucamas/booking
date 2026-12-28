@@ -1496,7 +1496,7 @@ export const routes = {
     const x = (await c.query(`SELECT start_date AS s, end_date AS e FROM memberships WHERE person_id = $1 AND st = 'ok' AND start_date <= $3 AND end_date >= $2 ORDER BY start_date LIMIT 1`, [p.id, start, end])).rows[0];
     if (x) throw new Fail(409, `Ha già una tessera valida dal ${itD(x.s)} al ${itD(x.e)}.`);
     // La scheda completata durante la vendita si salva con la tessera: o tutte e due, o nessuna.
-    const who = q.details ? await savePerson(c, me, p.id, q.details) : (await c.query(`SELECT ${PERSON} FROM people WHERE id = $1`, [p.id])).rows[0], miss = R.missingData(person(who));
+    const who = q.details ? await savePerson(c, me, p.id, q.details) : (await c.query(`SELECT ${PERSON} FROM people WHERE id = $1`, [p.id])).rows[0], miss = R.missingForCard(person(who));
     if (miss.length) throw bad(`Per la tessera ${miss.length > 1 ? 'mancano' : 'manca'}: ${miss.map(x => x[1]).join(', ')}.`);
     const m = (await c.query(`INSERT INTO memberships AS m (person_id, type_id, name, price, start_date, end_date, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${CARD}`, [p.id, t.id, t.name, t.price, start, end, me.id])).rows[0];
     await payCard(c, me, m, m.price);

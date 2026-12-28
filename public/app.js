@@ -680,7 +680,7 @@ async function openSell(p) {
 const userWho = u => !u.person ? 'Senza collegamento paga la tariffa esterno.' : u.card ? `Socio fino al ${itD(u.card)}: paga la tariffa socio.` : 'Frequentatore: paga la tariffa esterno finché non ha una tessera.';
 const sellType = (d = D) => d.types.find(t => t.id === d.f.type);
 /** Chi diventa socio controlla e completa la sua scheda; chi rinnova solo se manca qualcosa per il modulo. */
-const sellAsks = p => !p.card_last || R.missingData(p).length > 0;
+const sellAsks = p => !p.card_last || R.missingForCard(p).length > 0;
 const sellWho = p => !p ? 'Se non c’è, inseriscila prima in Persone.' : p.card_last ? `Ha già una tessera fino al ${itD(p.card_last)}: la nuova parte dal giorno dopo.${sellAsks(p) ? ' Prima si completano i suoi dati.' : ''}` : 'Ora è Frequentatore: con la tessera diventa Socio. Prima si completano i suoi dati.';
 const sellSum = (d = D) => { const t = sellType(d), s = d.f.start; return `<b>${eur(t.price)}</b><br>${!R.isDate(s) ? 'Scegli da quando vale.' : s > t.expires ? `<span class="err">Questa tessera scade il ${itD(t.expires)}, prima dell’inizio.</span>` : `Valida dal ${itD(s)} al ${itD(t.expires)}`}`; };
 
@@ -965,7 +965,7 @@ function vDlg() {
   }
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
-    return `<h2 id="dt">${esc(D.title)}</h2>${D.own ? `<p class="mut" style="margin-bottom:12px">Sono tutti obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>` : D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono per il modulo di tesseramento. Solo l’email è facoltativa.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
+    return `<h2 id="dt">${esc(D.title)}</h2>${D.own ? `<p class="mut" style="margin-bottom:12px">Sono tutti obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>` : D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono tutti per diventare socio. Solo i minorenni possono non avere l’email.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
       : `<div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>`}${p.id && !D.sale ? wallet(p, '<button data-a="person-moves">Movimenti</button><button class="go" data-a="person-topup">Ricarica</button>') : ''}<div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
@@ -1588,7 +1588,7 @@ const ACT = {
       toast('Dati salvati'); return;
     }
     if (D.sale) {
-      const d = D, { sale } = d, [first, ...more] = R.missingData({ ...p, cf: cfInfo().v });
+      const d = D, { sale } = d, [first, ...more] = R.missingForCard({ ...p, cf: cfInfo().v });
       if (first) return fail(`Per la tessera ${more.length ? 'mancano' : 'manca'}: ${[first, ...more].map(x => x[1]).join(', ')}.`, first[0]);
       try { await saveSale(sale, p); }
       catch (e) {
