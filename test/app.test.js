@@ -757,6 +757,13 @@ test('tessere: chi la compra diventa socio, alla scadenza o se annullata torna f
   assert.equal((await pdf(m.id, anna)).status, 403); assert.equal((await pdf(999999)).status, 404);
   const f = await pdf(m.id), body = Buffer.from(await f.arrayBuffer()); assert.deepEqual([f.status, f.headers.get('content-type')], [200, 'application/pdf']);
   assert.match(f.headers.get('content-disposition'), /tesseramento-tesserato-uno\.pdf/); assert.equal(body.subarray(0, 5).toString(), '%PDF-');
+  // Si rinnova solo se c'è in vendita una tessera che dura più dell'ultima che ha.
+  const renew = async on => { await boss('/api/card-types/' + type.id, { ...type, price: 15000, expires: on, active: true }); return (await get(p.id)).renew; };
+  assert.equal((await get((await add('Senza')).id)).renew, false);
+  const others = (await pool.query('UPDATE card_types SET active = false WHERE active AND id <> $1 RETURNING id', [type.id])).rows.map(r => r.id);
+  assert.deepEqual([await renew(end2), await renew(R.add(end2, 1)), await renew(end2)], [false, true, false]);
+  await boss('/api/card-types/' + type.id, { ...type, price: 15000, expires: R.add(end2, 1), active: false }); assert.equal((await get(p.id)).renew, false, 'non più in vendita');
+  await renew(end2); await pool.query('UPDATE card_types SET active = true WHERE id = ANY ($1)', [others]);
   // Annullate: denaro restituito una volta sola, di nuovo frequentatore.
   for (const x of [m, next.card]) assert.equal((await desk(`/api/memberships/${x.id}/cancel`, {})).status, 200);
   assert.equal((await desk(`/api/memberships/${m.id}/cancel`, {})).status, 409);
