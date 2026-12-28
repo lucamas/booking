@@ -15,6 +15,8 @@ export const SPORTS = {
   calcio: { n: 'Calcio a 5', pl: [10] }, squash: { n: 'Squash', pl: [2] },
 };
 export const TYPES = { gioco: 'Prenotazione', lezione: 'Lezione', torneo: 'Torneo', manutenzione: 'Manutenzione', corso: 'Corso', chiusura: 'Chiusura' };
+/** Tipi che occupano il campo senza che nessuno ci giochi: se il circolo chiude non vanno spostati. */
+export const NO_PLAY = ['manutenzione', 'chiusura'];
 /** Categorie delle prenotazioni continuative. */
 export const SERIES = { gioco: 'Normale', corso: 'Corso', chiusura: 'Chiusura' };
 /** Prenotazioni che si possono fare insieme, con una sola conferma. */
@@ -31,6 +33,7 @@ export const defaultConfig = () => ({
   open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: structuredClone(START_COURTS), // nell'ordine del calendario: [{ id, n: nome, sp: sport, off: true se tolto }]
   about: {}, // descrizione dei campi per i giocatori: { campo: { fondo, cop: 'si' o 'no', luci: 'si' = comprese nella tariffa, 'no' = a parte } }
+  // closed = chiusure del circolo: [{ id, from, to: primo e ultimo giorno, start, end: ore di chiusura in ognuno di quei giorni, assenti se è chiuso tutto il giorno }]
   slots: [], // turni fissi per i giocatori: [{ id, sport, days: giorni della settimana (0 = domenica), turns: [[inizio, fine]...] }]
   doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0, attivita: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
   credit: { pct: 0 }, // sconto sulle ricariche del conto, in percentuale
@@ -84,6 +87,50 @@ export const add = (k, n) => { const d = day(k); d.setUTCDate(d.getUTCDate() + n
 /** Sabato e domenica hanno orari propri. I festivi infrasettimanali seguono quelli del loro giorno. */
 export const isWeekend = k => day(k).getUTCDay() % 6 === 0;
 export const hours = (cfg, k) => isWeekend(k) ? { open: cfg.wopen, close: cfg.wclose } : { open: cfg.open, close: cfg.close };
+const mergeSpans = xs => xs.sort((x, y) => x[0] - y[0]).reduce((o, [a, z]) => { const l = o.at(-1); if (l && a <= l[1]) l[1] = Math.max(l[1], z); else o.push([a, z]); return o; }, []);
+/** Ore di chiusura straordinaria di un giorno, [[inizio, fine]...], unendo quelle che si toccano. */
+const shutSpans = (cfg, k) => mergeSpans(cfg.closed.filter(c => c.from <= k && k <= c.to).map(c => [c.start ?? 0, c.end ?? 1440]));
+/** Le stesse, limitate all'orario di apertura: quelle da mostrare. */
+export function shutOn(cfg, k) {
+  const { open, close } = hours(cfg, k);
+  return shutSpans(cfg, k).map(([a, z]) => [Math.max(a, open), Math.min(z, close)]).filter(([a, z]) => a < z);
+}
+/** Ore in cui il circolo è davvero aperto quel giorno, tolte le chiusure. */
+export function openSpans(cfg, k) {
+  const { open, close } = hours(cfg, k), o = [];
+  let t = open;
+  for (const [a, z] of shutOn(cfg, k)) { if (a > t) o.push([t, a]); t = z; }
+  if (t < close) o.push([t, close]);
+  return o;
+}
+/** Chiuso per tutto il giorno. */
+export const isClosed = (cfg, k) => !openSpans(cfg, k).length;
+/** Le chiusure di alcune ore, per esempio "dalle 14:00 alle 18:00". */
+export const shutText = (cfg, k) => shutOn(cfg, k).map(([a, z]) => `dalle ${hm(a)} alle ${hm(z)}`).join(' e ');
+/** Tocca una chiusura straordinaria. */
+export const inShut = (cfg, { date, start, dur }) => shutSpans(cfg, date).some(([a, z]) => start < z && start + dur > a);
+/** Perché quell'orario cade in una chiusura, oppure ''. */
+export const shutProblem = (cfg, b) => !inShut(cfg, b) ? '' : `Quel giorno il circolo è chiuso${isClosed(cfg, b.date) ? '' : ' ' + shutText(cfg, b.date)}.`;
+/** Controlla una chiusura nuova (senza id) o modificata. Restituisce { shut } oppure { error }. */
+export function readShut(cfg, q) {
+  if (q?.id != null && !cfg.closed.some(c => c.id === q.id)) return { error: 'Questa chiusura è stata eliminata.' };
+  if (!isDate(q?.from) || !isDate(q.to)) return { error: 'Scegli il primo e l’ultimo giorno di chiusura.' };
+  const { from, to } = q, part = q.start != null || q.end != null;
+  if (to < from) return { error: 'L’ultimo giorno non può essere prima del primo.' };
+  if (to < today()) return { error: 'Questi giorni sono già passati.' };
+  if (to > add(from, 366)) return { error: 'Una chiusura può durare al massimo un anno.' };
+  const shut = { id: q.id ?? Math.max(0, ...cfg.closed.map(c => c.id)) + 1, from, to };
+  if (part) {
+    const { start, end } = q;
+    if (![start, end].every(m => Number.isInteger(m) && m >= 0 && m <= 1440 && m % SLOT === 0)) return { error: 'Gli orari vanno di 30 in 30 minuti.' };
+    if (end <= start) return { error: 'L’ora di fine deve essere dopo quella di inizio.' };
+    let d = from; while (d <= to) { const h = hours(cfg, d); if (start < h.close && end > h.open) break; d = add(d, 1); }
+    if (d > to) return { error: 'In quelle ore il circolo è già chiuso.' };
+    Object.assign(shut, { start, end });
+  }
+  if (cfg.closed.some(c => c.id !== shut.id && ['from', 'to', 'start', 'end'].every(k => c[k] === shut[k]))) return { error: 'C’è già una chiusura uguale.' };
+  return { shut };
+}
 const wall = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 /** Data e minuti segnati dall'orologio del circolo in un dato istante. */
 export function clock(t = Date.now()) {
@@ -184,9 +231,9 @@ export const clash = (bs, c, date, a, z, skip) => bs.find(b => b.id !== skip && 
 const TURNS_MAX = 20, RULES_MAX = 50;
 export const turnText = ([a, z]) => `${hm(a)}-${hm(z)}`;
 const inHours = (cfg, date, [a, z]) => { const h = hours(cfg, date); return a >= h.open && z <= h.close; };
-/** Turni fissi di uno sport in un giorno. Quelli che non stanno nell'orario di apertura di quel giorno non valgono. */
+/** Turni fissi di uno sport in un giorno. Quelli che non stanno nell'orario di apertura di quel giorno, o toccano una chiusura, non valgono. */
 export const turnsOn = (cfg, sport, date) => cfg.slots.filter(r => r.sport === sport && r.days.includes(day(date).getUTCDay()))
-  .flatMap(r => r.turns).filter(t => inHours(cfg, date, t)).sort((x, y) => x[0] - y[0]);
+  .flatMap(r => r.turns).filter(t => inHours(cfg, date, t) && !inShut(cfg, { date, start: t[0], dur: t[1] - t[0] })).sort((x, y) => x[0] - y[0]);
 /** Una prenotazione che tocca un turno fisso deve occuparlo per intero, e solo quello. Restituisce il motivo del rifiuto, oppure ''. */
 export function turnProblem(cfg, { sport, date, start, dur }) {
   const hit = turnsOn(cfg, sport, date).filter(([a, z]) => a < start + dur && z > start);
@@ -316,10 +363,12 @@ export function setConfig(cfg, key, value) {
     else return { error: 'Impostazione sconosciuta.' };
     const miss = d.on && docMissing(d);
     if (miss) return { error: miss };
-  } else if (key === 'close-add' || key === 'close-del') {
-    if (!isDate(value)) return { error: 'Scegli un giorno valido.' };
-    next.closed = next.closed.filter(k => k !== value);
-    if (key === 'close-add') next.closed = [...next.closed, value].sort();
+  } else if (key === 'shut') {
+    const { shut, error } = readShut(cfg, value);
+    if (error) return { error };
+    next.closed = [...next.closed.filter(c => c.id !== shut.id), shut].sort((x, y) => x.from.localeCompare(y.from) || (x.start ?? 0) - (y.start ?? 0) || x.id - y.id);
+  } else if (key === 'shut-del') {
+    next.closed = next.closed.filter(c => c.id !== value);
   } else if (key === 'slots') {
     if (value?.id != null && !cfg.slots.some(r => r.id === value.id)) return { error: 'Questa regola è stata eliminata.' };
     const { rule, error } = checkSlot(cfg, value);

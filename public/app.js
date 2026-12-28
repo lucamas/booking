@@ -28,7 +28,7 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [], courses: [], late: [], course: null, pupils: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], hits: [], bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [], courses: [], late: [], course: null, pupils: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
@@ -68,6 +68,7 @@ async function load() {
     const from = add(U.date, -7), to = add(U.date, 14);
     next = { ...await read(`/api/state?from=${from}&to=${to}`), from, to };
     if (conf() === 'bal') next.bal = await get('/api/balance?date=' + U.date);
+    if (conf() === 'shut') next.hits = (await get('/api/closures')).hits;
     if (conf() === 'users') next.users = (await get('/api/users')).users;
     if (conf() === 'cards') next.types = (await get('/api/card-types')).types;
     if (conf() === 'art') next.articles = (await get('/api/articles')).articles;
@@ -131,6 +132,7 @@ const CONF = [
   ['Circolo',
     ['names', 'Circolo e campi', ico('<rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="M12 5v14M2.5 9.5H6v5H2.5M21.5 9.5H18v5h3.5"/>'), () => vNames()],
     ['set', 'Orari e tariffe', ico('<circle cx="12" cy="12" r="9"/><path d="M12 6.8V12l3.4 2.2"/>'), () => vSet()],
+    ['shut', 'Chiusure', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4M9.5 13l5 5M14.5 13l-5 5"/>'), () => vShuts()],
     ['slots', 'Turni fissi', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/><path d="M7 13.7h10M7 17.3h10" stroke-width="2.6"/>'), () => vSlots()],
     ['co', 'Aziende', ico('<path d="M4.5 21V4.5A1.5 1.5 0 0 1 6 3h7a1.5 1.5 0 0 1 1.5 1.5V21M14.5 9.5H18a1.5 1.5 0 0 1 1.5 1.5v10M2.5 21h19M8 7.5h3M8 12h3M8 16.5h3"/>'), () => vCompanies()]],
   ['Lezioni e corsi',
@@ -161,9 +163,9 @@ function vCal() {
   // Un campo tolto si vede ancora nei giorni in cui è stato usato.
   const C = S.cfg, bs = S.b.filter(b => b.date === U.date && live(b)), cs = courts(c => bs.some(b => b.court === c.id)).filter(c => U.filter === 'tutti' || c.sp.includes(U.filter));
   let h = dateBar(`<input class="find" id="find" type="search" placeholder="Cerca un nome" aria-label="Cerca un nome" value="${esc(U.find)}"><button class="main" data-a="new">Nuova prenotazione</button>`);
-  const shut = C.closed.includes(U.date);
-  if (shut && !bs.length) return h + `<div class="closed"><h3>Circolo chiuso</h3><p class="mut">${boss() ? 'I giorni di chiusura si cambiano in Configurazione.' : 'I giorni di chiusura li cambia il gestore.'}</p></div>`;
-  if (shut) h += `<p class="err" style="margin-bottom:10px">Circolo chiuso, ma ${bs.length === 1 ? 'resta 1 prenotazione' : `restano ${bs.length} prenotazioni`} da spostare o annullare.</p>`;
+  const shut = R.isClosed(C, U.date), offs = R.shutOn(C, U.date), stuck = U.date < today() ? 0 : bs.filter(b => R.inShut(C, b) && !R.NO_PLAY.includes(b.type)).length;
+  if (shut && !bs.length) return h + `<div class="closed"><h3>Circolo chiuso</h3><p class="mut">${boss() ? 'Le chiusure si cambiano in Configurazione.' : 'Le chiusure le cambia il gestore.'}</p></div>`;
+  if (stuck) h += `<p class="err" style="margin-bottom:10px">Circolo chiuso${shut ? '' : ' ' + R.shutText(C, U.date)}, ma ${stuck === 1 ? 'resta 1 prenotazione' : `restano ${stuck} prenotazioni`} da spostare o annullare.</p>`;
   const { open, close: shutAt } = R.hours(C, U.date), A = Math.floor(Math.min(open, ...bs.map(b => b.start)) / 60) * 60, Z = Math.max(shutAt, ...bs.map(b => b.start + b.dur)), H = px(Z - A);
   h += `<div class="cal" id="cal" data-from="${A}" tabindex="0" aria-label="Calendario dei campi"><div class="grid" style="grid-template-columns:52px repeat(${cs.length},minmax(116px,1fr));min-width:${52 + 116 * cs.length}px"><div class="ch corner">${U.filter === 'tutti' ? '' : '<button id="all-courts" data-a="filter" data-v="tutti" aria-label="Mostra tutti i campi" title="Mostra tutti i campi">×</button>'}</div>`;
   h += cs.map(c => { const k = filterOf(c), t = `Mostra solo i campi di ${SPORTS[k].n.toLowerCase()}`; return `<div class="ch"><button id="ch-${c.id}" data-a="filter" data-v="${k}" ${on(U.filter === k)} aria-label="${cn(c.id)}: ${t.toLowerCase()}" title="${t}">${pic(c.sp)}<span>${cn(c.id)}${c.sp[1] ? `<small>${cap(sportNames(c.sp).join(', ').replace(' a 5', '').toLowerCase())}</small>` : ''}</span></button></div>`; }).join('');
@@ -171,7 +173,8 @@ function vCal() {
   const now = R.clock(), q = U.find.trim().toLowerCase();
   for (const c of cs) {
     h += `<div class="col" data-col="${c.id}" style="height:${H}px">`;
-    if (!shut && !c.off) for (let t = open; t < shutAt; t += R.SLOT) if (!bs.some(b => b.court === c.id && b.start <= t && b.start + b.dur > t))
+    for (const [a, z] of offs) h += `<div class="shut" style="top:${px(a - A)}px;height:${px(z - a)}px">Chiuso</div>`;
+    if (!c.off) for (let t = open; t < shutAt; t += R.SLOT) if (!offs.some(([a, z]) => a <= t && t < z) && !bs.some(b => b.court === c.id && b.start <= t && b.start + b.dur > t))
       h += `<button class="slot" style="top:${px(t - A)}px;height:${px(R.SLOT)}px" data-a="slot" data-c="${c.id}" data-t="${t}" aria-label="Prenota ${cn(c.id)} alle ${hm(t)}">+ ${hm(t)}</button>`;
     for (const b of bs.filter(b => b.court === c.id)) {
       const d = due(b), r = refund(b), coach = coachName(b.coach), n = b.pl.length, les = b.type === 'lezione', names = b.pl.map(p => p.n).filter(Boolean), alone = coach && !names.length, sub = !d && !r && R.freeSeats(b) ? 'Allievi da inserire' : n ? (b.st === 'assente' ? 'Non presentati' : d ? 'Da pagare ' + eur(d) : r ? 'Da rendere ' + eur(r) : b.type === 'lezione' ? 'Lezione pagata' : 'Pagato') : b.type === 'lezione' ? (b.paid ? 'Lezione pagata' : 'Lezione da pagare') : TYPES[b.type];
@@ -185,13 +188,13 @@ function vCal() {
 }
 function vSum() {
   const ds = Array.from({ length: U.range }, (_, i) => add(U.date, i)), bs = S.b.filter(b => ds.includes(b.date)), C = S.cfg;
-  const openDays = ds.filter(d => !C.closed.includes(d)), g = bs.filter(b => b.pl.length); // prenotazioni e lezioni
+  const g = bs.filter(b => b.pl.length); // prenotazioni e lezioni
   const sum = f => g.reduce((s, b) => s + f(b), 0), tot = sum(b => b.st === 'annullata' ? 0 : b.price), left = sum(due), back = sum(refund), sold = sum(b => b.pl.reduce((s, p) => s + R.artSum(p), 0)) + ds.reduce((s, d) => s + (S.shop[d] || 0), 0);
   const used = ds.reduce((s, d) => s + (S.used[d] || 0), 0), cashOf = k => ds.reduce((s, d) => s + (S.cash[d]?.[k] || 0), 0), firms = Object.keys(CO.COMPANIES), cash = firms.reduce((s, k) => s + cashOf(k), 0);
   const cs = courts(c => bs.some(b => live(b) && b.court === c.id)), bands = [[0, 780], [780, 1080], [1080, 1440], [0, 1440]];
-  /** Minuti tra x e y dentro la fascia e dentro l'orario di apertura di quel giorno. */
-  const inside = (d, [a, z], x = 0, y = 1440) => { const h = R.hours(C, d); return Math.max(0, Math.min(z, h.close, y) - Math.max(a, h.open, x)); };
-  const occ = (c, k) => { const av = openDays.reduce((s, d) => s + inside(d, k), 0) * (c ? 1 : cs.length); if (!av) return null; return Math.round(100 * bs.filter(b => live(b) && !['manutenzione', 'chiusura'].includes(b.type) && (!c || b.court === c) && !C.closed.includes(b.date)).reduce((s, b) => s + inside(b.date, k, b.start, b.start + b.dur), 0) / av); };
+  /** Minuti tra x e y dentro la fascia e dentro l'orario di apertura di quel giorno, tolte le chiusure. */
+  const inside = (d, [a, z], x = 0, y = 1440) => R.openSpans(C, d).reduce((s, [o, c]) => s + Math.max(0, Math.min(z, c, y) - Math.max(a, o, x)), 0);
+  const occ = (c, k) => { const av = ds.reduce((s, d) => s + inside(d, k), 0) * (c ? 1 : cs.length); if (!av) return null; return Math.round(100 * bs.filter(b => live(b) && !R.NO_PLAY.includes(b.type) && (!c || b.court === c)).reduce((s, b) => s + inside(b.date, k, b.start, b.start + b.dur), 0) / av); };
   const all = occ(null, bands[3]), row = b => `<button class="due" data-a="open" data-id="${b.id}"><span>${esc(b.name)}<br><span class="mut small">${fmt(b.date, { weekday: 'short', day: 'numeric', month: 'short' })}, ${hm(b.start)}, ${cn(b.court)}${({ tardiva: ', disdetta tardiva', assente: ', non presentati', annullata: ', annullata' })[b.st] || ''}</span></span><b>${eur(due(b) || refund(b))}</b></button>`;
   const dl = g.filter(due).sort((a, b) => (b.st !== 'ok') - (a.st !== 'ok') || a.date.localeCompare(b.date) || a.start - b.start), rl = g.filter(refund);
   const cell = (c, b) => { const v = occ(c, b); return v === null ? '<td>-</td>' : `<td class="h" style="--p:${v}">${v}%</td>`; };
@@ -225,8 +228,20 @@ function vSet() {
   return `${C.checked ? '' : '<div class="note"><b>Orari, tariffe e disdetta sono valori di esempio.</b> Controllali prima di usare i prezzi con i clienti.<div class="row"><button data-a="checked">Ho controllato, sono giusti</button></div></div>'}<p class="mut">Ogni valore si salva appena esci dalla casella e vale per tutti. Il prezzo vale per la durata indicata; per durate più lunghe cresce in proporzione. I prezzi già prenotati restano uguali.</p>
  <h3 style="margin-top:22px">Orari di apertura</h3><div class="two hrs">${[['', 'Dal lunedì al venerdì'], ['w', 'Sabato e domenica']].map(([p, l]) => `<div role="group" aria-label="${l}"><h4>${l}</h4><div class="set">${t(p + 'open', 'Apertura')}${t(p + 'close', 'Chiusura')}</div></div>`).join('')}</div>
  <h3>Regole e fasce</h3><div class="set">${t('sera', 'Tariffa serale dalle')}${t('luci', 'Luci dalle')}${n('adv', 'Giorni di anticipo', C.adv, 1)}${n('free', 'Disdetta gratuita (ore)', C.free, 1)}</div>
- ${R.sportsOf(C).map(k => { const s = SPORTS[k], p = 'sp.' + k + '.', r = C.sp[k]; return `<div class="sh" style="--c:var(--${k})"><i></i><h3>${s.n}</h3></div><div class="set">${n(p + 'dur', 'Durata minima (minuti)', r.dur, 30)}<label>Il giocatore può allungare<select id="${id(p + 'ext')}" data-cfg="${p}ext">${opts([['true', 'Sì'], ['false', 'No']], r.ext)}</select></label>${s.dbl ? `${n(p + 'l', 'Luci €', r.l)}</div><h4>Singolo</h4><div class="set">${rates(p, r)}</div><h4>Doppio</h4><div class="set">${rates(p + 'd', r, 'd')}` : rates(p, r) + n(p + 'l', 'Luci €', r.l)}</div>`; }).join('')}
- <h3>Giorni di chiusura</h3><div class="row" style="margin:10px 0 26px">${C.closed.map(k => `<button data-a="cfg" data-k="close-del" data-v="${k}" aria-label="Togli la chiusura di ${longD(k)}">${fmt(k, { day: 'numeric', month: 'long', year: 'numeric' })} ×</button>`).join('')}<input type="date" id="newclose" style="width:auto" aria-label="Nuovo giorno di chiusura"><button data-a="close-add">Aggiungi</button></div>`;
+ ${R.sportsOf(C).map(k => { const s = SPORTS[k], p = 'sp.' + k + '.', r = C.sp[k]; return `<div class="sh" style="--c:var(--${k})"><i></i><h3>${s.n}</h3></div><div class="set">${n(p + 'dur', 'Durata minima (minuti)', r.dur, 30)}<label>Il giocatore può allungare<select id="${id(p + 'ext')}" data-cfg="${p}ext">${opts([['true', 'Sì'], ['false', 'No']], r.ext)}</select></label>${s.dbl ? `${n(p + 'l', 'Luci €', r.l)}</div><h4>Singolo</h4><div class="set">${rates(p, r)}</div><h4>Doppio</h4><div class="set">${rates(p + 'd', r, 'd')}` : rates(p, r) + n(p + 'l', 'Luci €', r.l)}</div>`; }).join('')}`;
+}
+/** I giorni di una chiusura: uno solo, oppure dal primo all'ultimo. */
+const shutDays = c => { const o = { day: 'numeric', month: 'long', year: 'numeric' }, same = n => c.from.slice(0, n) === c.to.slice(0, n); return c.from === c.to ? fmt(c.from, { weekday: 'long', ...o }) : `dal ${fmt(c.from, same(7) ? { day: 'numeric' } : same(4) ? { day: 'numeric', month: 'long' } : o)} al ${fmt(c.to, o)}`; };
+/** Prenotazioni che cadono in una chiusura. Con go ognuna porta al suo giorno nel calendario. */
+const hitList = (bs, go) => `<ul class="dates" tabindex="0" aria-label="Prenotazioni">${bs.map(b => `<li><b>${fmt(b.date, { weekday: 'short', day: 'numeric', month: 'short' })}</b><span>${hm(b.start)}-${hm(b.start + b.dur)}</span><span>${go ? `<button class="link" data-a="shut-go" data-v="${b.date}">${esc(b.name || TYPES[b.type])}</button>` : esc(b.name || TYPES[b.type])}<small>${cn(b.court)}</small></span></li>`).join('')}</ul>`;
+/** Chiusure straordinarie di tutto il circolo. */
+function vShuts() {
+  const old = S.cfg.closed.filter(c => c.to < today()), next = S.cfg.closed.filter(c => c.to >= today());
+  const when = c => c.start == null ? 'Tutto il giorno' : `Dalle ${hm(c.start)} alle ${hm(c.end)}`;
+  return `<div class="bar"><h2>Chiusure</h2><button class="main" data-a="shut-new">Nuova chiusura</button></div><p class="mut">Vale per tutti i campi: in quei giorni, o in quelle ore, non prenotano né i giocatori né la segreteria. Per chiudere un solo campo usa Prenotazioni continuative, categoria Chiusura.</p>
+ ${next.length ? `<div class="users shuts"><table><thead><tr><th>Giorni</th><th>Ore</th><th>Prenotazioni da spostare</th></tr></thead><tbody>${next.map(c => { const n = S.hits.filter(b => b.shut === c.id).length; return `<tr><td><button class="link" data-a="shut-edit" data-id="${c.id}" aria-label="Modifica la chiusura ${shutDays(c)}">${cap(shutDays(c))}</button></td><td>${when(c)}</td><td>${n ? `<button data-a="shut-hits" data-id="${c.id}">${n === 1 ? 'Vedi 1 prenotazione' : `Vedi ${n} prenotazioni`}</button>` : '<span class="mut">Nessuna</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
+    : '<div class="closed" style="margin-top:12px"><h3>Nessuna chiusura in programma</h3><p class="mut">Con “Nuova chiusura” chiudi il circolo per uno o più giorni, oppure solo per alcune ore.</p></div>'}
+ ${old.length ? `<details><summary>Chiusure passate (${old.length})</summary><ul class="log">${old.reverse().map(c => `<li>${cap(shutDays(c))}, ${when(c).toLowerCase()}</li>`).join('')}</ul></details>` : ''}`;
 }
 const listDays = ds => DAYS.filter(([d]) => ds.includes(d)).map(([, l]) => l);
 /** I giorni di una regola, abbreviati quando sono la settimana intera o una delle sue due parti. */
@@ -802,10 +817,10 @@ function moved() { hide(); draw(); scrollTo(0, 0); $('#top')?.focus({ preventScr
 /** Ore libere con i campi (cs). Senza una durata vale la più breve che si può prenotare a quell'ora. */
 function freeAt(sport, date, want) {
   const C = S.cfg, { open, close: shutAt } = R.hours(C, date), o = [];
-  if (C.closed.includes(date)) return o;
   for (let t = open; t < shutAt; t += R.SLOT) {
     const dur = want ?? R.playerDurations(C, sport, date, t)[0];
     if (!dur || t + dur > shutAt || R.instant(date, t) <= Date.now()) continue;
+    if (R.inShut(C, { date, start: t, dur })) continue;
     const cs = courts().filter(c => c.sp.includes(sport) && !clash(S.b, c.id, date, t, t + dur));
     if (cs.length) o.push({ t, dur, cs });
   }
@@ -840,7 +855,7 @@ function vPlay() {
   const parts = [['Mattina', 0, 780], ['Pomeriggio', 780, 1080], ['Sera', 1080, 1440]].map(([l, a, z]) => [l, fr.filter(f => f.t >= a && f.t < z)]).filter(x => x[1].length);
   const mine = S.b.filter(b => b.mine && live(b) && R.instant(b.date, b.start + b.dur) > Date.now()), owed = S.b.filter(b => b.mine && b.st === 'tardiva' && due(b));
   return `<div class="play"><section><h2 id="top" tabindex="-1">Prenota un campo</h2><button class="link toside" data-a="toside">Vai a tariffe${S.purse == null ? '' : ', credito'} e prenotazioni</button><div class="sports" role="group" aria-label="Sport">${kinds.map(k => { const s = SPORTS[k], q = courts().filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>
- <h3>${longD(U.pday)}</h3><div class="days" role="group" aria-label="Giorno">${ds.map(k => `<button data-a="pday" data-v="${k}" ${on(k === U.pday)} ${C.closed.includes(k) ? 'disabled' : ''} aria-label="${longD(k)}${C.closed.includes(k) ? ', chiuso' : ''}">${k === today() ? 'Oggi' : fmt(k, { weekday: 'short' })}<b>${day(k).getUTCDate()}</b>${C.closed.includes(k) ? 'chiuso' : fmt(k, { month: 'short' })}</button>`).join('')}</div>
+ <h3>${longD(U.pday)}</h3><div class="days" role="group" aria-label="Giorno">${ds.map(k => `<button data-a="pday" data-v="${k}" ${on(k === U.pday)} ${R.isClosed(C, k) ? 'disabled' : ''} aria-label="${longD(k)}${R.isClosed(C, k) ? ', chiuso' : ''}">${k === today() ? 'Oggi' : fmt(k, { weekday: 'short' })}<b>${day(k).getUTCDate()}</b>${R.isClosed(C, k) ? 'chiuso' : fmt(k, { month: 'short' })}</button>`).join('')}</div>${R.shutOn(C, U.pday).length && !R.isClosed(C, U.pday) ? `<p class="note">Quel giorno il circolo è chiuso ${R.shutText(C, U.pday)}.</p>` : ''}
  ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${from(f)}<br>${fixed.some(([a]) => a === f.t) ? `<span>fino alle ${hm(f.t + f.dur)}</span><br>` : ''}<span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
  <aside id="side" tabindex="-1">${vPrices()}${S.purse == null ? '' : wallet({ credit: S.purse, surname: S.who || ME.name, name: '' }, '<button data-a="pmoves">Movimenti</button>')}<h3 style="margin:22px 0 8px">Le mie prenotazioni</h3>${mine.map(b => `<div class="mine"><b>${sn(b)}, ${cn(b.court)}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}, ${due(b) ? 'da pagare al circolo ' + eur(due(b)) : 'pagata'}<br>${b.st === 'ok' && R.instant(b.date, b.start) > Date.now() ? R.isLate(S.cfg, b) ? `<span class="mut small">Mancano meno di ${S.cfg.free} ore: non si può più disdire.</span>` : `<button data-a="pcancel" data-id="${b.id}" class="danger">Disdici</button>` : ''}</div>`).join('') || '<p class="mut">Nessuna prenotazione. Scegli un’ora libera per iniziare.</p>'}${owed.map(b => `<div class="mine"><b>Disdetta tardiva</b><br>${longD(b.date)}, ${hm(b.start)}<br>Resta da pagare ${eur(due(b))}</div>`).join('')}</aside></div>`;
 }
@@ -1099,6 +1114,17 @@ function vDlg() {
   <button id="n-more" data-a="slot-more" style="margin-bottom:14px">Aggiungi un turno</button>
   <p id="nerr" class="err" role="alert"></p><div class="row"><button class="main" data-a="slot-save">Salva</button>${close}${t.id ? `<button class="danger" data-a="slot-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div>`;
   }
+  if (D.k === 'shut') {
+    const t = D.t, times = (a, z, v) => opts(Array.from({ length: (z - a) / R.SLOT + 1 }, (_, i) => a + i * R.SLOT).concat(v < a || v > z ? v : []).map(m => [m, hm(m)]), v), lo = Math.min(C.open, C.wopen), hi = Math.max(C.close, C.wclose);
+    if (D.hits) return `<h2 id="dt">Ci sono già prenotazioni</h2><p style="margin:10px 0">In questa chiusura ${D.hits.length === 1 ? 'cade 1 prenotazione' : `cadono ${D.hits.length} prenotazioni`}. Se confermi ${D.hits.length === 1 ? 'resta' : 'restano'} in calendario: poi vanno spostate o annullate a mano.</p>${hitList(D.hits)}
+  <p id="oerr" class="err" role="alert"></p><div class="row"><button class="main" data-a="shut-save">Chiudi il circolo lo stesso</button><button data-a="shut-back">Indietro</button></div>`;
+    return `<h2 id="dt">${t.id ? 'Chiusura, ' + esc(D.title) : 'Nuova chiusura'}</h2>
+  <div class="f"><label>Primo giorno<input type="date" id="o-from" value="${t.from}"></label><label>Ultimo giorno<input type="date" id="o-to" min="${t.from}" value="${t.to}"></label></div>
+  <div class="chips kinds" role="group" aria-label="Durata della chiusura"><button id="o-all" data-a="shut-part" data-v="all" ${on(!D.part)}>Tutto il giorno</button><button id="o-part" data-a="shut-part" data-v="part" ${on(D.part)}>Solo alcune ore</button></div>
+  ${D.part ? `<div class="f"><label>Chiuso dalle<select id="o-start">${times(lo, hi - R.SLOT, t.start)}</select></label><label>Alle<select id="o-end">${times(lo + R.SLOT, hi, t.end)}</select></label></div>${t.to > t.from ? '<p class="mut small" style="margin-bottom:14px">Le stesse ore in ognuno di questi giorni.</p>' : ''}` : ''}
+  <p id="oerr" class="err" role="alert"></p><div class="row"><button class="main" data-a="shut-save">Salva</button>${close}${t.id ? `<button class="danger" data-a="shut-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div>`;
+  }
+  if (D.k === 'hits') return `<h2 id="dt">Da spostare o annullare</h2><p style="margin:10px 0">Chiusura: ${esc(D.title)}. Scegli una prenotazione per aprire il calendario di quel giorno.</p>${hitList(D.hits, true)}<div class="row">${close}</div>`;
   if (D.k === 'temp') return `<h2 id="dt">Password provvisoria</h2><p style="margin:10px 0">Per ${esc(D.user.name)}, nome utente <b>${esc(D.user.login)}</b>:</p><p class="tot temp">${esc(D.temp)}</p><p class="mut" style="margin-bottom:14px">Comunicala adesso: non si potrà rivedere. Al primo accesso ne sceglierà una sua.</p><button class="main" data-a="x">Fatto</button>`;
   if (D.k === 'me') {
     const p = D.me, x = (k, l, o, c = '') => `<label${c && ` class="${c}"`}>${l}<input name="${k}" id="me-${k}" value="${esc(p[k])}" ${o} required></label>`;
@@ -1561,7 +1587,6 @@ const ACT = {
   'logo-del': e => saveLogo(e.v), 'photo-del': () => savePhoto(),
   async cfg(e) { await saveCfg(e.k, e.v); },
   checked: () => saveCfg('checked', true),
-  async 'close-add'() { const v = $('#newclose').value; if (!v) return; const n = await saveCfg('close-add', v); toast(n ? `Chiusura aggiunta: ${n === 1 ? 'c’è 1 prenotazione' : `ci sono ${n} prenotazioni`} da spostare` : 'Chiusura aggiunta'); },
 
   'user-new'() { D = { k: 'user', list: [], sel: -1, f: { name: '' }, u: { name: '', login: '', phone: '', role: 'giocatore', person: null, active: true } }; show(); },
   user(e) { const u = S.users.find(u => u.id === +e.id); D = { k: 'user', list: [], sel: -1, title: u.name, f: { name: u.who ?? '' }, u: { ...u } }; show(); },
@@ -1678,6 +1703,23 @@ const ACT = {
   'court-sport'(e) { const t = D.t; t.sp = Object.keys(SPORTS).filter(k => (k === e.v) !== t.sp.includes(k)); show(); },
   async 'court-save'() { await courtDo('court', D.t, D.t.id ? 'Campo salvato' : 'Campo aggiunto'); },
   async 'court-del'() { if (!D.sure) { D.sure = true; show(); return; } await courtDo('court-del', D.t.id, 'Campo tolto'); },
+  'shut-new'() { const d = today(), { open, close: z } = R.hours(S.cfg, d); D = { k: 'shut', part: false, t: { from: d, to: d, start: Math.max(open, z - 240), end: z } }; show(); },
+  'shut-edit'(e) { const c = S.cfg.closed.find(c => c.id === +e.id), { open, close: z } = R.hours(S.cfg, c.from); D = { k: 'shut', title: shutDays(c), part: c.start != null, t: { start: Math.max(open, z - 240), end: z, ...c } }; show(); },
+  'shut-part'(e) { D.part = e.v === 'part'; show(); },
+  'shut-back'() { D.hits = null; show(); },
+  /** Prima di salvare si vedono le prenotazioni che cadono nella chiusura; con quelle già viste si salva. */
+  async 'shut-save'() {
+    const d = D, { id, from, to, start, end } = d.t, v = { id, from, to, ...(d.part ? { start, end } : {}) };
+    try {
+      if (!d.hits) { const { hits } = await post('/api/closures/check', v); if (D !== d) return; if (hits.length) { d.hits = hits; show(); return; } }
+      await saveCfg('shut', v);
+    } catch (e) { if (D === d) { d.hits = null; show(); $('#oerr').textContent = e.message; return; } throw e; }
+    if (D === d) hide();
+    await refresh();
+  },
+  async 'shut-del'() { if (!D.sure) { D.sure = true; show(); return; } await saveCfg('shut-del', D.t.id); hide(); await refresh(); toast('Chiusura eliminata'); },
+  'shut-hits'(e) { const c = S.cfg.closed.find(c => c.id === +e.id); D = { k: 'hits', title: shutDays(c), hits: S.hits.filter(b => b.shut === c.id) }; show(); },
+  async 'shut-go'(e) { hide(); U.tab = 'cal'; U.filter = 'tutti'; await goto(e.v); },
   async 'court-back'(e) { await saveCfg('court-back', e.id); toast('Campo rimesso in uso'); },
   'slot-new'() { const a = 1110, [sport] = R.sportsOf(S.cfg); D = { k: 'slot', t: { sport, days: DAYS.map(([d]) => d), turns: [[a, a + S.cfg.sp[sport].dur]] } }; show(); },
   'slot-edit'(e) { const r = S.cfg.slots.find(r => r.id === +e.id); D = { k: 'slot', title: SPORTS[r.sport].n.toLowerCase(), t: structuredClone(r) }; show(); },
@@ -1745,7 +1787,7 @@ async function courtDo(key, value, done) {
   try { await saveCfg(key, value); } catch (e) { if (D !== d) throw e; d.sure = false; show(); $('#cerr').textContent = e.message; return; }
   hide(); toast(done);
 }
-async function saveCfg(key, value) { const r = await post('/api/config', { key, value }); S.cfg = r.cfg; if (!/^(sp|les|courts|about)\.|^(open|close|sera|luci|adv|free|name|addr|city)$/.test(key)) draw(); $('#club span').textContent = S.cfg.name; toast('Salvato'); return r.n; }
+async function saveCfg(key, value) { const r = await post('/api/config', { key, value }); S.cfg = r.cfg; if (!/^(sp|les|courts|about)\.|^(open|close|sera|luci|adv|free|name|addr|city)$/.test(key)) draw(); $('#club span').textContent = S.cfg.name; toast('Salvato'); }
 
 /** Esegue un'azione alla volta, così un doppio clic non prenota due volte, e mostra gli errori. */
 let busy = false, clicked = false, line = Promise.resolve();
@@ -1778,7 +1820,7 @@ function dragMove(){
  const col=cols.reduce((m,x)=>away(x)<away(m)?x:m), c=court(col.dataset.col), from=+$('#cal').dataset.from;
  let t=Math.round((from+(G.y-col.getBoundingClientRect().top)*60/56-G.grab)/30)*30;t=Math.max(H.open,Math.min(H.close-b.dur,t));
  const free=!R.isPlay(b.type), x=clash(S.b,c.id,b.date,t,t+b.dur,b.id);
- const why=c.off&&c.id!==b.court?'Campo tolto':!free&&!c.sp.includes(b.sport)?'Campo non adatto: '+SPORTS[b.sport].n:C.closed.includes(b.date)?'Circolo chiuso':t<H.open?'Fuori orario':x?'Occupato: '+x.name:'';
+ const why=c.off&&c.id!==b.court?'Campo tolto':!free&&!c.sp.includes(b.sport)?'Campo non adatto: '+SPORTS[b.sport].n:R.inShut(C,{date:b.date,start:t,dur:b.dur})?'Circolo chiuso':t<H.open?'Fuori orario':x?'Occupato: '+x.name:'';
  G.to={court:c.id,start:t,why};G.gh.classList.toggle('no',!!why);G.gh.style.top=(t-from)*56/60+1+'px';
  G.gh.textContent=hm(t)+'-'+hm(t+b.dur)+' '+(why||b.name);if(G.gh.parentNode!==col)col.append(G.gh)}
 function dragScroll(){if(!G?.on)return;const k=$('#cal'), q=k.getBoundingClientRect(), v=(p,a,z)=>p<a+36?-9:p>z-36?9:0;
@@ -1810,7 +1852,7 @@ document.addEventListener('keydown', e => { const m = $('#who details[open]'); i
 document.addEventListener('click', e => {
   if (dragged) { dragged = false; return; }
   const b = e.target.closest('[data-a]');
-  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'adjust', 'article', 'coach', 'enrol', 'activity', 'course', 'pupil'].includes(D?.k)) hide();
+  if (b) { const { a, ...d } = b.dataset; act(async () => ACT[a](d), true); } else if (e.target === dlg && !['form', 'series', 'quick', 'user', 'temp', 'person', 'sell', 'ctype', 'shop', 'till', 'topup', 'adjust', 'article', 'coach', 'enrol', 'activity', 'course', 'pupil', 'shut'].includes(D?.k)) hide();
 });
 dlg.addEventListener('close', () => { D = null; });
 // Esc nell'inserimento veloce e nella vendita torna alla prenotazione, senza perderla.
@@ -1907,6 +1949,10 @@ document.addEventListener('change', e => {
   else if (id === 'h-start' || id === 'h-end') { D.t[id.slice(2)] = t.value; tidyCourse(); syncCourse(); }
   else if (D?.k === 'course' && t.type === 'date') { const { l, k, n, j } = t.dataset, x = D.t.lengths[l]; if (n) x.due[n][j] = t.value; else { x[k] = t.value; tidyDue(x); syncCourse(); } }
   else if (id === 'q-after') D.t.after = t.value;
+  else if (id === 'o-from') { const x = D.t; if (!t.value) return; if (x.to === x.from || x.to < t.value) x.to = t.value; x.from = t.value; show(); }
+  else if (id === 'o-to') { D.t.to = t.value; show(); }
+  else if (id === 'o-start') { const x = D.t; x.start = +t.value; if (x.end <= x.start) x.end = x.start + R.SLOT; show(); }
+  else if (id === 'o-end') { D.t.end = +t.value; $('#oerr').textContent = ''; }
   else if (id === 'n-sport') { // in una regola nuova il primo turno prende la durata dello sport
     const r = D.t; r.sport = t.value; if (!r.id && r.turns.length === 1) r.turns[0][1] = Math.min(1440, r.turns[0][0] + S.cfg.sp[r.sport].dur); show(); }
   else if (t.dataset.turn) { // cambiando l'inizio la durata resta quella

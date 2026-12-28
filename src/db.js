@@ -429,6 +429,10 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS profile jsonb, ADD COLUMN IF NOT EXIS
 `, `
 -- Il conto crediti è solo per i soci: lo sconto non si può più dare anche ai frequentatori. Il credito già caricato resta di chi ce l'ha.
 UPDATE config SET data = data #- '{credit,who}';
+`, `
+-- Le chiusure erano solo giorni interi: ora hanno primo e ultimo giorno e, se non durano tutto il giorno, le ore.
+UPDATE config SET data = jsonb_set(data, '{closed}', (SELECT coalesce(jsonb_agg(CASE jsonb_typeof(x) WHEN 'string' THEN jsonb_build_object('id', n, 'from', x, 'to', x) ELSE x END ORDER BY n), '[]')
+  FROM jsonb_array_elements(data->'closed') WITH ORDINALITY AS t (x, n)));
 `];
 
 export function connect(url) {
