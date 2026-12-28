@@ -141,7 +141,7 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
 export async function firstUser(pool, login = 'gestore', pass) {
   if ((await pool.query('SELECT 1 FROM users LIMIT 1')).rows.length) return;
   if (!pass || pass.length < 10) { console.warn('Nessun utente: imposta ADMIN_PASSWORD (almeno 10 caratteri) e riavvia per creare il primo accesso.'); return; }
-  await pool.query(`INSERT INTO users (login, name, role, super, pass) VALUES ($1, 'Gestore', 'gestore', true, $2) ON CONFLICT DO NOTHING`, [login.toLowerCase(), await A.hash(pass)]);
+  await pool.query(`INSERT INTO users (login, name, role, pass) VALUES ($1, 'Gestore', 'gestore', $2) ON CONFLICT DO NOTHING`, [login.toLowerCase(), await A.hash(pass)]);
   console.log(`Creato il primo accesso: ${login.toLowerCase()}`);
 }
 

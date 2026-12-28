@@ -417,9 +417,8 @@ UPDATE config SET data = jsonb_set(data, '{courts}', (
     (5, 'p1', 'Padel 1', '["padel"]'), (6, 'p2', 'Padel 2', '["padel"]'), (7, 'p3', 'Padel 3', '["padel"]'), (8, 's1', 'Squash', '["squash"]')) c(i, id, n, sp)))
   WHERE jsonb_typeof(data->'courts') = 'object';
 `, `
--- Chi gestisce TheClub: è un gestore che in più decide i campi del circolo. Il primo accesso, creato dalle variabili dell'hosting, è il suo; dalle pagine non si assegna.
+-- Chi gestisce TheClub: è un gestore che in più decide i campi del circolo. Per ora non lo è nessun accesso, e dalle pagine non si assegna: arriverà con la pagina di TheClub.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS super boolean NOT NULL DEFAULT false CHECK (NOT super OR role = 'gestore');
-UPDATE users SET super = true WHERE id = (SELECT min(id) FROM users WHERE role = 'gestore');
 `];
 
 export function connect(url) {

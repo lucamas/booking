@@ -55,6 +55,9 @@ before(async () => {
   server = createApp(pool, { mail }).listen(0); await new Promise(r => server.once('listening', r));
   base = 'http://127.0.0.1:' + server.address().port;
   boss = await enter('capo', 'provvisoria-1', 'password-del-capo');
+  // Il primo accesso è un gestore come gli altri: i campi non li decide.
+  const capo = (await boss('/api/users')).users.find(u => u.login === 'capo'); assert.equal(capo.role, 'gestore'); assert.equal(capo.super, false);
+  assert.equal((await boss('/api/config', { key: 'court', value: { n: 'Extra', sp: ['padel'], after: '' } })).status, 403);
   const mk = async (login, role, person = null) => { const r = await boss('/api/users', { login, name: login, role, person }); assert.equal(r.status, 200); return enter(login, r.temp, 'password-' + login); };
   desk = await mk('segreteria', 'segreteria'); marco = await mk('marco', 'giocatore');
   // Anna è socia: il suo accesso è collegato a una scheda con la tessera.
@@ -453,6 +456,7 @@ test('campi: chi gestisce TheClub li aggiunge, li sposta, ne cambia gli sport e 
   const set = (key, value, who = boss) => who('/api/config', { key, value }), ids = r => r.cfg.courts.map(c => c.id).join(), d = R.add(D, 80), base = 't1,t2,m1,m2,p1,p2,p3,s1';
   const book = o => desk('/api/bookings', form({ date: d, start: 600, ...o }));
   assert.equal((await set('court', { n: 'Padel 4', sp: ['padel'], after: 'p3' }, desk)).status, 403);
+  await pool.query("UPDATE users SET super = true WHERE login = 'capo'"); // dalle pagine non si può
   for (const v of [null, {}, { n: ' ', sp: ['padel'] }, { n: 'X', sp: [] }, { n: 'X', sp: ['golf'] }, { n: 'padel 3', sp: ['padel'] }, { n: 'X', sp: ['padel'], after: 'zz' }, { id: 'zz', n: 'X', sp: ['padel'] }]) assert.equal((await set('court', v)).status, 400, JSON.stringify(v));
   assert.match((await set('courts.p1', 'PADEL 3')).error, /già un campo/);
 
@@ -508,7 +512,8 @@ test('i campi li decide solo chi gestisce TheClub, e nessun gestore può prender
 test('i campi scritti con la configurazione di prima restano gli stessi, con il loro nome', async () => {
   const now = (await pool.query('SELECT data FROM config')).rows[0].data, v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
   await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 1]);
-  await migrate(pool);
+  await pool.query('UPDATE users SET super = false'); await migrate(pool);
+  assert.equal((await pool.query('SELECT 1 FROM users WHERE super')).rows.length, 0, 'l’aggiornamento non dà a nessuno i poteri di TheClub');
   const got = (await pool.query('SELECT data FROM config')).rows[0].data; await pool.query('UPDATE config SET data = $1', [now]);
   assert.deepEqual(got, { ...now, courts: R.defaultConfig().courts.map(c => ({ ...c, n: { t1: 'Centrale', p2: 'Blu' }[c.id] ?? c.n })) });
 });
