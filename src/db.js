@@ -426,6 +426,9 @@ CREATE TABLE IF NOT EXISTS club_photo (id int PRIMARY KEY CHECK (id = 1), jpg by
 -- Chi si registra ha i suoi dati solo in TheClub (profile), finché non prenota: allora passano nella scheda del circolo e profile si svuota.
 -- asked: ha provato a prenotare, accettando di condividere i dati, ma la segreteria deve prima collegare la sua scheda.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile jsonb, ADD COLUMN IF NOT EXISTS asked boolean NOT NULL DEFAULT false;
+`, `
+-- Il conto crediti è solo per i soci: lo sconto non si può più dare anche ai frequentatori. Il credito già caricato resta di chi ce l'ha.
+UPDATE config SET data = data #- '{credit,who}';
 `];
 
 export function connect(url) {
