@@ -350,16 +350,19 @@ test('giocatore: vede solo orari occupati, paga la sua tariffa, rispetta i limit
   assert.equal((await anna('/api/play', { ...f, start: 720, dur: 90 })).status, 400, 'squash non allungabile');
   assert.equal((await anna('/api/play', { ...f, date: R.add(R.today(), 15) })).status, 400);
   assert.equal((await anna('/api/play', { ...f, date: R.add(R.today(), -1) })).status, 400);
-  assert.equal((await marco(`/api/play/${r.b.id}/cancel`, {})).late, false);
+  assert.equal((await marco(`/api/play/${r.b.id}/cancel`, {})).status, 200);
 });
 
-test('disdetta tardiva: libera il campo ma la quota resta dovuta', async () => {
+test('disdetta: passato il termine il giocatore non può più, il circolo sì; quelle tardive di prima restano dovute', async () => {
   await boss('/api/config', { key: 'free', value: 720 });
   const f = { court: 's1', sport: 'squash', date: D, start: 900, dur: 60, np: 2 }, r = await anna('/api/play', f);
-  assert.equal((await anna(`/api/play/${r.b.id}/cancel`, { late: false })).status, 409);
-  assert.equal((await anna(`/api/play/${r.b.id}/cancel`, { late: true })).late, true);
-  assert.equal((await marco('/api/play', f)).status, 200);
-  assert.equal(R.due((await state()).b.find(b => b.id === r.b.id)), 1000);
+  for (const q of [{}, { late: true }]) assert.equal((await anna(`/api/play/${r.b.id}/cancel`, q)).status, 409);
+  assert.equal((await state()).b.find(b => b.id === r.b.id).st, 'ok');
+  assert.equal((await desk(`/api/bookings/${r.b.id}/cancel`, { rev: r.b.rev })).status, 200);
+  const o = await marco('/api/play', f); assert.equal(o.status, 200);
+  await pool.query("UPDATE bookings SET st = 'tardiva' WHERE id = $1", [o.b.id]);
+  assert.equal((await anna('/api/play', f)).status, 200); // il campo è libero
+  assert.equal(R.due((await state()).b.find(b => b.id === o.b.id)), 1400);
   await boss('/api/config', { key: 'free', value: 24 });
 });
 

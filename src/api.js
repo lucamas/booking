@@ -1573,16 +1573,15 @@ export const routes = {
     if (e.asked) await pool.query('UPDATE users SET asked = true WHERE id = $1', [me.id]);
     throw e;
   })],
-  'POST /api/play/:id/cancel': [['giocatore'], async ({ pool, me, q, id }) => tx(pool, async c => {
+  'POST /api/play/:id/cancel': [['giocatore'], async ({ pool, me, id }) => tx(pool, async c => {
     const cfg = await config(c), b = await lockBooking(c, +id);
     if (b.by !== me.id) throw new Fail(404, 'Prenotazione non trovata.');
     if (b.st !== 'ok') throw new Fail(409, 'Questa prenotazione è già stata disdetta.');
     if (R.instant(b.date, b.start) <= Date.now()) throw new Fail(409, 'L’ora è già iniziata: chiama la segreteria.');
-    const late = R.isLate(cfg, b);
-    // Chi ha visto "gratuita" non deve trovarsi addebitata la quota perché il termine è scaduto nel frattempo.
-    if (late && q.late !== true) throw new Fail(409, `Mancano ormai meno di ${cfg.free} ore: la quota resterebbe da pagare. Riprova se vuoi disdire comunque.`);
-    await change(c, randomUUID(), me, late ? 'disdetta tardiva' : 'disdetta', b, { st: late ? 'tardiva' : 'annullata' });
-    return { late };
+    // Passato il termine può annullare solo il circolo. Lo stato "tardiva" resta per le disdette fatte quando era ancora possibile.
+    if (R.isLate(cfg, b)) throw new Fail(409, `Mancano meno di ${cfg.free} ore: la prenotazione non si può più disdire.`);
+    await change(c, randomUUID(), me, 'disdetta', b, { st: 'annullata' });
+    return {};
   })],
 
   'POST /api/password': [ALL, async ({ pool, me, q, token }) => {
