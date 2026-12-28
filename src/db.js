@@ -419,6 +419,9 @@ UPDATE config SET data = jsonb_set(data, '{courts}', (
 `, `
 -- Chi gestisce TheClub: è un gestore che in più decide i campi del circolo. Per ora non lo è nessun accesso, e dalle pagine non si assegna: arriverà con la pagina di TheClub.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS super boolean NOT NULL DEFAULT false CHECK (NOT super OR role = 'gestore');
+`, `
+-- Foto del circolo, sempre JPEG: fa da sfondo nell'elenco dei circoli. La sua versione è in config (photo), così chi ha la pagina aperta la vede cambiare.
+CREATE TABLE IF NOT EXISTS club_photo (id int PRIMARY KEY CHECK (id = 1), jpg bytea NOT NULL);
 `];
 
 export function connect(url) {

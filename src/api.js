@@ -916,6 +916,25 @@ export const routes = {
     return { cfg: r.cfg, n };
   })],
 
+  // --- foto del circolo: la vede chiunque sia entrato, la cambia solo il gestore ---
+  'GET /api/photo': [[...STAFF, 'giocatore'], async ({ pool }) => {
+    const jpg = (await pool.query('SELECT jpg FROM club_photo')).rows[0]?.jpg;
+    if (!jpg) throw new Fail(404, 'Nessuna foto caricata.');
+    return { file: { type: 'image/jpeg', body: jpg } };
+  }],
+  // La pagina converte ogni immagine in JPEG prima di inviarla. Senza jpg la foto si toglie.
+  'POST /api/photo': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {
+    const jpg = q.jpg == null ? null : Buffer.from(String(q.jpg), 'base64');
+    if (jpg && !(jpg[0] === 0xff && jpg[1] === 0xd8 && jpg[2] === 0xff)) throw bad('Immagine non valida.');
+    if (jpg?.length > R.PHOTO_MAX) throw bad('Immagine troppo grande.');
+    const { photo: _, ...cfg } = await config(c, 'FOR UPDATE');
+    if (jpg) cfg.photo = createHash('sha256').update(jpg).digest('hex').slice(0, 16);
+    await c.query('DELETE FROM club_photo'); if (jpg) await c.query('INSERT INTO club_photo VALUES (1, $1)', [jpg]);
+    await c.query('UPDATE config SET data = $1 WHERE id = 1', [cfg]);
+    await logCompany(c, me, jpg ? 'foto del circolo caricata' : 'foto del circolo tolta', null, { photo: cfg.photo ?? null });
+    return { cfg };
+  })],
+
   // --- aziende ---
   'GET /api/companies': [['gestore'], async ({ pool }) => ({ companies: (await pool.query(`SELECT ${COMPANY} FROM companies ORDER BY id`)).rows })],
   'POST /api/companies': [['gestore'], async ({ pool, me, q }) => tx(pool, async c => {

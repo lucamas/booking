@@ -27,7 +27,7 @@ export const ROLES = { gestore: 'Gestore', segreteria: 'Segreteria', giocatore: 
 
 // Valori di partenza: durate decise da Luca, tutto il resto è di esempio finché il gestore non lo conferma.
 export const defaultConfig = () => ({
-  name: 'Circolo di prova', checked: false,
+  name: 'Circolo di prova', checked: false, // addr e city, via e città per i giocatori, mancano finché il gestore non le scrive
   open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
   courts: structuredClone(START_COURTS), // nell'ordine del calendario: [{ id, n: nome, sp: sport, off: true se tolto }]
   about: {}, // descrizione dei campi per i giocatori: { campo: { fondo, cop: 'si' o 'no', luci: 'si' = comprese nella tariffa, 'no' = a parte } }
@@ -110,6 +110,10 @@ export const catOn = (cards, date) => cards.some(m => m.s <= date && date <= m.e
 export const isDouble = (sport, np) => !!SPORTS[sport].dbl && np > 2;
 export const formatName = np => np > 2 ? 'Doppio' : 'Singolo';
 /** Descrizione di un campo: ciò che il gestore non ha indicato è ''. */
+/** Lunghezza massima di indirizzo e città del circolo. */
+export const PLACE = { addr: 100, city: 60 };
+/** Dimensione massima della foto del circolo. La pagina rimpicciolisce l'immagine finché ci sta. */
+export const PHOTO_MAX = 600_000;
 export const about = (cfg, id) => ({ fondo: '', cop: '', luci: '', ...cfg.about[id] });
 export const FLOORS = ['Terra rossa', 'Erba sintetica', 'Erba naturale', 'Cemento', 'Resina', 'Sintetico', 'Moquette', 'Parquet'];
 /** Costo della luce su un campo per lo sport: nulla dove è compresa nella tariffa. */
@@ -265,6 +269,10 @@ export function setConfig(cfg, key, value) {
   if (key === 'name') {
     if (!text(value)) return { error: 'Scrivi un nome, al massimo 40 caratteri.' };
     next.name = value.trim();
+  } else if (key === 'addr' || key === 'city') {
+    const v = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : null, max = PLACE[key];
+    if (v === null || v.length > max) return { error: `Scrivi ${key === 'addr' ? 'l’indirizzo' : 'la città'}, al massimo ${max} caratteri.` };
+    next[key] = v;
   } else if (a === 'courts' && court(cfg, b)) {
     const { n, error } = readCourtName(cfg, value, b);
     if (error) return { error };

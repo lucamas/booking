@@ -446,6 +446,12 @@ test('nomi di circolo e campi: li cambia solo il gestore e le prenotazioni resta
   assert.equal((await boss('/api/config', { key: 'courts.p2', value: '   ' })).status, 400);
   assert.equal((await boss('/api/config', { key: 'courts.p2', value: ' Centrale ' })).status, 200);
   assert.equal((await boss('/api/config', { key: 'name', value: 'Circolo Nuovo' })).status, 200);
+  // Indirizzo e città: facoltativi, si possono svuotare.
+  assert.equal((await desk('/api/config', { key: 'city', value: 'Bergamo' })).status, 403);
+  for (const [key, value] of [['addr', 'x'.repeat(101)], ['city', 'x'.repeat(61)], ['city', null]]) assert.equal((await boss('/api/config', { key, value })).status, 400);
+  await boss('/api/config', { key: 'addr', value: ' Via  Roma 1 ' }); await boss('/api/config', { key: 'city', value: 'Bergamo' });
+  const seen = (await anna('/api/play')).cfg; assert.deepEqual([seen.addr, seen.city], ['Via Roma 1', 'Bergamo']);
+  assert.equal((await boss('/api/config', { key: 'addr', value: '' })).cfg.addr, '');
   const s = await state();
   assert.equal(s.cfg.name, 'Circolo Nuovo'); assert.equal(s.cfg.courts.find(c => c.id === 'p2').n, 'Centrale');
   assert.equal(s.b.find(x => x.id === b.id).court, 'p2');
@@ -511,7 +517,7 @@ test('i campi li decide solo chi gestisce TheClub, e nessun gestore può prender
 
 test('i campi scritti con la configurazione di prima restano gli stessi, con il loro nome', async () => {
   const now = (await pool.query('SELECT data FROM config')).rows[0].data, v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
-  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 1]);
+  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 2]);
   await pool.query('UPDATE users SET super = false'); await migrate(pool);
   assert.equal((await pool.query('SELECT 1 FROM users WHERE super')).rows.length, 0, 'l’aggiornamento non dà a nessuno i poteri di TheClub');
   const got = (await pool.query('SELECT data FROM config')).rows[0].data; await pool.query('UPDATE config SET data = $1', [now]);
@@ -525,6 +531,20 @@ test('se non è cambiato nulla il calendario non viene riletto, altrimenti sì',
   assert.equal((await desk('/api/bookings', form({ court: 'p1', start: 1200 }))).status, 200);
   assert.ok((await desk(p + '&v=' + a.v)).b.length > a.b.length);
   assert.ok((await anna('/api/play?v=' + g.v)).b);
+});
+
+test('foto del circolo: la carica solo il gestore, la vedono i giocatori', async () => {
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200000, 7)]), send = (b, who = boss) => who('/api/photo', { jpg: b?.toString('base64') });
+  const get = async who => { const r = await fetch(base + '/api/photo', { headers: who ? { cookie: who.cookie() } : {} }); return { status: r.status, type: r.headers.get('content-type'), body: Buffer.from(await r.arrayBuffer()) }; };
+  for (const c of [desk, anna]) assert.equal((await send(jpg, c)).status, 403);
+  assert.equal((await get(anna)).status, 404);
+  assert.equal((await send(Buffer.from('<svg/>'))).status, 400); assert.equal((await send(Buffer.concat([jpg, Buffer.alloc(R.PHOTO_MAX - jpg.length + 1)]))).status, 400);
+  const before = (await state()).cfg, old = await anna('/api/play'), { cfg } = await send(jpg);
+  assert.ok(cfg.photo); assert.deepEqual({ ...cfg, photo: undefined }, { ...before, photo: undefined }, 'il resto della configurazione non cambia');
+  assert.equal((await anna('/api/play?v=' + old.v)).cfg.photo, cfg.photo, 'chi ha già la pagina aperta riceve la foto nuova');
+  const r = await get(anna); assert.equal(r.type, 'image/jpeg'); assert.ok(jpg.equals(r.body)); assert.equal((await get()).status, 401);
+  assert.equal((await boss('/api/config', { key: 'photo', value: 'x' })).status, 400);
+  assert.equal((await send(null)).cfg.photo, undefined); assert.equal((await get(anna)).status, 404);
 });
 
 test('codice fiscale: calcolo, controllo e omocodia', () => {
