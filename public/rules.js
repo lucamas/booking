@@ -33,7 +33,7 @@ export const defaultConfig = () => ({
   about: {}, // descrizione dei campi per i giocatori: { campo: { fondo, cop: 'si' o 'no', luci: 'si' = comprese nella tariffa, 'no' = a parte } }
   slots: [], // turni fissi per i giocatori: [{ id, sport, days: giorni della settimana (0 = domenica), turns: [[inizio, fine]...] }]
   doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0, attivita: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
-  credit: { pct: 0, who: 'soci' }, // sconto sulle ricariche del conto: percentuale, e se spetta ai soli soci o a tutti
+  credit: { pct: 0 }, // sconto sulle ricariche del conto, in percentuale
   sp: {
     tennis: { dur: 60, ext: true, gs: 14, ge: 20, ss: 18, se: 24, dgs: 20, dge: 28, dss: 24, dse: 32, l: 4 }, // d... = doppio
     padel: { dur: 90, ext: false, gs: 32, ge: 40, ss: 40, se: 52, l: 4 },
@@ -158,10 +158,8 @@ export const refund = b => shares(b).reduce((s, q, i) => s + Math.max(0, b.pl[i]
 // ---------- conto crediti ----------
 /** Tagli proposti per la ricarica. */
 export const TOPUPS = [2000, 5000, 10000, 20000];
-/** Percentuale di sconto che spetta a una categoria. */
-export const creditPct = (cfg, cat) => cat === 'socio' || cfg.credit.who === 'tutti' ? cfg.credit.pct : 0;
 /** Sconto su una ricarica: credito in più rispetto a quanto pagato. La percentuale ha al massimo due decimali. */
-export const creditBonus = (cfg, cat, paid) => Math.round(paid * Math.round(creditPct(cfg, cat) * 100) / 10000);
+export const creditBonus = (cfg, paid) => Math.round(paid * Math.round(cfg.credit.pct * 100) / 10000);
 
 /** Chi paga il posto i: la persona assegnata, oppure chi ha prenotato se il posto è libero. */
 export const payer = (b, i) => i && b.pl[i].n ? { person: b.pl[i].p ?? null, cat: 'esterno' } : { person: b.person, cat: b.cat };
@@ -309,9 +307,6 @@ export function setConfig(cfg, key, value) {
   } else if (key === 'credit.pct') {
     if (!num(value) || value > 100) return { error: 'Lo sconto va da 0 a 100 per cento.' };
     next.credit.pct = Math.round(value * 100) / 100;
-  } else if (key === 'credit.who') {
-    if (!['soci', 'tutti'].includes(value)) return { error: 'Valore non valido.' };
-    next.credit.who = value;
   } else if (a === 'doc') {
     const d = next.doc, t = typeof value === 'string' ? value.trim() : '';
     if (key === 'doc.ip') { if (t && !isLanIp(t)) return { error: 'Scrivi l’indirizzo IP del registratore nella rete del circolo, per esempio 192.168.1.50.' }; d.ip = t; }

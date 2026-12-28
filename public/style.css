@@ -220,7 +220,7 @@ dialog h3+.chips{margin:8px 0 14px}.kinds{margin:14px 0 16px}.kinds button{flex:
 .wallet .go{background:var(--ball);border-color:var(--ball);color:#151a24}.wallet :focus-visible{outline-color:var(--ball)}.wallet.off{background:var(--grey)}
 .cuts small{display:block;font-size:14px;font-weight:600;color:light-dark(#2b7539,#8fdc9f)}[aria-pressed=true]>small{color:var(--ball)!important}:is(.cuts,.how) [aria-pressed=true]>small{color:light-dark(var(--ball),#000)!important}
 .cuts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:16px 0 12px}.cuts button{font-size:20px;line-height:1.2;padding:8px 4px;min-height:60px}.cuts button[aria-pressed=true]{background:var(--key);border-color:var(--key);color:var(--onkey)}
-.other{margin-bottom:14px}.set.credit{grid-template-columns:repeat(auto-fit,minmax(200px,260px));margin-bottom:16px}
+#r-sell{margin-top:10px}.other{margin-bottom:14px}.set.credit{grid-template-columns:repeat(auto-fit,minmax(200px,260px));margin-bottom:16px}
 #r-who,#j-who,#s-who,#u-who{margin-top:4px}.kind{justify-content:space-between;margin-top:12px;min-height:44px}
 #rerr:not(:empty),#jerr:not(:empty),#perr:not(:empty),#serr:not(:empty),#terr:not(:empty){margin-bottom:14px}
 button.link{border:0;background:none;padding:0 4px;min-height:32px;color:var(--act);text-decoration:underline;font-size:inherit}
