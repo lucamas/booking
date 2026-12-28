@@ -353,10 +353,10 @@ function readSignup(q) {
   if (!LOGIN.test(login)) throw bad('Questo indirizzo email non si può usare come nome utente: scrivine un altro.');
   return { p, login, pass: password(q.password) };
 }
-/** L'accesso con questa email: null se non c'è. Chi non ha ancora prenotato si può registrare di nuovo, per esempio se ha dimenticato la password: la segreteria non lo vede e non può aiutarlo. */
+/** L'accesso con questa email: null se non c'è. Chi non ha ancora prenotato si può registrare di nuovo, per esempio se ha sbagliato i dati: la segreteria non lo vede e non può aiutarlo. */
 async function sameLogin(db, login) {
   const u = (await db.query(`SELECT id, ${HIDDEN} AS hidden FROM users WHERE login = $1`, [login])).rows[0];
-  if (u && !u.hidden) throw new Fail(409, 'C’è già un accesso con questa email. Se hai dimenticato la password chiedine una nuova alla segreteria.');
+  if (u && !u.hidden) throw new Fail(409, 'C’è già un accesso con questa email. Torna ad Accedi: se hai dimenticato la password puoi sceglierne una nuova.');
   return u;
 }
 /**
@@ -408,32 +408,40 @@ async function joinClub(c, me, share) {
   return row.id;
 }
 const CODE_MINUTES = 15, CODE_TRIES = 5;
-const codeHash = (login, code) => createHash('sha256').update(login + ' ' + code).digest('hex');
+/** what = a cosa serve il codice: quello di una registrazione non cambia una password, e viceversa. */
+const codeHash = (what, login, code) => createHash('sha256').update(what + ' ' + login + ' ' + code).digest('hex');
+/** Manda un codice nuovo all'indirizzo. Vale solo l'ultimo. */
+async function mailCode(pool, mail, what, { login, to, name }) {
+  const code = String(randomInt(1e6)).padStart(6, '0'), { name: club } = await config(pool);
+  await pool.query('DELETE FROM email_codes WHERE expires_at < now()');
+  await pool.query(`INSERT INTO email_codes (email, hash, expires_at) VALUES ($1, $2, now() + interval '${CODE_MINUTES} minutes')
+    ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, tries = 0, expires_at = excluded.expires_at`, [login, codeHash(what, login, code)]);
+  try {
+    await mail({ to, from: club, ...codeMail({ what, club, name, code, minutes: CODE_MINUTES }) });
+  } catch (e) {
+    console.error('Email non inviata:', e.message);
+    throw new Fail(502, 'Non siamo riusciti a inviare il codice. Controlla l’indirizzo email e riprova tra poco.');
+  }
+}
+async function checkCode(pool, what, login, code) {
+  // Il tentativo si conta prima del confronto, così le richieste in parallelo non aggirano il limite.
+  const sent = (await pool.query(`UPDATE email_codes SET tries = tries + 1 WHERE email = $1 AND expires_at > now() AND tries < ${CODE_TRIES} RETURNING hash`, [login])).rows[0];
+  if (!sent) throw new Fail(409, 'Il codice è scaduto o è stato sbagliato troppe volte: fattene inviare un altro.');
+  if (!timingSafeEqual(Buffer.from(sent.hash, 'hex'), Buffer.from(codeHash(what, login, String(code ?? '').replace(/\s/g, '')), 'hex'))) throw bad('Il codice non è corretto.');
+}
 /** Primo passo della registrazione: controlla i dati e manda un codice all'email. Dei dati non si conserva nulla. limit = controllo sugli invii allo stesso indirizzo. */
 export async function sendCode(pool, mail, q, limit) {
   if (!mail) throw new Fail(503, 'La registrazione online non è ancora attiva: chiedi l’accesso alla segreteria.');
   const { p, login } = readSignup(q);
   await sameLogin(pool, login);
   limit(login);
-  const code = String(randomInt(1e6)).padStart(6, '0'), { name } = await config(pool);
-  await pool.query('DELETE FROM email_codes WHERE expires_at < now()');
-  await pool.query(`INSERT INTO email_codes (email, hash, expires_at) VALUES ($1, $2, now() + interval '${CODE_MINUTES} minutes')
-    ON CONFLICT (email) DO UPDATE SET hash = excluded.hash, tries = 0, expires_at = excluded.expires_at`, [login, codeHash(login, code)]);
-  try {
-    await mail({ to: p.email, from: name, ...codeMail({ club: name, name: p.name, code, minutes: CODE_MINUTES }) });
-  } catch (e) {
-    console.error('Email non inviata:', e.message);
-    throw new Fail(502, 'Non siamo riusciti a inviare il codice. Controlla l’indirizzo email e riprova tra poco.');
-  }
+  await mailCode(pool, mail, 'registrazione', { login, to: p.email, name: p.name });
   return {};
 }
 /** Secondo passo: con il codice giusto nasce l'accesso, con i dati solo in TheClub. Se il circolo ha già la sua scheda si collega subito, per trovare tariffa e credito; i dati nuovi però aspettano la prima prenotazione. */
 export async function register(pool, q) {
   const { p, login, pass: plain } = readSignup(q);
-  // Il tentativo si conta prima del confronto, così le richieste in parallelo non aggirano il limite.
-  const sent = (await pool.query(`UPDATE email_codes SET tries = tries + 1 WHERE email = $1 AND expires_at > now() AND tries < ${CODE_TRIES} RETURNING hash`, [login])).rows[0];
-  if (!sent) throw new Fail(409, 'Il codice è scaduto o è stato sbagliato troppe volte: fattene inviare un altro.');
-  if (!timingSafeEqual(Buffer.from(sent.hash, 'hex'), Buffer.from(codeHash(login, String(q.code ?? '').replace(/\s/g, '')), 'hex'))) throw bad('Il codice non è corretto.');
+  await checkCode(pool, 'registrazione', login, q.code);
   const pass = await A.hash(plain);
   return tx(pool, async c => {
     // Una registrazione alla volta: due invii insieme non prendono la stessa scheda.
@@ -447,6 +455,34 @@ export async function register(pool, q) {
     if (!u) throw new Fail(409, 'C’è già un accesso con questa email.');
     await c.query('DELETE FROM email_codes WHERE email = $1', [login]);
     if (x) await logPerson(c, u, 'persona già in anagrafica, registrata da sola', x.id);
+    return { user: u, cookie: await A.openSession(c, u.id) };
+  });
+}
+/** L'email di chi ha dimenticato la password: vale per tutti i ruoli, se è anche il nome utente. */
+function readMail(q) {
+  const login = text(q.email, 80, 'Scrivi l’email.').toLowerCase();
+  if (!login.includes('@')) throw bad('Scrivi l’email. Se entri con un nome utente, una nuova password la può dare solo il circolo.');
+  return login;
+}
+/** Password dimenticata, primo passo: manda un codice. Se l'accesso non c'è la risposta è la stessa, per non rivelare chi è iscritto. */
+export async function forgot(pool, mail, q, limit) {
+  if (!mail) throw new Fail(503, 'Il recupero via email non è ancora attivo: chiedi una nuova password alla segreteria.');
+  const login = readMail(q);
+  limit(login);
+  const u = (await pool.query('SELECT name FROM users WHERE login = $1 AND active', [login])).rows[0];
+  if (u) await mailCode(pool, mail, 'password', { login, to: login, name: u.name });
+  return {};
+}
+/** Secondo passo: con il codice giusto vale la password nuova, e chi era entrato con quella vecchia deve rifarlo. */
+export async function recover(pool, q) {
+  const login = readMail(q), plain = password(q.password);
+  await checkCode(pool, 'password', login, q.code);
+  const pass = await A.hash(plain);
+  return tx(pool, async c => {
+    const u = (await c.query('UPDATE users SET pass = $2, must_change = false WHERE login = $1 AND active RETURNING *', [login, pass])).rows[0];
+    if (!u) throw new Fail(409, 'Questo accesso non è più attivo: chiedi alla segreteria.');
+    await c.query('DELETE FROM sessions WHERE user_id = $1', [u.id]);
+    await c.query('DELETE FROM email_codes WHERE email = $1', [login]);
     return { user: u, cookie: await A.openSession(c, u.id) };
   });
 }

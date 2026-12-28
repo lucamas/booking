@@ -32,20 +32,22 @@ function tennisCourt(code) {
  * Email con il codice di conferma, in HTML e in solo testo. Niente immagini, che molti programmi di posta
  * non mostrano, e solo stili scritti nei tag.
  */
-export function codeMail({ club, name, code, minutes }) {
+export function codeMail({ what = 'registrazione', club, name, code, minutes }) {
+  const lost = what === 'password', why = lost ? 'per scegliere una nuova password' : 'per completare la registrazione';
+  const not = lost ? 'Se non l’hai chiesto tu, ignora questo messaggio: la tua password resta quella di prima.' : 'Se non ti stai registrando, ignora questo messaggio.';
   return {
     subject: `${code} è il tuo codice per ${club}`,
-    text: `Ciao ${name},\n\nper completare la registrazione a ${club} scrivi questo codice nella pagina:\n\n${code}\n\nVale ${minutes} minuti. Se non ti stai registrando, ignora questo messaggio.\n`,
+    text: `Ciao ${name},\n\n${why}${lost ? '' : ` a ${club}`} scrivi questo codice nella pagina:\n\n${code}\n\nVale ${minutes} minuti. ${not}\n`,
     html: `<!DOCTYPE html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Il tuo codice</title></head>
 <body style="margin:0;padding:0;background:#e8edf5">
-<div style="display:none;max-height:0;overflow:hidden">Scrivilo nella pagina di registrazione entro ${minutes} minuti.</div>
+<div style="display:none;max-height:0;overflow:hidden">Scrivilo nella pagina entro ${minutes} minuti.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#e8edf5"><tr><td align="center" style="padding:32px 12px">
 <table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:480px;background:#ffffff;border-radius:14px;overflow:hidden;${FONT};color:#151a24">
 <tr><td style="padding:30px 28px 0;font-size:16px;line-height:1.5"><p style="margin:0 0 18px;font-size:26px;line-height:1.15;font-weight:700;color:#174a9c">${esc(club)}</p>
-<p style="margin:0 0 6px">Ciao ${esc(name)},</p><p style="margin:0 0 22px">per completare la registrazione scrivi questo codice nella pagina.</p></td></tr>
+<p style="margin:0 0 6px">Ciao ${esc(name)},</p><p style="margin:0 0 22px">${why} scrivi questo codice nella pagina.</p></td></tr>
 <tr><td align="center" bgcolor="#2b7539" style="background:#2b7539;padding:16px 12px">${tennisCourt(code)}</td></tr>
-<tr><td align="center" style="padding:22px 28px 28px;font-size:15px;line-height:1.5;color:#555d6b">Il codice vale <b style="color:#151a24">${minutes} minuti</b>. Se non ti stai registrando, ignora questo messaggio.</td></tr>
+<tr><td align="center" style="padding:22px 28px 28px;font-size:15px;line-height:1.5;color:#555d6b">Il codice vale <b style="color:#151a24">${minutes} minuti</b>. ${not}</td></tr>
 </table></td></tr></table></body></html>`,
   };
 }
