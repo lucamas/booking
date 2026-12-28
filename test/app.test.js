@@ -1653,10 +1653,23 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   };
 
   // Dubbi: ci pensa la segreteria. Ci si registra, ma non si prenota e la scheda resta com'è.
-  const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
+  const cases = [['Senzamail', () => ({})], ['Altrotelefono', () => ({ phone: '333 9998877' })], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
   for (const [i, [surname, extra]] of cases.entries()) {
     const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname, surname === 'Altrocodice' ? /già usata in questo circolo per un’altra persona/ : /Risulti già/);
   }
+  // Scheda senza email: la segreteria non vede ancora l'accesso, ma le basta scrivere l'email nella scheda.
+  const bf = data('Senzaindirizzo', 6), bare = await add({ surname: 'Senzaindirizzo', name: 'Rosa', phone: '333 9998866' }), e = client();
+  assert.equal((await signUp(e, bf)).status, 200);
+  const make = login => desk('/api/users', { login, name: 'Rosa', role: 'giocatore', person: bare.id });
+  assert.match((await make(bf.email)).error, /Scrivi questa email nella sua scheda/);
+  assert.equal((await plays(e, 660)).status, 409); assert.match((await make(bf.email)).error, /già in uso/); // ora è in elenco
+  assert.equal((await desk('/api/people/' + bare.id, { ...bare, email: bf.email })).status, 200);
+  const joined = await plays(e, 660); assert.equal(joined.b?.person, bare.id); assert.equal((await people('Senzaindirizzo')).length, 1);
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [joined.b.id]);
+  // Un omonimo, con un altro codice fiscale, è un'altra persona.
+  const nf = data('Omonima', 8), other = await add({ surname: 'Omonima', name: 'Rosa', sex: 'F', birth: '1981-03-04', place, phone: '333 9998855' }), n = client();
+  assert.equal((await signUp(n, nf)).status, 200); const own2 = await plays(n, 690); assert.equal(own2.status, 200); assert.notEqual(own2.b.person, other.id);
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [own2.b.id]);
   // Senza codice fiscale e con un altro nome si chiede all'utente, senza dire quale nome c'è scritto.
   const gf = data('Altronome', 4), kid = await add({ surname: 'Altronome', name: 'Figlio', phone: gf.phone, email: gf.email }), g = client();
   assert.equal((await signUp(g, gf)).status, 200);
