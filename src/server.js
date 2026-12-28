@@ -17,7 +17,7 @@ for (const dir of ['', 'fonts/']) for (const f of readdirSync(new URL(dir, PUB))
   if (type) files.set('/' + dir + f, { type, body: readFileSync(new URL(dir + f, PUB)) });
 }
 files.set('/', files.get('/index.html'));
-files.set('/giocatori', files.get('/giocatori.html'));
+const GATE = files.get('/accesso.html');
 const html = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 const table = Object.entries(routes).map(([k, [roles, fn]]) => {
@@ -58,8 +58,9 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
     return { user: publicUser(u), cookie: await A.openSession(pool, u.id) };
   }
 
+  const tokenOf = req => /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
   async function api(req, url) {
-    const token = /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
+    const token = tokenOf(req);
     // Una pagina di un altro sito non può inviare questa intestazione a nome dell'utente.
     if (req.method === 'POST' && req.headers['x-app'] !== '1') throw new Fail(403, 'Richiesta non consentita.');
     const q = req.method === 'POST' ? await readBody(req, url.pathname === '/api/companies/logo' ? LOGO_MAX * 1.4 : 32768) : Object.fromEntries(url.searchParams);
@@ -103,8 +104,12 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
         if (cookie !== undefined) res.setHeader('Set-Cookie', A.cookie(cookie, secure));
         return send(200, out);
       }
-      const f = files.get(url.pathname);
+      // L'indirizzo che avevano i giocatori quando l'accesso era separato.
+      if (url.pathname === '/giocatori') { res.writeHead(302, { Location: '/' }); return res.end(); }
+      let f = files.get(url.pathname);
       if (!f || !['GET', 'HEAD'].includes(req.method)) return send(404, { error: 'Pagina non trovata.' });
+      // Lo stesso indirizzo per tutti: chi non è entrato, o deve ancora scegliere la password, trova l'accesso; gli altri l'app.
+      if (url.pathname === '/') { const me = await A.sessionUser(pool, tokenOf(req)); if (!me || me.must_change) f = GATE; }
       let { body } = f;
       if (f === files.get('/')) {
         // La pagina può parlare solo con questo server e con il registratore scritto in Configurazione.
@@ -112,12 +117,12 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
         if (url) res.setHeader('Content-Security-Policy', `${CSP}; connect-src 'self' ${url}`);
         body = body.toString().replace('<html', `<html data-printer="${url}"`);
       }
-      if (f === files.get('/giocatori')) {
+      if (f === GATE) {
         // Il nome del circolo si vede anche prima di entrare.
         const name = html((await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0]?.name || 'Prenotazione campi');
         body = body.toString().replace('<title>Accedi', () => `<title>Accedi, ${name}`).replace('id="club">', () => `id="club">${name}`);
       }
-      res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : 'no-cache' });
+      res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : url.pathname === '/' ? 'no-store' : 'no-cache' });
       res.end(req.method === 'HEAD' ? undefined : body);
     } catch (e) {
       if (e instanceof Fail) return send(e.status, { error: e.message });

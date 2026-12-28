@@ -1018,7 +1018,7 @@ test('scontrini: impostazioni del registratore, solo per il gestore e mai ai gio
   for (const ip of ['1.2.3.4', '192.168.1', '192.168.1.500', '192.168.1.5/x', 'http://192.168.1.5', '172.32.0.1', '010.0.0.1']) assert.equal((await set('doc.ip', ip)).status, 400, ip);
   assert.equal((await set('doc.ip', '192.168.1.50', desk)).status, 403);
   assert.equal((await set('doc.on', true)).status, 400, 'prima servono tutti i dati');
-  const html = async () => { const r = await fetch(base + '/'); return [r.headers.get('content-security-policy').includes("connect-src 'self' http://192.168.1.50"), (await r.text()).includes('data-printer="http://192.168.1.50"')]; };
+  const html = async () => { const r = await fetch(base + '/', { headers: { cookie: boss.cookie() } }); return [r.headers.get('content-security-policy').includes("connect-src 'self' http://192.168.1.50"), (await r.text()).includes('data-printer="http://192.168.1.50"')]; };
   assert.deepEqual(await html(), [false, false]);
   assert.equal((await set('doc.ip', ' 192.168.1.50 ')).cfg.doc.ip, '192.168.1.50');
   assert.deepEqual(await html(), [true, true]);
@@ -1355,16 +1355,29 @@ test('corsi: iscrizioni dei soci e rate', async () => {
   assert.equal((await desk(`/api/course-enrolments/${e.id}/cancel`, { refund: true })).lost, 3000);
 });
 
-test('pagina dei giocatori: mostra il nome del circolo, scritto in modo sicuro, anche senza accesso', async () => {
+test('accesso unico: allo stesso indirizzo chi è entrato trova l’app, gli altri l’accesso', async () => {
+  const page = async c => { const r = await fetch(base + '/', { headers: { cookie: c?.cookie() ?? 'sid=inventato' } }); assert.equal(r.headers.get('cache-control'), 'no-store'); return /accesso\.js/.test(await r.text()) ? 'accesso' : 'app'; };
+  assert.equal(await page(), 'accesso');
+  for (const c of [boss, desk, anna]) assert.equal(await page(c), 'app');
+  // Con la password provvisoria si resta all'accesso, che fa scegliere quella nuova.
+  const u = await desk('/api/users', { login: 'appena.creato', name: 'Nuovo', role: 'giocatore' }), c = client();
+  assert.equal((await c('/api/login', { login: 'appena.creato', password: u.temp })).user.must_change, true); assert.equal(await page(c), 'accesso');
+  assert.equal((await c('/api/password', { current: u.temp, next: 'password-scelta-1' })).status, 200); assert.equal(await page(c), 'app');
+  await c('/api/logout', {}); assert.equal(await page(c), 'accesso');
+});
+
+test('pagina di accesso: mostra il nome del circolo, scritto in modo sicuro, anche senza accesso', async () => {
   const old = (await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0].name;
   const set = name => pool.query(`UPDATE config SET data = jsonb_set(data, '{name}', to_jsonb($1::text))`, [name]);
   try {
     await set('Tennis <b>Uno</b> & $& Padel');
-    const r = await fetch(base + '/giocatori'), page = await r.text();
+    const r = await fetch(base + '/'), page = await r.text();
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-type'), /text\/html/);
     assert.ok(page.includes('id="club">Tennis &#60;b&#62;Uno&#60;/b&#62; &#38; $&#38; Padel</h1>'));
     assert.ok(!page.includes('<b>Uno'));
+    // Il vecchio indirizzo dei giocatori porta qui.
+    const old = await fetch(base + '/giocatori', { redirect: 'manual' }); assert.equal(old.status, 302); assert.equal(old.headers.get('location'), '/');
   } finally { await set(old); }
 });
 
