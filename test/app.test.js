@@ -1366,19 +1366,12 @@ test('accesso unico: allo stesso indirizzo chi è entrato trova l’app, gli alt
   await c('/api/logout', {}); assert.equal(await page(c), 'accesso');
 });
 
-test('pagina di accesso: mostra il nome del circolo, scritto in modo sicuro, anche senza accesso', async () => {
-  const old = (await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0].name;
-  const set = name => pool.query(`UPDATE config SET data = jsonb_set(data, '{name}', to_jsonb($1::text))`, [name]);
-  try {
-    await set('Tennis <b>Uno</b> & $& Padel');
-    const r = await fetch(base + '/'), page = await r.text();
-    assert.equal(r.status, 200);
-    assert.match(r.headers.get('content-type'), /text\/html/);
-    assert.ok(page.includes('id="club">Tennis &#60;b&#62;Uno&#60;/b&#62; &#38; $&#38; Padel</h1>'));
-    assert.ok(!page.includes('<b>Uno'));
-    // Il vecchio indirizzo dei giocatori porta qui.
-    const old = await fetch(base + '/giocatori', { redirect: 'manual' }); assert.equal(old.status, 302); assert.equal(old.headers.get('location'), '/');
-  } finally { await set(old); }
+test('pagina di accesso: senza il nome del circolo, e il vecchio indirizzo dei giocatori porta lì', async () => {
+  const { name } = (await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0];
+  const r = await fetch(base + '/'), page = await r.text();
+  assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/html/);
+  assert.ok(name && !page.includes(name)); assert.match(page, /alt="TheClub"/);
+  const old = await fetch(base + '/giocatori', { redirect: 'manual' }); assert.equal(old.status, 302); assert.equal(old.headers.get('location'), '/');
 });
 
 test('registrazione: crea scheda e accesso collegati, con gli stessi dati obbligatori di una tessera', async () => {
