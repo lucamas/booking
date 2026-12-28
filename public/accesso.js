@@ -21,7 +21,7 @@ function login() {
  <label>Nome utente o email<input id="login" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="80" required></label>
  ${pass('password', 'Password', 'autocomplete="current-password"')}
  <p class="err" role="alert"></p><button class="main">Entra</button>
- <p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria del circolo.</p>
+ <p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria del tuo circolo.</p>
  <div class="new"><p>È la prima volta che prenoti qui?</p><button type="button" data-go="register">Registrati</button></div></form>`;
   submit(async v => {
     const { user } = await call('/api/login', { login: v('login'), password: v('password') });

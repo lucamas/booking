@@ -18,7 +18,6 @@ for (const dir of ['', 'fonts/']) for (const f of readdirSync(new URL(dir, PUB))
 }
 files.set('/', files.get('/index.html'));
 const GATE = files.get('/accesso.html');
-const html = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 const table = Object.entries(routes).map(([k, [roles, fn]]) => {
   const [method, path] = k.split(' ');
@@ -116,11 +115,6 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
         const url = printerUrl((await pool.query('SELECT data->\'doc\' AS doc FROM config')).rows[0]?.doc ?? {});
         if (url) res.setHeader('Content-Security-Policy', `${CSP}; connect-src 'self' ${url}`);
         body = body.toString().replace('<html', `<html data-printer="${url}"`);
-      }
-      if (f === GATE) {
-        // Il nome del circolo si vede anche prima di entrare.
-        const name = html((await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0]?.name || 'Prenotazione campi');
-        body = body.toString().replace('<title>Accedi', () => `<title>Accedi, ${name}`).replace('id="club">', () => `id="club">${name}`);
       }
       res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : url.pathname === '/' ? 'no-store' : 'no-cache' });
       res.end(req.method === 'HEAD' ? undefined : body);
