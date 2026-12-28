@@ -540,7 +540,7 @@ test('i campi li decide solo chi gestisce TheClub, e nessun gestore può prender
 
 test('i campi scritti con la configurazione di prima restano gli stessi, con il loro nome', async () => {
   const now = (await pool.query('SELECT data FROM config')).rows[0].data, v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
-  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 4]);
+  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 5]);
   await pool.query('UPDATE users SET super = false'); await migrate(pool);
   assert.equal((await pool.query('SELECT 1 FROM users WHERE super')).rows.length, 0, 'l’aggiornamento non dà a nessuno i poteri di TheClub');
   const got = (await pool.query('SELECT data FROM config')).rows[0].data; await pool.query('UPDATE config SET data = $1', [now]);
@@ -620,7 +620,7 @@ test('chi prenota dall’anagrafica: nome della scheda, correzioni riportate, el
   assert.equal((await desk('/api/people', { phone: '333 000 0000', surname: 'A', name: 'B', prov: '1x' })).status, 400);
   let p = await add({ address: 'Via  Roma 1', cap: '24121', city: 'Bergamo', prov: 'bg' });
   assert.deepEqual([p.address, p.cap, p.city, p.prov], ['Via Roma 1', '24121', 'Bergamo', 'BG']);
-  const w = R.add(D, 40), row = async id => (await state(w, w)).b.find(x => x.id === id), f = form({ date: w, start: 600, person: p.id, name: 'altro', phone: p.phone });
+  const w = R.add(D, 40), row = async id => (await state(w, w)).b.find(x => x.id === id), f = form({ date: w, person: p.id, name: 'altro', phone: p.phone });
   let { b: [b] } = await desk('/api/bookings', f);
   assert.equal(b.name, 'Longhi Ada'); assert.equal(b.pl[0].n, 'Longhi Ada'); assert.equal(b.person, p.id);
   assert.equal((await desk('/api/bookings', { ...f, start: 900, person: 999999 })).status, 409);
@@ -746,7 +746,7 @@ test('tariffa: segue la tessera di chi prenota, data per data', async () => {
   const { type } = await boss('/api/card-types', { name: 'Prova', price: 0, expires: end }), t0 = R.today();
   const { card } = await desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 0, end });
   assert.equal(card.end, end);
-  const f = form({ date: w, start: 600, person: p.id, cat: 'esterno' }), dates = [w, end, R.add(end, 7)];
+  const f = form({ date: w, person: p.id, cat: 'esterno' }), dates = [w, end, R.add(end, 7)];
   assert.deepEqual(await Promise.all(dates.map(async date => (await desk('/api/check', { ...f, date })).cat)), ['socio', 'socio', 'esterno']);
   const { b } = await desk('/api/bookings', { ...f, dates });
   assert.deepEqual(b.map(x => [x.cat, x.price]), [['socio', 3200], ['socio', 3200], ['esterno', 4000]]);
@@ -1849,7 +1849,7 @@ test('i dati di una persona si salvano sempre nella stessa forma, da qualsiasi f
   assert.deepEqual([p.surname, p.name, p.phone, p.email], ['De Forma', "Maria D'Arco", '3357788990', 'forma@example.com']);
   for (const q of ['de forma', '335 7788990', '+39 335 7788990', '0039 3357788990']) assert.equal((await desk('/api/people/search', { q })).people[0]?.id, p.id, q);
   // Una scheda di prima, con il numero scritto con gli spazi: salvandola si sistema, anche nelle prenotazioni da fare.
-  const w = R.add(D, 47), { b: [b] } = await desk('/api/bookings', form({ date: w, start: 600, person: p.id, phone: p.phone }));
+  const w = R.add(D, 47), { b: [b] } = await desk('/api/bookings', form({ date: w, person: p.id, phone: p.phone }));
   await pool.query(`UPDATE people SET surname = 'DE FORMA', phone = '335 77 88 990' WHERE id = $1`, [p.id]);
   await pool.query(`UPDATE bookings SET phone = '335 7788990' WHERE id = $1`, [b.id]);
   p = (await desk('/api/people/' + p.id, (await desk('/api/people/' + p.id)).person)).person;
@@ -1857,4 +1857,17 @@ test('i dati di una persona si salvano sempre nella stessa forma, da qualsiasi f
   const now = (await state(w, w)).b.find(x => x.id === b.id); assert.deepEqual([now.name, now.phone], ["De Forma Maria D'Arco", '3357788990']);
   const { user } = await desk('/api/users', { login: 'forma', name: 'maria FORMA', role: 'giocatore', phone: '335 77 88 990' }); assert.deepEqual([user.name, user.phone], ['Maria Forma', '3357788990']);
   const { coach } = await boss('/api/coaches', { surname: 'DELLA FORMA', name: 'ugo', sports: ['padel'] }); assert.deepEqual([coach.surname, coach.name], ['Della Forma', 'Ugo']);
+});
+
+test('le schede scritte prima della regola si sistemano tutte insieme, una volta sola', async () => {
+  const { person: p } = await desk('/api/people', { surname: 'Vecchia', name: 'Ada', phone: '3391112223', email: 'vecchia@example.com' }), w = R.add(D, 73);
+  const made = await desk('/api/bookings', form({ date: w, person: p.id, phone: p.phone })); assert.equal(made.status, 200, JSON.stringify(made)); const [b] = made.b;
+  await pool.query(`UPDATE people SET surname = 'VECCHIA', name = 'ada', phone = '+39 339 111 2223', email = 'Vecchia@Example.com' WHERE id = $1`, [p.id]);
+  await pool.query(`UPDATE bookings SET name = 'VECCHIA ada', phone = '339 111 2223', pl = jsonb_set(pl, '{0,n}', '"VECCHIA ada"') WHERE id = $1`, [b.id]);
+  const count = async () => (await pool.query('SELECT (SELECT count(*) FROM people) AS p, (SELECT count(*) FROM bookings) AS b, (SELECT count(*) FROM users) AS u, (SELECT sum(amount) FROM payments) AS m')).rows[0], was = await count();
+  await pool.query('DELETE FROM schema_version WHERE v = (SELECT max(v) FROM schema_version)'); await migrate(pool);
+  const x = (await desk('/api/people/' + p.id)).person; assert.deepEqual([x.surname, x.name, x.phone, x.email], ['Vecchia', 'Ada', '3391112223', 'vecchia@example.com']);
+  const now = (await state(w, w)).b.find(y => y.id === b.id); assert.deepEqual([now.name, now.phone, now.pl[0].n], ['Vecchia Ada', '3391112223', 'Vecchia Ada']);
+  assert.equal((await desk('/api/people/search', { q: 'vecchia 3391112223' })).people[0].id, p.id); assert.deepEqual(await count(), was);
+  const { rev } = x; await migrate(pool); assert.equal((await desk('/api/people/' + p.id)).person.rev, rev);
 });

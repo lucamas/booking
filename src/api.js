@@ -309,10 +309,9 @@ function readPerson(q) {
   // Vuoto = da calcolare. Scritto a mano = quello della tessera, che in caso di omocodia è diverso.
   p.cf = CF.clean(q.cf) || CF.compute({ ...p, code: p.birth_code });
   if (p.cf && !CF.valid(p.cf)) throw bad('Il codice fiscale non è valido: ricontrolla lettere e numeri.');
-  p.search = searchText(p);
+  p.search = CF.searchText(p);
   return p;
 }
-const searchText = p => [...CF.words(p.surname), ...CF.words(p.name), p.cf, p.email.toUpperCase(), p.phone.replace(/\D/g, '')].join(' ');
 async function sameCf(c, p, id = 0) {
   const x = p.cf && (await c.query('SELECT surname, name FROM people WHERE cf = $1 AND id <> $2', [p.cf, id])).rows[0];
   if (x) throw new Fail(409, `Questo codice fiscale è già di ${x.surname} ${x.name}.`);
@@ -388,7 +387,7 @@ async function findCard(db, p) {
 async function takeData(c, me, x, p) {
   const now = Object.fromEntries(Object.entries(p).filter(([, v]) => v));
   if (x.cf && now.cf && CF.matches(x.cf, now.cf)) now.cf = x.cf; // quello della tessera, che in caso di omocodia non è quello calcolato
-  now.search = searchText({ ...x, ...now });
+  now.search = CF.searchText({ ...x, ...now });
   const row = (await c.query(`UPDATE people SET ${Object.keys(now).map((k, i) => `${k} = $${i + 2}`)}, rev = rev + 1 WHERE id = $1 RETURNING *`, [x.id, ...Object.values(now)])).rows[0];
   await updateBookings(c, me, x, row);
   return row;
@@ -404,7 +403,7 @@ async function joinClub(c, me, share, mine) {
   if (!p) throw Object.assign(new Fail(409, 'Prima di prenotare compila i tuoi dati.'), { data: { need: true } });
   if (share !== true) throw new Fail(409, 'Ricarica la pagina: prima di confermare va letto l’avviso sui tuoi dati.');
   // Chi si è registrato prima di questa regola può averli scritti in un altro modo.
-  Object.assign(p, { surname: CF.properName(p.surname), name: CF.properName(p.name), phone: CF.tel(p.phone), email: CF.mail(p.email) }); p.search = searchText(p);
+  Object.assign(p, { surname: CF.properName(p.surname), name: CF.properName(p.name), phone: CF.tel(p.phone), email: CF.mail(p.email) }); p.search = CF.searchText(p);
   await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
   await lockMail(c, p.email);
   let x, row;
@@ -424,7 +423,7 @@ async function joinClub(c, me, share, mine) {
   if (x) row = await takeData(c, me, x, p);
   else {
     // Il codice fiscale è di una scheda sola: se è già in un'altra, la nuova nasce senza.
-    if (p.cf && (await c.query('SELECT 1 FROM people WHERE cf = $1', [p.cf])).rows.length) { p.cf = ''; p.search = searchText(p); }
+    if (p.cf && (await c.query('SELECT 1 FROM people WHERE cf = $1', [p.cf])).rows.length) { p.cf = ''; p.search = CF.searchText(p); }
     const ks = Object.keys(p); row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0];
   }
   await c.query('UPDATE users SET person_id = $2, phone = $3, profile = NULL, asked = false WHERE id = $1', [me.id, row.id, row.phone]);

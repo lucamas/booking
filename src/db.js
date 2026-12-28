@@ -1,5 +1,6 @@
 import pg from 'pg';
-import { defaultConfig } from '../public/rules.js';
+import { defaultConfig, today } from '../public/rules.js';
+import * as CF from '../public/cf.js';
 
 pg.types.setTypeParser(1082, v => v); // le date restano "AAAA-MM-GG"
 pg.types.setTypeParser(20, Number); // bigint: gli importi in centesimi stanno comodamente in un numero
@@ -429,7 +430,26 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS profile jsonb, ADD COLUMN IF NOT EXIS
 `, `
 -- Il conto crediti è solo per i soci: lo sconto non si può più dare anche ai frequentatori. Il credito già caricato resta di chi ce l'ha.
 UPDATE config SET data = data #- '{credit,who}';
-`];
+`, tidyPeople];
+
+/** Le schede inserite prima della regola sulla forma dei dati (cf.js) si sistemano tutte insieme, con le prenotazioni da oggi in poi. */
+async function tidyPeople(c) {
+  const full = p => `${p.surname} ${p.name}`;
+  for (const p of (await c.query('SELECT id, surname, name, cf, email, phone FROM people ORDER BY id FOR UPDATE')).rows) {
+    const n = { ...p, surname: CF.properName(p.surname), name: CF.properName(p.name), email: CF.mail(p.email), phone: CF.tel(p.phone) };
+    if (['surname', 'name', 'email', 'phone'].every(k => n[k] === p[k])) continue;
+    await c.query('UPDATE people SET surname = $2, name = $3, email = $4, phone = $5, search = $6, rev = rev + 1 WHERE id = $1', [p.id, n.surname, n.name, n.email, n.phone, CF.searchText(n)]);
+    const bs = (await c.query(`SELECT id, name, phone, person_id, pl FROM bookings WHERE (person_id = $1 OR pl @> $3) AND date >= $2 AND st = 'ok' FOR UPDATE`, [p.id, today(), JSON.stringify([{ p: p.id }])])).rows;
+    for (const b of bs) {
+      const his = b.person_id === p.id, pl = b.pl.map((x, i) => x.p === p.id || his && !i ? { ...x, n: full(n) } : x);
+      await c.query('UPDATE bookings SET name = $2, phone = $3, pl = $4, rev = rev + 1 WHERE id = $1', [b.id, b.name.replace(full(p), () => full(n)), his ? CF.tel(b.phone) : b.phone, JSON.stringify(pl)]);
+    }
+  }
+  for (const u of (await c.query('SELECT id, name, phone FROM users')).rows) await c.query('UPDATE users SET name = $2, phone = $3 WHERE id = $1', [u.id, CF.properName(u.name), CF.tel(u.phone)]);
+  // Due maestri attivi non possono avere lo stesso nome: se succedesse, quello resta com'è.
+  for (const k of (await c.query('SELECT id, surname, name FROM coaches')).rows) await c.query(`UPDATE coaches SET surname = $2, name = $3 WHERE id = $1
+    AND NOT EXISTS (SELECT 1 FROM coaches WHERE id <> $1 AND active AND lower(surname) = lower($2) AND lower(name) = lower($3))`, [k.id, CF.properName(k.surname), CF.properName(k.name)]);
+}
 
 export function connect(url) {
   const pool = new pg.Pool({ connectionString: url, max: 8 });
@@ -456,7 +476,7 @@ export async function migrate(pool) {
     await c.query('CREATE TABLE IF NOT EXISTS schema_version (v int NOT NULL)');
     const v = (await c.query('SELECT coalesce(max(v), 0) AS v FROM schema_version')).rows[0].v;
     for (let i = v; i < MIGRATIONS.length; i++) {
-      await c.query(MIGRATIONS[i]);
+      if (typeof MIGRATIONS[i] === 'function') await MIGRATIONS[i](c); else await c.query(MIGRATIONS[i]);
       await c.query('INSERT INTO schema_version VALUES ($1)', [i + 1]);
     }
     await c.query('INSERT INTO config VALUES (1, $1) ON CONFLICT DO NOTHING', [defaultConfig()]);

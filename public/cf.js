@@ -57,3 +57,5 @@ export function matches(s, computed) {
 }
 /** Vero se il luogo esisteva in quella data. */
 export const existed = (periods, date) => periods.some(([a, z]) => a <= date && (!z || date <= z));
+/** Il testo su cui si cerca una persona (people.search). */
+export const searchText = p => [...words(p.surname), ...words(p.name), p.cf, p.email.toUpperCase(), p.phone.replace(/\D/g, '')].join(' ');
