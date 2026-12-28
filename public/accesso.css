@@ -11,7 +11,7 @@
 .gate input{min-height:50px}
 .gate .main{min-height:50px;font-size:17px}
 /* Le righe del campo svaniscono dietro al logo. */
-.gate header::after{content:"";position:absolute;inset:auto 0 0;height:45%;background:linear-gradient(transparent,var(--blue) 85%)}
+.gate header::after{content:"";position:absolute;inset:auto 0 0;height:45%;background:linear-gradient(transparent,var(--top) 85%)}
 .new{border-top:1px solid var(--line);margin-top:6px;padding-top:20px;display:grid;gap:10px}.new button{min-height:50px}
 /* La registrazione è lunga: il campo resta fermo mentre il modulo scorre. */
 .gate form.reg{max-width:520px;gap:22px}

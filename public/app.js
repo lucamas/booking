@@ -101,7 +101,7 @@ function pic(sp){
 const GEAR = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.1l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.27-2.9l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 const ico = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const SLIP = ico('<path d="M5 2.5h14v19l-2.8-1.8-2.1 1.8-2.1-1.8-2.1 1.8-2.1-1.8L5 21.5z"/><path d="M9 7.5h6M9 11.5h6M9 15.5h3"/>');
-/** Le funzioni della segreteria, una per icona nella banda blu: [sezione, nome, icona, azione se non apre una sezione]. Le prossime si aggiungono qui. */
+/** Le funzioni della segreteria, una per icona nella barra in alto: [sezione, nome, icona, azione se non apre una sezione]. Le prossime si aggiungono qui. */
 const FUNCS = [
   ['cal', 'Calendario', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/>')],
   ['series', 'Prenotazioni continuative', ico('<path d="M17 2.5l3.5 3.5L17 9.5"/><path d="M3.5 11.5V9a3 3 0 0 1 3-3h14M7 21.5L3.5 18 7 14.5"/><path d="M20.5 12.5V15a3 3 0 0 1-3 3h-14"/>'), 'series'],
@@ -271,7 +271,7 @@ function vCourses() {
     const cs = c.lengths.flatMap(R.coursePrices), rates = [...new Set(c.lengths.flatMap(l => c.freqs.filter(f => l.pr[f]).flatMap(f => l.pay[f])))].sort((a, b) => a - b), parts = c.lengths.length - 1;
     return `<tr class="${c.end < today() ? 'off' : ''}"><td><button class="link" data-a="course" data-id="${c.id}">${esc(c.name)}</button></td><td>${SPORTS[c.sport].n}</td><td>${itD(c.start)} - ${itD(c.end)}</td><td>${parts ? parts + ' periodi' : 'Intero'}</td><td>${c.freqs.length === 1 ? times(c.freqs[0]) : orList(c.freqs) + ' volte'}</td><td>${cs.length ? range(cs).replace(/^da (.*) € a /, '$1 - ') : '<span class="err">Da inserire</span>'}</td><td>${!cs.length ? '' : rates.at(-1) > 1 ? orList(rates.map(n => n === 1 ? 'Unico' : n)) + ' rate' : 'Unico'}</td></tr>`;
   };
-  return `<div class="bar"><h2>Corsi</h2><button class="main" data-a="course-new">Nuovo corso</button></div><p class="mut">I corsi sono riservati ai soci. Le iscrizioni si prendono dalla banda blu, con l’icona del cappello. Per ognuno si decidono periodo, volte alla settimana, prezzi e rate. Un corso può essere diviso in più periodi, per esempio due quadrimestri, ognuno con i suoi prezzi.</p>
+  return `<div class="bar"><h2>Corsi</h2><button class="main" data-a="course-new">Nuovo corso</button></div><p class="mut">I corsi sono riservati ai soci. Le iscrizioni si prendono dalla barra in alto, con l’icona del cappello. Per ognuno si decidono periodo, volte alla settimana, prezzi e rate. Un corso può essere diviso in più periodi, per esempio due quadrimestri, ognuno con i suoi prezzi.</p>
  ${S.courses.length ? `<div class="users"><table><thead><tr><th>Corso</th><th>Disciplina</th><th>Quando</th><th>Divisione</th><th>Alla settimana</th><th>Prezzi</th><th>Pagamento</th></tr></thead><tbody>${S.courses.map(row).join('')}</tbody></table></div>`
     : '<div class="closed" style="margin-top:14px"><h3>Nessun corso</h3><p class="mut">Inizia con “Nuovo corso”.</p></div>'}`;
 }
@@ -475,7 +475,7 @@ function vTypes() {
  ${S.types.length ? `<div class="users"><table><thead><tr><th>Tessera</th><th>Costo</th><th>Scadenza</th><th>In vendita</th><th></th></tr></thead><tbody>${S.types.map(t => `<tr class="${onSale(t) ? '' : 'off'}"><td>${esc(t.name)}</td><td>${eur(t.price)}</td><td>${itD(t.expires)}</td><td>${onSale(t) ? 'Sì' : t.active ? 'No, scadenza passata' : 'No'}</td><td><button data-a="type" data-id="${t.id}" aria-label="Modifica ${esc(t.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun tipo di tessera</h3><p class="mut">Inserisci il primo con “Nuovo tipo”, per poter vendere le tessere.</p></div>'}`;
 }
 function vArticles() {
-  return `<div class="bar"><h2>Articoli in vendita</h2><button class="main" data-a="article-new">Nuovo articolo</button></div><p class="mut">Si vendono dal Proshop, nella banda blu, oppure dalla finestra della prenotazione, con il carrello accanto al nome del giocatore. Se cambi un prezzo o elimini un articolo, quelli già venduti restano com’erano.</p>
+  return `<div class="bar"><h2>Articoli in vendita</h2><button class="main" data-a="article-new">Nuovo articolo</button></div><p class="mut">Si vendono dal Proshop, nella barra in alto, oppure dalla finestra della prenotazione, con il carrello accanto al nome del giocatore. Se cambi un prezzo o elimini un articolo, quelli già venduti restano com’erano.</p>
  ${S.articles.length ? `<div class="users"><table><thead><tr><th>Articolo</th><th>Prezzo</th><th></th></tr></thead><tbody>${S.articles.map(a => `<tr><td>${esc(a.name)}</td><td>${eur(a.price)}</td><td><button data-a="article" data-id="${a.id}" aria-label="Modifica ${esc(a.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="closed" style="margin-top:14px"><h3>Nessun articolo</h3><p class="mut">Inserisci il primo con “Nuovo articolo”, per poterlo vendere.</p></div>'}`;
 }
 // ---------- attività sociali ----------
@@ -486,7 +486,7 @@ const actSt = a => R.isOver(a) ? 'Finita' : a.active ? 'Aperte' : 'Chiuse';
 const byDate = xs => { const k = a => a.start ?? '9999', open = xs.filter(R.canEnrol), rest = xs.filter(a => !R.canEnrol(a)); return [...open.sort((a, b) => k(a).localeCompare(k(b))), ...rest.sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''))]; };
 function vActSet() {
   const xs = byDate(S.acts);
-  return `<div class="bar"><h2>Attività sociali</h2><button class="main" data-a="act-new">Nuova attività</button></div><p class="mut">Tornei, gite e tutto ciò che prevede un’iscrizione. Le iscrizioni si prendono dalla banda blu, con l’icona della coppa. Se cambi il costo, chi è già iscritto mantiene quello di prima.</p>
+  return `<div class="bar"><h2>Attività sociali</h2><button class="main" data-a="act-new">Nuova attività</button></div><p class="mut">Tornei, gite e tutto ciò che prevede un’iscrizione. Le iscrizioni si prendono dalla barra in alto, con l’icona della coppa. Se cambi il costo, chi è già iscritto mantiene quello di prima.</p>
  ${xs.length ? `<div class="users"><table><thead><tr><th>Attività</th><th>Quando</th><th>Costo</th><th>Per chi</th><th>Iscrizioni</th><th></th></tr></thead><tbody>${xs.map(a => `<tr class="${R.canEnrol(a) ? '' : 'off'}"><td>${esc(a.name)}</td><td>${actWhen(a)}</td><td>${actFee(a.price)}</td><td>${a.members ? 'Solo soci' : 'Tutti'}</td><td>${actSt(a)}</td><td><button data-a="act-edit" data-id="${a.id}" aria-label="Modifica ${esc(a.name)}">Modifica</button></td></tr>`).join('')}</tbody></table></div>`
     : '<div class="closed" style="margin-top:14px"><h3>Nessuna attività</h3><p class="mut">Inserisci la prima con “Nuova attività”, per poter prendere le iscrizioni.</p></div>'}`;
 }
@@ -1096,7 +1096,7 @@ function vDlg() {
   }
   if (D.k === 'pw') return `<h2 id="dt">Cambia password</h2>${pwForm()}`;
 }
-/** La segreteria la apre da Configurazione, Accessi; il giocatore, che non ha l'ingranaggio, dalla banda blu. */
+/** La segreteria la apre da Configurazione, Accessi; il giocatore, che non ha l'ingranaggio, dalla barra in alto. */
 const pwForm = () => `<form class="login" style="margin:16px 0 0;max-width:none" data-f="password"><input type="text" autocomplete="username" value="${esc(ME.login)}" hidden>
  <label>Password attuale<input type="password" id="p-cur" name="current" autocomplete="current-password" required></label>
  <label>Nuova password, almeno 10 caratteri<input type="password" id="p-new" name="next" autocomplete="new-password" minlength="10" required></label>
