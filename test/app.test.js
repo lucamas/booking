@@ -1632,17 +1632,29 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   const data = (surname, i) => ({ surname, name: 'Rosa', sex: 'F', birth: '1970-03-04', place, address: 'Via Nuova 9', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '349 222330' + i, email: surname.toLowerCase() + '@example.com', password: 'password-rosa' });
   const add = async o => (await desk('/api/people', o)).person;
   const people = async surname => (await pool.query('SELECT rev FROM people WHERE surname = $1', [surname])).rows;
-  const refused = async (f, n, why) => {
+  const refused = async (f, n, why, says = /Risulti già/) => {
     const c = client(); assert.equal((await signUp(c, f)).status, 200, why);
     const r = await plays(c, 600);
-    assert.equal(r.status, 409, why); assert.ok(!r.error.includes(f.surname) && !r.error.includes('@'), why); assert.deepEqual((await people(f.surname)).map(x => x.rev), Array(n).fill(1), why);
+    assert.equal(r.status, 409, why); assert.match(r.error, says, why); assert.ok(!r.error.includes(f.surname) && !r.error.includes('@'), why); assert.deepEqual((await people(f.surname)).map(x => x.rev), Array(n).fill(1), why);
   };
 
   // Dubbi: ci pensa la segreteria. Ci si registra, ma non si prenota e la scheda resta com'è.
-  const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altradata', f => ({ email: f.email, birth: '1971-03-04' })], ['Altrosesso', f => ({ email: f.email, sex: 'M' })]];
+  const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
   for (const [i, [surname, extra]] of cases.entries()) {
-    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname);
+    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname, surname === 'Altrocodice' ? /già usata in questo circolo per un’altra persona/ : /Risulti già/);
   }
+  // Senza codice fiscale e con un altro nome si chiede all'utente, senza dire quale nome c'è scritto.
+  const gf = data('Altronome', 4), kid = await add({ surname: 'Altronome', name: 'Figlio', phone: gf.phone, email: gf.email }), g = client();
+  assert.equal((await signUp(g, gf)).status, 200);
+  const login = async () => (await pool.query('SELECT person_id, asked FROM users WHERE login = $1', [gf.email])).rows[0];
+  for (const mine of [undefined, 'si']) { const r = await plays(g, 630, { mine }); assert.equal(r.status, 409); assert.equal(r.ask, true); assert.match(r.error, /Sei tu\?/); assert.ok(!/Figlio/.test(r.error)); }
+  assert.deepEqual(await login(), { person_id: null, asked: false });
+  const no = await plays(g, 630, { mine: false }); assert.equal(no.status, 409); assert.equal(no.ask, undefined); assert.match(no.error, /già usata in questo circolo per un’altra persona/);
+  assert.deepEqual(await login(), { person_id: null, asked: true }); assert.equal((await desk('/api/people/' + kid.id)).person.name, 'Figlio');
+  assert.equal((await plays(g, 630, { mine: true, share: undefined })).status, 409, 'senza avviso');
+  const yes = await plays(g, 630, { mine: true }); assert.equal(yes.status, 200); assert.equal(yes.b.person, kid.id);
+  assert.deepEqual(await login(), { person_id: kid.id, asked: false }); assert.equal((await desk('/api/people/' + kid.id)).person.name, 'Rosa');
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [yes.b.id]);
   const two = data('Famiglia', 5);
   await add({ surname: 'Famiglia', name: 'Rosa', phone: two.phone, email: two.email });
   // Una scheda di prima della regola, con la stessa email.
@@ -1652,21 +1664,29 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   assert.equal((await desk('/api/users', { login: 'conaccesso', name: 'Rosa', role: 'giocatore', person: own.id })).status, 200);
   await refused(has, 1, 'ha già un accesso');
 
-  const girl = client(); assert.equal((await signUp(girl, { ...data('Figlia', 9), name: 'Anna', email: 'figlia@example.com' })).status, 200);
-  await desk('/api/people', { surname: 'Madre', name: 'Rosa', phone: '349 2223399', email: 'figlia@example.com' });
-  const daughter = await plays(girl, 600);
-  assert.equal(daughter.status, 409, 'nuova, con l’email di un altro'); assert.ok(!/Madre/.test(daughter.error)); assert.equal((await people('Figlia')).length, 0);
+  const code = data('Doppiocodice', 8); await add({ ...code, email: '' }); await add({ surname: 'Doppiocodice', name: 'Rosa', phone: code.phone, email: code.email });
+  await refused(code, 2, 'il codice fiscale è di un’altra scheda');
+  // Scheda inserita dopo la registrazione, con la stessa email e altri dati: vale l'email.
+  const late = client(), lf = { ...data('Giusta', 9), name: 'Anna' }; assert.equal((await signUp(late, lf)).status, 200);
+  const wrong = await add({ surname: 'ÀNNA', name: ' giu sta', sex: 'M', birth: '1971-03-04', phone: '349 2223399', email: lf.email });
+  assert.equal((await plays(late, 660)).b.person, wrong.id);
+  const fixed = (await desk('/api/people/' + wrong.id)).person; assert.deepEqual([fixed.surname, fixed.name, fixed.sex, fixed.birth, fixed.phone], ['Giusta', 'Anna', 'F', '1970-03-04', '349 222 3309']);
 
-  // Stessa email: entra nella sua scheda e trova il suo credito. Si aggiunge solo ciò che mancava.
-  const f = data('Ritrovata', 7), p = await add({ surname: 'Ritrovata', name: 'Rosa', phone: '035 111222', email: 'Ritrovata@Example.com', city: 'Milano' });
+  // Stessa email: entra nella sua scheda e trova il suo credito. Dove i dati sono diversi valgono i suoi.
+  const f = data('Ritrovata', 7), p = await add({ surname: 'Ritrovata', name: 'Rosa', phone: '035 111222', email: 'Ritrovata@Example.com', city: 'Milano', address: 'Via Vecchia 1' });
+  // Omocodia: è lo stesso codice, scritto come sulla tessera.
+  const omo = CF.compute({ ...f, code: place.code }).slice(0, 14) + 'Q', card = omo + CF.check(omo); await pool.query('UPDATE people SET cf = $2 WHERE id = $1', [p.id, card]);
+  const w = R.add(R.today(), 12), { b: [old] } = await desk('/api/bookings', form({ court: 's1', sport: 'squash', date: w, dates: [w], start: 600, dur: 60, np: 2, person: p.id, phone: p.phone }));
   assert.equal((await desk('/api/credits', { key: crypto.randomUUID(), person: p.id, paid: 1500, bonus: 0 })).status, 200);
   const c = client(), r = await signUp(c, f);
   assert.equal(r.status, 200); assert.equal(r.user.role, 'giocatore'); assert.equal((await people('Ritrovata')).length, 1);
-  // Tariffa e credito li trova subito; i dati che al circolo mancavano arrivano con la prima prenotazione.
-  assert.equal((await c('/api/play')).purse, 1500); assert.equal((await c('/api/play')).share, true); assert.equal((await desk('/api/people/' + p.id)).person.birth, '');
+  // Tariffa e credito li trova subito; i dati della scheda cambiano solo con la prima prenotazione.
+  assert.equal((await c('/api/play')).purse, 1500); assert.equal((await c('/api/play')).share, true); assert.equal((await desk('/api/people/' + p.id)).person.city, 'Milano');
   assert.equal((await plays(c, 600)).b.person, p.id); await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [R.add(R.today(), 13)]);
   const now = (await desk('/api/people/' + p.id)).person;
-  assert.deepEqual([now.phone, now.email, now.city, now.address, now.birth, now.cf], ['035 111222', 'Ritrovata@Example.com', 'Milano', '', '1970-03-04', CF.compute({ ...f, code: place.code })]);
+  assert.deepEqual([now.phone, now.email, now.city, now.address, now.birth, now.cf], ['349 222 3307', 'ritrovata@example.com', 'Bergamo', 'Via Nuova 9', '1970-03-04', card]);
+  assert.equal(now.credit, 1500); assert.equal((await state(w, w)).b.find(x => x.id === old.id).phone, '349 222 3307', 'anche nelle prenotazioni da fare');
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [old.id]);
   assert.equal((await desk('/api/people/search', { q: now.cf })).people[0].id, p.id);
   assert.equal((await signUp(client(), f)).status, 409, 'una volta sola');
 });

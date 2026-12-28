@@ -127,7 +127,7 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
       res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : url.pathname === '/' ? 'no-store' : 'no-cache' });
       res.end(req.method === 'HEAD' ? undefined : body);
     } catch (e) {
-      if (e instanceof Fail) return send(e.status, { error: e.message });
+      if (e instanceof Fail) return send(e.status, { error: e.message, ...e.data });
       // Due richieste nello stesso istante: il database ne accetta una sola.
       if (e.constraint === 'users_person') return send(409, { error: 'Questa persona è già collegata a un altro accesso.' });
       if (e.constraint === 'users_person_fk') return send(409, { error: 'La persona scelta non è più in anagrafica.' });
