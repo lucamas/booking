@@ -17,7 +17,7 @@ const mail = async m => { if (mailDown) throw new Error('prova'); mails.push(m);
 /** Chiede il codice e si registra con quello arrivato. */
 const signUp = async (c, f) => { const r = await c('/api/register/code', f); return r.status === 200 ? c('/api/register', { ...f, code: mails.findLast(m => m.to === f.email).subject.slice(0, 6) }) : r; };
 /** Una tessera si vende solo con la scheda completa: nelle prove che riguardano altro si completa qui. */
-const fill = id => pool.query(`UPDATE people SET birth = coalesce(birth, '1980-01-01'), birth_code = 'A794', birth_place = 'Bergamo (BG)', cf = CASE WHEN cf = '' THEN 'PROVA' || id ELSE cf END, address = 'Via Prova 1', cap = '24100', city = 'Bergamo', prov = 'BG' WHERE id = $1 AND address = ''`, [id]);
+const fill = id => pool.query(`UPDATE people SET birth = coalesce(birth, '1980-01-01'), birth_code = 'A794', birth_place = 'Bergamo (BG)', cf = CASE WHEN cf = '' THEN 'PROVA' || id ELSE cf END, address = 'Via Prova 1', cap = '24100', city = 'Bergamo', prov = 'BG', email = CASE WHEN email = '' THEN 'prova' || id || '@example.com' ELSE email END WHERE id = $1 AND (address = '' OR email = '')`, [id]);
 const client = () => {
   let cookie = '';
   const c = async (path, body, headers = {}) => {
@@ -724,14 +724,19 @@ test('tessere: la scheda completata durante la vendita si salva con la tessera, 
   const t0 = R.today(), end = R.add(t0, 90), { type } = await boss('/api/card-types', { name: 'Con scheda', price: 2000, expires: end });
   const { person: p } = await desk('/api/people', { surname: 'Nuovosocio', name: 'Ada', phone: '333 000 0000' }), get = async () => (await desk('/api/people/' + p.id)).person;
   const [place] = (await desk('/api/places', { q: 'Bergamo', birth: '1990-05-01' })).places;
-  const full = { ...p, sex: 'F', birth: '1990-05-01', place, address: 'Via Roma 1', cap: '24100', city: 'Bergamo', prov: 'BG' };
+  const full = { ...p, sex: 'F', birth: '1990-05-01', place, address: 'Via Roma 1', cap: '24100', city: 'Bergamo', prov: 'BG', email: 'ada.nuova@example.com' };
   const sell = details => desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 2000, end, details });
-  for (const [o, m] of [[{ address: ' ' }, /manca: via/], [{ sex: '' }, /codice fiscale/], [{ cap: '', city: '' }, /mancano: CAP, comune/]]) { const r = await sell({ ...full, ...o }); assert.equal(r.status, 400); assert.match(r.error, m); }
+  for (const [o, m] of [[{ address: ' ' }, /manca: via/], [{ sex: '' }, /codice fiscale/], [{ cap: '', city: '' }, /mancano: CAP, comune/], [{ email: ' ' }, /manca: email/]]) { const r = await sell({ ...full, ...o }); assert.equal(r.status, 400); assert.match(r.error, m); }
   assert.equal((await sell({ ...full, rev: p.rev + 1 })).status, 409);
   const none = await desk('/api/memberships', { person: p.id, type: type.id, start: t0, price: 2000, end, asIs: true }); assert.equal(none.status, 400); assert.match(none.error, /mancano: data di nascita/);
   let now = await get(); assert.deepEqual([now.address, now.card, now.rev], ['', null, p.rev], 'niente a metà');
   assert.equal((await sell(full)).status, 200);
-  now = await get(); assert.deepEqual([now.city, now.card, now.place.label, now.cf.length, R.missingData(now)], ['Bergamo', end, place.label, 16, []]);
+  now = await get(); assert.deepEqual([now.city, now.card, now.place.label, now.cf.length, R.missingForCard(now)], ['Bergamo', end, place.label, 16, []]);
+  // Un minorenne può non avere l'email; chi compie 18 anni oggi no.
+  const { person: k } = await desk('/api/people', { surname: 'Nuovosocio', name: 'Leo', phone: '333 000 0000' }), y = n => `${+t0.slice(0, 4) - n}${t0.slice(4)}`.replace('02-29', '02-28');
+  const kid = birth => desk('/api/memberships', { person: k.id, type: type.id, start: t0, price: 2000, end, details: { ...full, id: k.id, rev: k.rev, surname: k.surname, name: k.name, sex: 'M', birth, email: '' } });
+  assert.match((await kid(y(18))).error, /manca: email/); assert.equal((await kid(R.add(y(18), 1))).status, 200);
+  assert.deepEqual(['2008-02-29', '2008-03-01'].map(b => R.isMinor(b, '2026-02-28')), [true, true]); assert.equal(R.isMinor('2008-02-29', '2026-03-01'), false);
   // Se la tessera non si può vendere, nemmeno la scheda cambia.
   assert.equal((await sell({ ...now, city: 'Milano' })).status, 409); assert.equal((await get()).city, 'Bergamo');
 });

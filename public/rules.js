@@ -429,6 +429,9 @@ export function courseRates(l, freq, n, on = today()) {
   return from.filter(r => r.at >= now).map(({ c, due, at }) => at > on ? { due, c } : { due: on, c: Math.min(c, Math.ceil(Math.round(c * part) / 100) * 100), full: c, to });
 }
 
-/** Cosa manca nella scheda di una persona per il modulo di tesseramento: [casella, nome]. L'email è facoltativa. */
+/** Cosa manca nei dati personali: [casella, nome]. */
 export const missingData = p => [['surname', 'cognome'], ['name', 'nome'], ['birth', 'data di nascita'], ['place', 'luogo di nascita'], ['cf', 'codice fiscale'], ['address', 'via e numero civico'], ['cap', 'CAP'], ['city', 'comune'], ['prov', 'provincia (EE per l’estero)'], ['phone', 'telefono']]
   .filter(([k]) => !(typeof p[k] === 'string' ? p[k].trim() : p[k]));
+export const isMinor = (birth, on = today()) => !!birth && +birth.slice(0, 4) + 18 + birth.slice(4) > on;
+/** Cosa manca per diventare socio: gli stessi dati, più l'email. I minorenni possono non averla, perché quella di un genitore può stare su una persona sola. */
+export const missingForCard = p => [...missingData(p), ...p.email?.trim() || isMinor(p.birth) ? [] : [['email', 'email']]];
