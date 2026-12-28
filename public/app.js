@@ -203,14 +203,15 @@ function vSum() {
  <div class="two"><section><h3>Occupazione per campo e fascia oraria</h3><table><thead><tr><th>Campo</th><th>Fino alle 13</th><th>13-18</th><th>Dalle 18</th><th>Totale</th></tr></thead><tbody>${cs.map(c => `<tr><td>${cn(c.id)}</td>${bands.map(b => cell(c.id, b)).join('')}</tr>`).join('')}</tbody></table></section>
  <section>${rl.length ? `<h3>Da restituire</h3>${rl.map(row).join('')}<br>` : ''}<h3>Da incassare</h3>${dl.slice(0, U.all ? 999 : 10).map(row).join('') || '<p class="mut">Nulla da incassare.</p>'}${dl.length > 10 ? `<button data-a="all" style="margin-top:12px">${U.all ? 'Mostra meno' : `Mostra tutte (${dl.length})`}</button>` : ''}</section></div>`;
 }
-/** Ricavi del giorno: una riga per argomento, una colonna per azienda. Finché il giorno scelto non è arrivato si vedono i puntini. */
+/** Ricavi del giorno: una riga per argomento e per ogni corso incassato, una colonna per azienda. Finché il giorno scelto non è arrivato si vedono i puntini. */
 function vBalance() {
-  const rows = S.bal?.date === U.date ? S.bal.rows : null, firms = Object.keys(CO.COMPANIES), used = S.used[U.date] || 0;
-  const of = (k, f) => f ? rows[k]?.[f] ?? 0 : firms.reduce((s, x) => s + of(k, x), 0), tot = f => Object.keys(R.INCOME).reduce((s, k) => s + of(k, f), 0);
+  const rows = S.bal?.date === U.date ? S.bal.rows : null, courses = rows ? S.bal.courses : [], firms = Object.keys(CO.COMPANIES), used = S.used[U.date] || 0;
+  const lines = Object.entries(R.INCOME).flatMap(([k, l]) => k === 'corsi' && courses.length ? Object.keys(SPORTS).flatMap(s => courses.filter(c => c.sport === s)).map(c => ['corso-' + c.id, `${esc(c.name)} <span class="mut small">corso di ${SPORTS[c.sport].n.toLowerCase()}</span>`]) : [[k, l]]);
+  const of = (k, f) => f ? rows[k]?.[f] ?? 0 : firms.reduce((s, x) => s + of(k, x), 0), tot = f => lines.reduce((s, [k]) => s + of(k, f), 0);
   const money = fn => rows ? eur(fn()) : '…', cell = (k, f) => `<td${rows && !of(k, f) ? ' class="mut"' : ''}>${money(() => of(k, f))}</td>`;
   return dateBar('') + `<div class="figs"><div><b>${money(() => tot())}</b>ricavi del giorno</div>${firms.map(f => `<div><b>${money(() => tot(f))}</b>${esc(firm(f))}</div>`).join('')}</div>
  <div class="users balance"><table><thead><tr><th>Ricavi</th>${firms.map(f => `<th>${esc(firm(f))}</th>`).join('')}<th>Totale</th></tr></thead>
- <tbody>${Object.entries(R.INCOME).map(([k, l]) => `<tr><td>${l}</td>${firms.map(f => cell(k, f)).join('')}${cell(k)}</tr>`).join('')}</tbody>
+ <tbody>${lines.map(([k, l]) => `<tr><td>${l}</td>${firms.map(f => cell(k, f)).join('')}${cell(k)}</tr>`).join('')}</tbody>
  <tfoot><tr><td>Totale</td>${firms.map(f => `<td>${money(() => tot(f))}</td>`).join('')}<td>${money(() => tot())}</td></tr></tfoot></table></div>
  <p class="mut small" style="margin-top:14px">Conta il denaro incassato in questo giorno, IVA compresa, anche per partite di altri giorni. Le quote restituite sono già tolte. La luce sta nello sport, il campo delle lezioni nelle lezioni.</p>
  <p class="mut small" style="margin-top:6px">Ciò che si paga con il conto crediti non compare, perché è già un ricavo al momento della ricarica${used > 0 ? `: in questo giorno sono ${eur(used)}` : ''}.</p>`;

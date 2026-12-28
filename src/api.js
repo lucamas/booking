@@ -788,13 +788,15 @@ export const routes = {
   'GET /api/balance': [STAFF, async ({ pool, q }) => {
     const d = date(q.date), rows = {};
     const add = (k, company, n) => { if (n) { rows[k] ??= {}; rows[k][company] = (rows[k][company] ?? 0) + n; } };
-    for (const r of (await pool.query(`SELECT CASE WHEN y.membership_id IS NOT NULL THEN 'tessere' WHEN y.credit_id IS NOT NULL THEN 'ricariche' WHEN y.sale_id IS NOT NULL THEN 'articoli' WHEN y.enrolment_id IS NOT NULL THEN 'attivita' WHEN y.rate_id IS NOT NULL THEN 'corsi-' || k.sport
+    for (const r of (await pool.query(`SELECT CASE WHEN y.membership_id IS NOT NULL THEN 'tessere' WHEN y.credit_id IS NOT NULL THEN 'ricariche' WHEN y.sale_id IS NOT NULL THEN 'articoli' WHEN y.enrolment_id IS NOT NULL THEN 'attivita' WHEN y.rate_id IS NOT NULL THEN 'corso-' || k.id
         WHEN b.type = 'lezione' THEN 'lezioni' ELSE b.sport END AS k, y.company, sum(y.amount - y.art) AS n, sum(y.art) AS art
       FROM payments y LEFT JOIN bookings b ON b.id = y.booking_id
         LEFT JOIN course_rates r ON r.id = y.rate_id LEFT JOIN course_enrolments e ON e.id = r.enrolment_id LEFT JOIN courses k ON k.id = e.course_id WHERE (y.at AT TIME ZONE '${R.TZ}')::date = $1 GROUP BY 1, 2`, [d])).rows) {
       add(r.k, r.company, r.n); add('articoli', r.company, r.art);
     }
-    return { date: d, rows };
+    const ids = Object.keys(rows).filter(k => k.startsWith('corso-')).map(k => +k.slice(6));
+    const courses = ids.length ? (await pool.query('SELECT id, name, sport FROM courses WHERE id = ANY ($1) ORDER BY lower(name), id', [ids])).rows : [];
+    return { date: d, rows, courses };
   }],
   'POST /api/check': [STAFF, async ({ pool, q }) => {
     const cfg = await config(pool), d0 = date(q.date), old = q.id ? (await pool.query(`SELECT ${COLS} FROM bookings WHERE id = $1`, [int(q.id, 1, 2 ** 31 - 1, 'Codice')])).rows[0] : null;
