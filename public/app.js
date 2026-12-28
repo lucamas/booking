@@ -33,12 +33,14 @@ const boss = () => ME?.role === 'gestore';
 /** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
 const conf = () => U.tab !== 'conf' ? '' : U.conf || (boss() && S.cfg && !S.cfg.checked ? 'set' : 'sum');
 
+/** L'accesso è un'altra pagina, allo stesso indirizzo: la mostra il server a chi non è entrato. */
+function toLogin() { ME = null; hide(); app.innerHTML = ''; location.replace('/'); }
 async function call(method, path, body) {
   let r;
   try { r = await fetch(path, { method, headers: { 'X-App': '1', 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); }
   catch { throw new Error('Connessione assente: nulla è stato confermato. Controlla e riprova.'); }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401 && ME && path !== '/api/login') { if (!staff()) location.replace('/giocatori'); ME = null; hide(); draw(); }
+  if (r.status === 401 && ME) toLogin();
   if (!r.ok) throw Object.assign(new Error(d.error || 'Errore del server. Riprova tra poco.'), { status: r.status });
   return d;
 }
@@ -107,7 +109,7 @@ const FUNCS = [
 ];
 const func = k => FUNCS.find(f => f[0] === k)[2];
 function nav() {
-  if (!staff() || ME.must_change || !S.cfg) return '';
+  if (!staff() || !S.cfg) return '';
   const { todo: open, done } = S.docs, slips = S.cfg.doc.on || open.length || done.length; // l'icona compare solo se il registratore si usa
   return FUNCS.filter(([k]) => k !== 'docs' || slips || U.tab === k).map(([k, l, i, a = 'tab']) => {
     const why = k === 'conf' ? boss() && !S.cfg.checked && 'tariffe da controllare' : k === 'docs' && (done.some(r => r.st !== 'emesso') ? 'uno da controllare' : open.some(t => t.n < 0) ? 'uno da annullare' : open.length > 0 && 'da stampare'), todo = !!why, t = l + (why ? ': ' + why : '');
@@ -1135,10 +1137,8 @@ function draw() {
   document.title = club ? `${club} - TheClub` : 'TheClub';
   $('#club').innerHTML = club ? `<picture><source media="(max-width:1200px)" srcset="/icon.svg"><img src="/logo.svg" alt="TheClub"></picture><span>${esc(club)}</span>` : '<img src="/logo.svg" alt="TheClub">';
   $('#nav').innerHTML = ME ? nav() : '';
-  $('#who').innerHTML = ME ? ME.must_change || staff() ? `<span>${esc(ME.name)}</span><span class="row"><button data-a="logout">Esci</button></span>`
+  $('#who').innerHTML = ME ? staff() ? `<span>${esc(ME.name)}</span><span class="row"><button data-a="logout">Esci</button></span>`
     : `<details class="me"${$('#who details')?.open ? ' open' : ''}><summary id="me-menu" aria-label="Menu di ${esc(ME.name)}">${ico('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>')}<span>${esc(ME.name)}</span></summary><div><p class="nm2">${esc(ME.name)}</p>${S.who ? '<button data-a="me">I miei dati</button>' : ''}<button data-a="pw">Cambia password</button><button data-a="logout">Esci</button></div></details>` : '';
-  if (!ME) { app.innerHTML = `<form class="login" data-f="login"><h2>Accedi</h2><label>Nome utente<input name="login" id="l-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label><label>Password<input name="password" id="l-pass" type="password" autocomplete="current-password" required></label><p class="err" role="alert"></p><button class="main">Entra</button><p class="mut small">Hai dimenticato la password? Chiedine una nuova alla segreteria.</p></form>`; return; }
-  if (ME.must_change) { app.innerHTML = `<div class="login"><div><h2>Scegli la tua password</h2><p class="mut" style="margin-top:6px">Quella che hai usato è provvisoria.</p></div></div>`; app.firstChild.insertAdjacentHTML('beforeend', pwForm()); return; }
   const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
   app.innerHTML = staff() ? vSeg() : vPlay();
   const c2 = $('#cal'); if (c2) { if (pos) c2.scrollTo(...pos); else c2.scrollTop = Math.max(0, px(Math.min(R.clock().min, 1020) - R.hours(S.cfg, U.date).open - 60)); }
@@ -1649,7 +1649,7 @@ const ACT = {
 
   pw() { D = { k: 'pw' }; show(); },
   async me() { const { me } = await get('/api/play/me'); D = { k: 'me', me }; show(); },
-  async logout() { await post('/api/logout'); if (!staff()) return location.replace('/giocatori'); ME = null; S = empty(); hide(); draw(); },
+  async logout() { await post('/api/logout'); toLogin(); },
 };
 /** Dopo una vendita o una ricarica: l'incasso è fatto, si può stampare lo scontrino. */
 function paidDlg(kind, id, n, title) { D = { k: 'paid', kind, id, n, title }; show(); }
@@ -1684,9 +1684,7 @@ async function run(fn) {
 }
 const FORMS = {
   async me(q) { await post('/api/play/me', { ...q, rev: D.me.rev }); hide(); await refresh(); toast('Dati salvati'); },
-  async login(d) { ME = (await post('/api/login', d)).user; S = empty(); badCo = {}; // niente dati di chi era entrato prima
-    U.tab = 'cal'; U.conf = ''; U.date = U.pday = today(); await refresh(); },
-  async password(d) { await post('/api/password', d); ME.must_change = false; hide(); await refresh(); toast('Password cambiata'); },
+  async password(d) { await post('/api/password', d); hide(); await refresh(); toast('Password cambiata'); },
 };
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, k = f.dataset.f; if (!k) return;
   act(() => FORMS[k](Object.fromEntries(new FormData(f))).catch(x => { if (!f.isConnected) throw x; f.querySelector('.err').textContent = x.message; })); });
@@ -1857,11 +1855,11 @@ document.addEventListener('change', e => {
 
 // ---------- aggiornamento automatico: le modifiche degli altri compaiono da sole ----------
 const typing = () => { const a = document.activeElement; return app.contains(a) && /INPUT|SELECT/.test(a.tagName) && a.id !== 'find'; };
-async function poll() { if (!ME || ME.must_change || document.hidden || D || G || busy || typing()) return; try { if (await load() && !D && !G && !typing()) draw(); } catch { /* riprova al giro dopo */ } }
+async function poll() { if (!ME || document.hidden || D || G || busy || typing()) return; try { if (await load() && !D && !G && !typing()) draw(); } catch { /* riprova al giro dopo */ } }
 setInterval(poll, 15000);
 document.addEventListener('visibilitychange', poll);
 
-act(async () => { try { ME = (await get('/api/me')).user; await refresh();
+act(async () => { try { ME = (await get('/api/me')).user; if (!ME || ME.must_change) return toLogin(); await refresh();
   let again = false; try { again = boss() && sessionStorage.getItem('doc-test'); sessionStorage.removeItem('doc-test'); } catch { /* senza memoria non si riparte */ }
   if (again) { U.tab = 'conf'; U.conf = 'doc'; draw(); await ACT['doc-test'](); }
 } catch (e) { app.innerHTML = `<p class="err">${esc(e.message)}</p>`; } });

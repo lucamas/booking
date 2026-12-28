@@ -1,4 +1,4 @@
-// Pagina dei giocatori. Per ora accesso e registrazione: dopo si passa alla prenotazione, che sta ancora in app.js.
+// Accesso di tutti e registrazione dei giocatori. Il server la mostra in / a chi non è ancora entrato; poi lo stesso indirizzo apre l'app, secondo il ruolo.
 import * as CF from './cf.js';
 import { today } from './rules.js';
 
@@ -154,6 +154,6 @@ app.addEventListener('click', e => {
   b.setAttribute('aria-label', shown ? 'Nascondi la password' : 'Mostra la password');
 });
 
-// Chi è già entrato come giocatore non deve rifarlo. Con un accesso del personale aperto si vede comunque questa pagina.
+// Chi è già entrato arriva qui solo con una password provvisoria da cambiare.
 const me = await call('/api/me').then(r => r.user, () => null);
-if (me?.role !== 'giocatore') login(); else if (me.must_change) choose(me); else go();
+if (!me) login(); else if (me.must_change) choose(me); else go();
