@@ -197,8 +197,8 @@ function vSum() {
   const cell = (c, b) => { const v = occ(c, b); return v === null ? '<td>-</td>' : `<td class="h" style="--p:${v}">${v}%</td>`; };
   return dateBar(`<div class="chips" style="margin:0"><button data-a="range" data-v="1" ${on(U.range === 1)}>Un giorno</button><button data-a="range" data-v="7" ${on(U.range === 7)}>7 giorni</button></div>`) +
     `<div class="figs"><div><b>${all === null ? '-' : all + '%'}</b>campi occupati</div><div><b>${eur(tot)}</b>valore delle prenotazioni</div>${sold ? `<div><b>${eur(sold)}</b>articoli venduti</div>` : ''}<div><b>${eur(left)}</b>da incassare</div>${back ? `<div><b>${eur(back)}</b>da restituire</div>` : ''}<div><b>${eur(cash)}</b>${U.range === 1 ? 'incassati in questo giorno' : 'incassati in questi giorni'}</div>${used ? `<div><b>${eur(used)}</b>pagati con il conto crediti</div>` : ''}</div>
- <section class="firms" aria-labelledby="firms"><h3 id="firms">Incassi per azienda</h3><div class="figs">${firms.map(k => `<div><b>${eur(cashOf(k))}</b>${esc(S.firms[k] || CO.COMPANIES[k].n)}<br><span class="mut small">${k === 'soci' ? 'quote, iscrizioni e ricariche dei soci, tessere' : 'quote, iscrizioni e ricariche dei frequentatori, tutti gli articoli'}</span></div>`).join('')}</div>
- <p class="mut small">Quote e ricariche del conto crediti vanno all’azienda di chi paga: conta se è socio il giorno della partita o della ricarica. I posti senza nome seguono chi ha prenotato. Le iscrizioni alle attività sociali seguono chi si iscrive: conta se è socio il giorno in cui paga. Gli articoli vanno sempre all’azienda fiscale, anche se li compra un socio.</p></section>
+ <section class="firms" aria-labelledby="firms"><h3 id="firms">Incassi per azienda</h3><div class="figs">${firms.map(k => `<div><b>${eur(cashOf(k))}</b>${esc(S.firms[k] || CO.COMPANIES[k].n)}<br><span class="mut small">${k === 'soci' ? 'quote, iscrizioni e ricariche dei soci, tessere' : 'quote e iscrizioni dei frequentatori, tutti gli articoli'}</span></div>`).join('')}</div>
+ <p class="mut small">Le quote vanno all’azienda di chi paga: conta se è socio il giorno della partita. Le ricariche del conto crediti sono solo dei soci. I posti senza nome seguono chi ha prenotato. Le iscrizioni alle attività sociali seguono chi si iscrive: conta se è socio il giorno in cui paga. Gli articoli vanno sempre all’azienda fiscale, anche se li compra un socio.</p></section>
  <p class="mut small" style="margin:0 0 24px">Gli incassi contano il giorno in cui la quota è stata segnata come pagata, anche per partite di altri giorni, le tessere e gli articoli del Proshop venduti quel giorno, le iscrizioni alle attività sociali e le ricariche del conto crediti, senza lo sconto. Così si confrontano con la cassa. Quello che si paga con il conto crediti è a parte, perché è già stato incassato con la ricarica.</p>
  <div class="two"><section><h3>Occupazione per campo e fascia oraria</h3><table><thead><tr><th>Campo</th><th>Fino alle 13</th><th>13-18</th><th>Dalle 18</th><th>Totale</th></tr></thead><tbody>${cs.map(c => `<tr><td>${cn(c.id)}</td>${bands.map(b => cell(c.id, b)).join('')}</tr>`).join('')}</tbody></table></section>
  <section>${rl.length ? `<h3>Da restituire</h3>${rl.map(row).join('')}<br>` : ''}<h3>Da incassare</h3>${dl.slice(0, U.all ? 999 : 10).map(row).join('') || '<p class="mut">Nulla da incassare.</p>'}${dl.length > 10 ? `<button data-a="all" style="margin-top:12px">${U.all ? 'Mostra meno' : `Mostra tutte (${dl.length})`}</button>` : ''}</section></div>`;
@@ -510,7 +510,7 @@ function vEnrols(a) {
   return `<button class="link back-to" id="acts-back" data-a="acts-back">‹ Attività sociali</button><div class="bar"><h2>${esc(a.name)}</h2>${R.canEnrol(a) ? `<button class="main" id="enrol-new" data-a="enrol" data-id="${a.id}">Nuova iscrizione</button>` : ''}</div>
  <p class="mut">${[a.start ? (a.end ? `Dal ${itD(a.start)} al ${itD(a.end)}` : longD(a.start) + ' ' + a.start.slice(0, 4)) : 'Senza data', a.price ? eur(a.price) + ' a persona' : 'Gratuita', a.members ? 'Solo per i soci' : 'Aperta a tutti', !R.canEnrol(a) && (R.isOver(a) ? 'Finita' : 'Iscrizioni chiuse')].filter(Boolean).join(' · ')}</p>
  <div class="figs acts-figs"><div><b>${a.n}</b>${a.n === 1 ? 'iscritto' : 'iscritti'}</div>${pay || a.price ? `<div><b>${eur(a.cash)}</b>pagati</div><div><b>${eur(a.due)}</b>da incassare</div>` : ''}</div>
- ${xs.length ? `<div class="users enrols"><table><thead><tr><th>Cognome e nome</th><th>Quota</th><th>Telefono</th><th>Categoria</th><th>Iscrizione</th>${slips ? '<th>Scontrino</th>' : ''}<th></th></tr></thead><tbody>${xs.map(e => `<tr><td>${who(e)}</td><td><div class="fee">${paid(e)}</div></td><td>${esc(e.phone ?? '')}</td><td>${e.who ? R.CATS[catOf(e)] : ''}</td><td>${itD(R.clock(Date.parse(e.at)).date)}</td>${slips ? `<td>${e.todo < 0 ? '<button class="link" data-a="tab" data-v="docs">Da annullare</button>' : docCell('enrol', e)}</td>` : ''}<td><button class="danger" data-a="enrol-del" data-id="${e.id}" aria-label="Annulla l’iscrizione di ${esc(e.who || 'persona eliminata')}">Annulla</button></td></tr>`).join('')}</tbody></table></div>`
+ ${xs.length ? `<div class="users enrols"><table><thead><tr><th>Cognome e nome</th><th>Quota</th><th>Telefono</th><th>Categoria</th><th>Iscrizione</th>${slips ? '<th>Scontrino</th>' : ''}<th></th></tr></thead><tbody>${xs.map(e => `<tr><td>${who(e)}</td><td><div class="fee">${paid(e)}</div></td><td>${esc(e.phone ?? '')}</td><td>${e.who ? R.CATS[e.card ? 'socio' : 'esterno'] : ''}</td><td>${itD(R.clock(Date.parse(e.at)).date)}</td>${slips ? `<td>${e.todo < 0 ? '<button class="link" data-a="tab" data-v="docs">Da annullare</button>' : docCell('enrol', e)}</td>` : ''}<td><button class="danger" data-a="enrol-del" data-id="${e.id}" aria-label="Annulla l’iscrizione di ${esc(e.who || 'persona eliminata')}">Annulla</button></td></tr>`).join('')}</tbody></table></div>`
     : `<div class="closed"><h3>Nessun iscritto</h3><p class="mut">${R.canEnrol(a) ? 'Inizia con “Nuova iscrizione”.' : 'Le iscrizioni sono chiuse.'}</p></div>`}`;
 }
 /** Perché la persona scelta non si può iscrivere, oppure la sua categoria. */
@@ -608,12 +608,11 @@ async function deliver(r, st) {
 // ---------- conto crediti ----------
 const pctText = n => n.toLocaleString('it-IT', { maximumFractionDigits: 2 }) + '%';
 function vCreditSet() {
-  const { pct, who } = S.cfg.credit;
-  return `<h3>Sconto sulle ricariche</h3><p class="mut">Lo sconto è credito in più: chi ricarica paga l’importo intero e sul conto ne trova di più. Vale per le prossime ricariche, quelle già fatte restano com’erano.</p>
- <div class="set credit"><label>Sconto in percentuale<input type="number" min="0" max="100" step="0.5" inputmode="decimal" id="c-credit-pct" data-cfg="credit.pct" value="${pct}"></label>
- <label>A chi spetta<select id="c-credit-who" data-cfg="credit.who">${opts([['soci', 'Solo ai soci'], ['tutti', 'Ai soci e ai frequentatori']], who)}</select></label></div>
- <p class="tot">${pct ? `Con ${eur(10000)} pagati, sul conto ${who === 'tutti' ? `arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 'socio', 10000))}</b>, per soci e frequentatori.` : `di un socio arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 'socio', 10000))}</b>, su quello di un frequentatore ${eur(10000)}.`}` : 'Ora non c’è nessuno sconto: sul conto arriva l’importo pagato.'}</p>
- <h3>Rettifica del credito</h3><p class="mut">Aggiunge o toglie credito a una persona, con una descrizione. È un’operazione di servizio: non conta negli incassi della giornata né nel bilancio e non prevede scontrino. Resta tra i movimenti del conto.</p>
+  const { pct } = S.cfg.credit;
+  return `<h3>Sconto sulle ricariche</h3><p class="mut">Il conto crediti è solo per i soci. Lo sconto è credito in più: chi ricarica paga l’importo intero e sul conto ne trova di più. Vale per le prossime ricariche, quelle già fatte restano com’erano.</p>
+ <div class="set credit"><label>Sconto in percentuale<input type="number" min="0" max="100" step="0.5" inputmode="decimal" id="c-credit-pct" data-cfg="credit.pct" value="${pct}"></label></div>
+ <p class="tot">${pct ? `Con ${eur(10000)} pagati, sul conto arrivano <b>${eur(10000 + R.creditBonus(S.cfg, 10000))}</b>.` : 'Ora non c’è nessuno sconto: sul conto arriva l’importo pagato.'}</p>
+ <h3>Rettifica del credito</h3><p class="mut">Aggiunge credito a un socio, o lo toglie a chiunque ne abbia, con una descrizione. È un’operazione di servizio: non conta negli incassi della giornata né nel bilancio e non prevede scontrino. Resta tra i movimenti del conto.</p>
  <button id="adjust" style="margin-top:12px" data-a="adjust">Aggiungi o togli credito</button>`;
 }
 /** Che cos'è un movimento: ricarica, rettifica, pagamento o restituzione, e per che cosa. */
@@ -626,28 +625,29 @@ function vCredits() {
  ${xs.length ? `<div class="users"><table><thead><tr><th>Quando</th><th>Persona</th><th>Movimento</th><th>Importo</th><th>Saldo dopo</th>${slips ? '<th>Scontrino</th>' : ''}</tr></thead><tbody>${xs.map(k => `<tr class="${k.person ? '' : 'off'}"><td>${when(k.at)}</td><td>${k.person ? `<button class="link" data-a="card" data-id="${k.person}">${esc(k.who)}</button>` : 'Persona eliminata'}</td><td>${moveText(k)}</td><td class="${k.amount > 0 ? 'in' : ''}">${k.amount > 0 ? '+' : '−'} ${eur(Math.abs(k.amount))}</td><td>${k.person ? `<b>${eur(k.balance)}</b>` : ''}</td>${slips ? `<td>${docCell('credit', k)}</td>` : ''}</tr>`).join('')}</tbody></table></div>${n > xs.length ? `<p class="mut" style="margin-top:12px">Sono le ultime ${xs.length} di ${n}: usa la ricerca per trovare le altre.</p>` : ''}`
     : `<div class="closed"><h3>${q ? 'Nessun movimento trovato' : 'Nessun movimento'}</h3><p class="mut">${q ? 'Controlla la ricerca.' : 'Qui compaiono le ricariche e i pagamenti fatti con il credito, con il saldo di ogni persona.'}</p></div>`}`;
 }
-const catOf = p => p.card ? 'socio' : 'esterno';
 /** Importo scritto nella finestra di ricarica, in centesimi; 0 se manca o non è valido. */
 const topPaid = () => { const n = Math.round(+D.amount * 100); return n >= 1 && n <= 1e6 ? n : 0; };
-const topWho = p => p ? '' : 'Se non c’è, aggiungila con il +.';
+const topWho = p => p ? '' : 'Possono ricaricare solo i soci.';
+const NOT_MEMBER = '<span class="err">Il conto crediti è solo per i soci.</span>';
+const topOk = () => D.f.person?.card && topPaid();
 /** Il conto come una carta: di chi è, categoria e saldo, sopra le linee di un campo. acts = pulsanti. */
 const wallet = (p, acts = '') => `<div class="wallet${p ? '' : ' off'}"><svg class="lines" viewBox="112 8 200 154" preserveAspectRatio="xMinYMid slice" aria-hidden="true"><path d="M120 18H306V152H120ZM120 40H306M120 130H306M168 40V130M168 85H258M258 40V130M213 6V164"/></svg>
  <div class="top"><span>Conto crediti</span>${p && 'card' in p ? `<span class="cat${p.card ? ' soc' : ''}">${p.card ? 'Socio' : 'Frequentatore'}</span>` : ''}</div>
  <div class="bal"><small>Saldo</small><b>${p ? eur(p.credit) : '- €'}</b></div>
  <div class="bot"><span>${p ? esc(p.surname + ' ' + p.name) : 'Scegli la persona'}</span>${acts && `<div class="row">${acts}</div>`}</div></div>`;
 /** Un taglio, con sotto lo sconto che spetta alla persona scelta. */
-const cutText = n => { const p = D.f.person, b = p ? R.creditBonus(S.cfg, catOf(p), n) : 0; return eur(n) + (b ? `<small>+ ${eur(b)}</small>` : ''); };
+const cutText = n => { const b = D.f.person?.card ? R.creditBonus(S.cfg, n) : 0; return eur(n) + (b ? `<small>+ ${eur(b)}</small>` : ''); };
 function topSum() {
-  const p = D.f.person, paid = topPaid(), pct = p ? R.creditPct(S.cfg, catOf(p)) : 0, bonus = p ? R.creditBonus(S.cfg, catOf(p), paid) : 0;
+  const p = D.f.person, paid = topPaid(), bonus = R.creditBonus(S.cfg, paid);
+  if (p && !p.card) return `${NOT_MEMBER} ${p.credit ? `I suoi ${eur(p.credit)} restano, e può ancora spenderli. ` : ''}Per ricaricare serve una tessera valida.<br><button id="r-sell" data-a="topup-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>`;
   if (!p || !paid) return p ? 'Scegli un importo.' : 'Scegli la persona e l’importo.';
-  const none = S.cfg.credit.pct && !pct ? 'Nessuno sconto: spetta solo ai soci.' : 'Nessuno sconto.';
-  return `<b>${eur(paid + bonus)}</b> sul conto<br>${bonus ? `${eur(paid)} pagati + ${eur(bonus)} di sconto (${pctText(pct)}).` : none} Il saldo diventa ${eur(p.credit + paid + bonus)}.`;
+  return `<b>${eur(paid + bonus)}</b> sul conto<br>${bonus ? `${eur(paid)} pagati + ${eur(bonus)} di sconto (${pctText(S.cfg.credit.pct)}).` : 'Nessuno sconto.'} Il saldo diventa ${eur(p.credit + paid + bonus)}.`;
 }
 const topText = () => 'Incassa' + (topPaid() ? ' ' + eur(topPaid()) : '');
 /** Aggiorna i conti senza ridisegnare la casella in cui si sta scrivendo. */
 function showTop() {
   $('#r-who').textContent = topWho(D.f.person); $('#r-card').innerHTML = wallet(D.f.person); $('#r-sum').innerHTML = topSum(); $('#rerr').textContent = '';
-  const b = $('#r-ok'); b.textContent = topText(); b.disabled = !D.f.person || !topPaid();
+  const b = $('#r-ok'); b.textContent = topText(); b.disabled = !topOk();
   for (const x of dlg.querySelectorAll('.cuts button')) { x.setAttribute('aria-pressed', +x.dataset.v === topPaid()); x.innerHTML = cutText(+x.dataset.v); }
 }
 function openTop(p) {
@@ -657,9 +657,12 @@ function openTop(p) {
 // Rettifica a mano del credito: D.sign = 1 aggiunge, -1 toglie.
 const adjWho = p => p ? '' : 'Se non c’è, inseriscila prima in Persone.';
 const adjOver = () => D.sign < 0 && D.f.person && topPaid() > D.f.person.credit;
-const adjOk = () => D.f.person && topPaid() && D.note.trim() && !adjOver();
+/** Si aggiunge credito solo a un socio; toglierlo si può sempre. */
+const adjNo = () => D.sign > 0 && D.f.person && !D.f.person.card;
+const adjOk = () => D.f.person && topPaid() && D.note.trim() && !adjOver() && !adjNo();
 function adjSum() {
   const p = D.f.person, n = topPaid();
+  if (adjNo()) return NOT_MEMBER + ' Per aggiungere credito serve una tessera valida.';
   if (adjOver()) return `<span class="err">${p.credit ? `Si possono togliere al massimo ${eur(p.credit)}.` : 'Sul conto non c’è credito da togliere.'}</span>`;
   return p && n ? `Il saldo passa da ${eur(p.credit)} a <b>${eur(p.credit + D.sign * n)}</b>` : 'Scegli la persona e l’importo.';
 }
@@ -966,7 +969,7 @@ function vDlg() {
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
     return `<h2 id="dt">${esc(D.title)}</h2>${D.own ? `<p class="mut" style="margin-bottom:12px">Sono tutti obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>` : D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono per il modulo di tesseramento. Solo l’email è facoltativa.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
-      : `<div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>`}${p.id && !D.sale ? wallet(p, '<button data-a="person-moves">Movimenti</button><button class="go" data-a="person-topup">Ricarica</button>') : ''}<div class="f">
+      : `<div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>`}${p.id && !D.sale && (p.card || p.credit) ? wallet(p, '<button data-a="person-moves">Movimenti</button>' + (p.card ? '<button class="go" data-a="person-topup">Ricarica</button>' : '')) : ''}<div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
   ${t('birth', 'Data di nascita', `type="date" min="1900-01-01" max="${today()}"`)}
@@ -1008,11 +1011,11 @@ function vDlg() {
   if (D.k === 'topup') {
     const { f } = D, paid = topPaid();
     return `<h2 id="dt">Ricarica il conto</h2><div id="r-card">${wallet(f.person)}</div>
-  <div class="combo buyer"><label for="r-name">Persona</label><div class="addp"><button type="button" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="r-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="r-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="r-who" class="mut small">${topWho(f.person)}</p>
+  <div class="combo buyer"><label for="r-name">Socio</label><input id="r-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="r-who" placeholder="Cerca in anagrafica"><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div></div><p id="r-who" class="mut small">${topWho(f.person)}</p>
   <div class="cuts" role="group" aria-label="Importo della ricarica">${R.TOPUPS.map(n => `<button id="r-cut-${n}" data-a="cut" data-v="${n}" ${on(n === paid)}>${cutText(n)}</button>`).join('')}</div>
   <label class="other">Oppure scrivi l’importo €<input id="r-amount" type="number" min="0.01" max="10000" step="0.01" inputmode="decimal" autocomplete="off" value="${esc(D.amount)}"></label>
   <p class="tot" id="r-sum" aria-live="polite">${topSum()}</p><p id="rerr" class="err" role="alert"></p>
-  <div class="row"><button class="main" id="r-ok" data-a="topup-ok" ${f.person && paid ? '' : 'disabled'}>${topText()}</button>${close}</div>`;
+  <div class="row"><button class="main" id="r-ok" data-a="topup-ok" ${topOk() ? '' : 'disabled'}>${topText()}</button>${close}</div>`;
   }
   if (D.k === 'adjust') {
     const { f } = D;
@@ -1361,6 +1364,7 @@ const ACT = {
     try { await P.check(S.cfg.doc); p.className = ''; p.textContent = 'Collegato: il registratore risponde.'; } catch (x) { p.className = 'err'; p.textContent = x.message; }
   },
   topup: () => openTop(),
+  'topup-sell': () => openSell(D.f.person),
   async 'person-topup'() {
     if (JSON.stringify(D.p) !== D.was) { $('#perr').textContent = 'Prima salva le modifiche alla scheda.'; return; }
     openTop((await get('/api/people/' + D.p.id)).person);
@@ -1372,16 +1376,16 @@ const ACT = {
   },
   cut(e) { D.amount = String(e.v / 100); $('#r-amount').value = D.amount; showTop(); },
   async 'topup-ok'() {
-    const d = D, p = d.f.person, paid = topPaid(), q = { person: p.id, paid, bonus: R.creditBonus(S.cfg, catOf(p), paid) }, sig = JSON.stringify(q);
+    const d = D, p = d.f.person, paid = topPaid(), q = { person: p.id, paid, bonus: R.creditBonus(S.cfg, paid) }, sig = JSON.stringify(q);
     if (d.sig !== sig) { d.sig = sig; d.key = crypto.randomUUID(); } // riprovando la stessa ricarica non se ne registra un'altra
     let r; try { r = await post('/api/credits', { ...q, key: d.key }); }
     catch (e) {
-      // Sconto o categoria cambiati nel frattempo: si mostrano quelli di adesso.
+      // Sconto o tessera cambiati nel frattempo: si mostrano quelli di adesso.
       if (e.status === 409) { await load().catch(() => {}); const x = await get('/api/people/' + p.id).catch(() => null); if (D === d) { if (x) d.f.person = x.person; show(); } }
       if (D !== d || !$('#rerr')) throw e;
       $('#rerr').textContent = e.message; return;
     }
-    if (D === d) { if (r.credit.todo > 0) paidDlg('credit', r.credit.id, r.credit.todo, 'Conto ricaricato'); else hide(); }
+    if (D === d) hide();
     toast(`Incassati ${eur(r.credit.paid)}, ${firm(r.credit.company)}. Conto di ${d.f.name}: ${eur(r.balance)}.`);
     await refresh(); if (!D) $('#topup')?.focus();
   },
@@ -1927,7 +1931,7 @@ document.addEventListener('change', e => {
   else if (t.id === 'photo') { const f = t.files[0]; t.value = ''; if (f) act(() => savePhoto(f)); }
   else if (t.dataset.logo) { const f = t.files[0]; t.value = ''; if (f) act(() => saveLogo(t.dataset.logo, f)); }
   else if (t.dataset.cfg) {
-    const k = t.dataset.cfg, v = /^(name|addr|city|courts\.|about\.|credit\.who|doc\.(ip|serial))/.test(k) ? t.value : /^doc\.(on|tls)$|\.ext$/.test(k) ? t.value === 'true' : t.value === '' ? NaN : +t.value;
+    const k = t.dataset.cfg, v = /^(name|addr|city|courts\.|about\.|doc\.(ip|serial))/.test(k) ? t.value : /^doc\.(on|tls)$|\.ext$/.test(k) ? t.value === 'true' : t.value === '' ? NaN : +t.value;
     act(() => saveCfg(k, v).catch(x => { draw(); throw x; }));
   }
 });

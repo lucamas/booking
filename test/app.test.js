@@ -51,6 +51,18 @@ const oldLesson = async ({ court, sport, date, start, dur, name }) => {
   const { id } = (await pool.query(`INSERT INTO bookings (court, sport, date, start_min, dur, type, name, cat, price, pl) VALUES ($1,$2,$3,$4,$5,'lezione',$6,'esterno',0,'[]') RETURNING id`, [court, sport, date, start, dur, name])).rows[0];
   return (await state(date, date)).b.find(b => b.id === id);
 };
+/** Tessera gratuita da oggi: la persona diventa socia. */
+async function makeMember(person) {
+  const start = R.today(), end = R.add(start, 100), { type } = await boss('/api/card-types', { name: 'Prova ' + person.id, price: 0, expires: end });
+  const r = await desk('/api/memberships', { person: person.id, type: type.id, start, price: 0, end }); assert.equal(r.status, 200); return r.card;
+}
+/** Ricarica di un frequentatore, com'era possibile prima che il conto crediti fosse solo per i soci. */
+async function oldTopup(person, paid, fisc = false) {
+  const { rows: [k] } = await pool.query("INSERT INTO credit_moves (key, person_id, kind, amount, paid, company, user_id) SELECT gen_random_uuid(), $1, 'ricarica', $2, $2, 'fiscale', min(id) FROM users RETURNING id", [person.id, paid]);
+  await pool.query("INSERT INTO payments (credit_id, amount, user_id, company, fisc) SELECT $1, $2, min(id), 'fiscale', $3 FROM users", [k.id, paid, fisc]);
+  return k;
+}
+
 const total = cash => Object.values(cash).flatMap(Object.values).reduce((s, n) => s + n, 0);
 
 before(async () => {
@@ -528,7 +540,7 @@ test('i campi li decide solo chi gestisce TheClub, e nessun gestore può prender
 
 test('i campi scritti con la configurazione di prima restano gli stessi, con il loro nome', async () => {
   const now = (await pool.query('SELECT data FROM config')).rows[0].data, v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
-  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 3]);
+  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 4]);
   await pool.query('UPDATE users SET super = false'); await migrate(pool);
   assert.equal((await pool.query('SELECT 1 FROM users WHERE super')).rows.length, 0, 'l’aggiornamento non dà a nessuno i poteri di TheClub');
   const got = (await pool.query('SELECT data FROM config')).rows[0].data; await pool.query('UPDATE config SET data = $1', [now]);
@@ -873,9 +885,9 @@ test('conto crediti: ricarica con lo sconto della categoria, incassato solo quan
   await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 0, end: type.expires });
   const top = (o, who = desk) => who('/api/credits', { key: crypto.randomUUID(), person: socio.id, paid: 10000, bonus: 0, ...o });
   // All'inizio nessuno sconto; lo cambia solo il gestore.
-  assert.deepEqual((await state()).cfg.credit, { pct: 0, who: 'soci' });
+  assert.deepEqual((await state()).cfg.credit, { pct: 0 });
   assert.equal((await set('credit.pct', 10, desk)).status, 403);
-  for (const [k, v] of [['credit.pct', -1], ['credit.pct', 101], ['credit.pct', null], ['credit.who', 'esterno'], ['credit.x', 1]]) assert.equal((await set(k, v)).status, 400);
+  for (const [k, v] of [['credit.pct', -1], ['credit.pct', 101], ['credit.pct', null], ['credit.who', 'tutti'], ['credit.x', 1]]) assert.equal((await set(k, v)).status, 400);
   assert.equal((await set('credit.pct', 10)).status, 200);
   assert.equal((await top({}, anna)).status, 403); assert.equal((await anna('/api/credits/search', { q: '' })).status, 403);
   for (const x of [{ paid: 0 }, { paid: -100 }, { paid: 10.5 }, { paid: 1e6 + 1 }, { key: 'x' }, { key: undefined }, { person: null }]) assert.equal((await top({ bonus: 1000, ...x })).status, 400);
@@ -886,11 +898,18 @@ test('conto crediti: ricarica con lo sconto della categoria, incassato solo quan
   const key = crypto.randomUUID(), same = await Promise.all([1, 2, 3].map(() => top({ key, bonus: 1000 })));
   assert.deepEqual(same.map(r => [r.status, r.balance, r.credit.id]), Array(3).fill([200, 11000, same[0].credit.id]));
   assert.deepEqual(await delta(), [0, 10000], 'lo sconto non è un incasso');
-  // Il frequentatore ha lo sconto solo se il gestore lo dà a tutti.
-  assert.equal((await top({ person: altro.id, bonus: 1000 })).status, 409);
-  assert.equal((await top({ person: altro.id })).balance, 10000); assert.deepEqual(await delta(), [10000, 0]);
-  await set('credit.who', 'tutti'); await set('credit.pct', 7.5);
-  assert.equal((await top({ person: altro.id, paid: 1050, bonus: 79 })).balance, 11129); assert.deepEqual(await delta(), [1050, 0]);
+  // Solo i soci: il frequentatore non ricarica, con o senza sconto. Con la tessera sì, e quando finisce il credito gli resta.
+  for (const bonus of [0, 1000]) { const r = await top({ person: altro.id, bonus }); assert.equal(r.status, 409); assert.match(r.error, /solo per i soci/); }
+  assert.equal((await desk('/api/people/' + altro.id)).person.credit, 0); assert.deepEqual(await delta(), [0, 0]);
+  const card = await makeMember(altro); await set('credit.pct', 0);
+  assert.equal((await top({ person: altro.id })).balance, 10000); assert.deepEqual(await delta(), [0, 10000]);
+  await set('credit.pct', 7.5);
+  assert.equal((await top({ person: altro.id, paid: 1050, bonus: 79 })).balance, 11129); assert.deepEqual(await delta(), [0, 1050]);
+  await desk(`/api/memberships/${card.id}/cancel`, {});
+  assert.equal((await top({ person: altro.id, paid: 1050, bonus: 79 })).status, 409); assert.equal((await desk('/api/people/' + altro.id)).person.credit, 11129);
+  // Una tessera che inizia domani non basta.
+  const next = await desk('/api/memberships', { person: altro.id, type: type.id, start: R.add(t, 1), price: 0, end: type.expires }); assert.equal(next.status, 200);
+  assert.equal((await top({ person: altro.id, paid: 1050, bonus: 79 })).status, 409);
   // Il saldo si vede nella scheda e dopo ogni movimento; le ricariche fatte restano com'erano.
   assert.equal((await desk('/api/people/' + socio.id)).person.credit, 11000);
   const list = async q => (await desk('/api/credits/search', { q })).credits.map(k => [k.who, k.paid, k.bonus, k.pct, k.balance]);
@@ -904,7 +923,7 @@ test('conto crediti: ricarica con lo sconto della categoria, incassato solo quan
 test('conto crediti: paga quote e Proshop fin dove basta, senza contare due volte l’incasso', async () => {
   const t = R.today(), d = R.add(D, 60), look = async () => { const s = await state(t, t); return [total(s.cash), s.used[t] ?? 0]; };
   await boss('/api/config', { key: 'credit.pct', value: 0 });
-  const mk = async (name, paid) => { const p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Spesa', name })).person; if (paid) assert.equal((await desk('/api/credits', { key: crypto.randomUUID(), person: p.id, paid, bonus: 0 })).status, 200); return p; };
+  const mk = async (name, paid) => { const p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Spesa', name })).person; if (paid) await oldTopup(p, paid); return p; }; // non più soci: il loro credito si spende ancora
   const uno = await mk('Uno', 2500), due = await mk('Due', 600), zero = await mk('Zero'), saldo = async p => (await desk('/api/people/' + p.id)).person.credit;
   let z = await look(); const delta = async () => { const n = await look(), x = n.map((v, i) => v - z[i]); z = n; return x; };
   const book = async o => (await desk('/api/bookings', form({ court: 'p1', date: d, person: uno.id, ...o }))).b[0];
@@ -938,7 +957,7 @@ test('conto crediti: paga quote e Proshop fin dove basta, senza contare due volt
   const key = crypto.randomUUID(), s = (await sell({ key })).sale; assert.equal(s.credit, 600);
   const again = (await sell({ key })).sale; assert.deepEqual([again.id, again.credit], [s.id, 600]);
   assert.equal(await saldo(due), 0); assert.deepEqual(await delta(), [400, 600]);
-  await desk('/api/credits', { key: crypto.randomUUID(), person: due.id, paid: 5000, bonus: 0 }); await delta();
+  await oldTopup(due, 5000); await delta();
   await sell({ credit: 1000 }); assert.deepEqual(await delta(), [0, 1000], 'tutto con il credito');
   // Movimenti con il saldo dopo ognuno, dal più recente.
   const { credits } = await desk('/api/credits/search', { q: 'spesa due' });
@@ -955,6 +974,7 @@ test('conto crediti: la rettifica del gestore cambia il saldo ma non incassi, bi
   const t = R.today(), day = async () => { const s = await state(t, t); return [s.cash[t], s.used[t], s.docs.todo, (await desk('/api/balance?date=' + t)).rows]; }, z = await day();
   const { person: p } = await desk('/api/people', { phone: '333 000 0000', surname: 'Rettifica', name: 'Uno' }), saldo = async () => (await desk('/api/people/' + p.id)).person.credit;
   const fix = (o, who = boss) => who('/api/credits/adjust', { key: crypto.randomUUID(), person: p.id, amount: 2500, note: 'Premio torneo', ...o });
+  assert.match((await fix()).error, /solo per i soci/); const card = await makeMember(p);
   for (const who of [desk, anna]) assert.equal((await fix({}, who)).status, 403);
   for (const o of [{ amount: 0 }, { amount: 1.5 }, { amount: 1e6 + 1 }, { amount: -1e6 - 1 }, { amount: '5' }, { note: '' }, { note: '  ' }, { note: undefined }, { note: 'x'.repeat(101) }, { key: 'x' }, { person: null }]) assert.equal((await fix(o)).status, 400, JSON.stringify(o));
   assert.equal((await fix({ person: 999999 })).status, 409);
@@ -962,7 +982,8 @@ test('conto crediti: la rettifica del gestore cambia il saldo ma non incassi, bi
   // Lo stesso invio ripetuto è una rettifica sola.
   const key = crypto.randomUUID(), same = await Promise.all([1, 2, 3].map(() => fix({ key })));
   assert.deepEqual(same.map(r => [r.status, r.balance, r.credit.id]), Array(3).fill([200, 2500, same[0].credit.id]));
-  // Due insieme non possono togliere lo stesso credito.
+  // Senza più la tessera non se ne aggiunge, ma si può togliere. Due insieme non possono togliere lo stesso credito.
+  await desk(`/api/memberships/${card.id}/cancel`, {}); assert.equal((await fix()).status, 409);
   assert.deepEqual((await Promise.all([1, 2].map(() => fix({ amount: -2000, note: 'Errore' })))).map(r => r.status).sort(), [200, 409]); assert.equal(await saldo(), 500);
   assert.deepEqual((await desk('/api/credits/search', { q: 'rettifica uno' })).credits.map(k => [k.kind, k.amount, k.note, k.balance, k.todo ?? 0]), [['rettifica', -2000, 'Errore', 500, 0], ['rettifica', 2500, 'Premio torneo', 2500, 0]]);
   assert.deepEqual(await day(), z);
@@ -1176,7 +1197,7 @@ test('scontrini: ogni incasso fiscale su un documento solo, annullo e ristampa',
   await done(extra.id, { n: 37 });
 });
 
-test('scontrini: quote dei soci e incassi di prima no, Proshop e ricariche sì', async () => {
+test('scontrini: quote dei soci e incassi di prima no, Proshop e ricariche dei frequentatori di prima sì', async () => {
   const day = R.add(D, 21), t = R.today(), todo = async id => (await state(day, day)).docs.todo.filter(x => x.b === id).map(x => [x.i, x.n]);
   const pay = async (b, o) => (await desk(`/api/bookings/${b.id}/pay`, { rev: b.rev, i: 0, paid: true, ...o })).b;
   const p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Scontrino', name: 'Socio' })).person;
@@ -1198,10 +1219,10 @@ test('scontrini: quote dei soci e incassi di prima no, Proshop e ricariche sì',
   await desk(`/api/receipts/${r.id}/done`, { st: 'stampa', z: 13, n: 1, date: t });
   const row = (await desk('/api/sales/search', { q: '' })).sales.find(s => s.id === sale.id); assert.deepEqual([row.todo, row.doc.z, row.doc.n], [0, 13, 1]);
   const f = (await desk('/api/people', { phone: '333 000 0000', surname: 'Scontrino', name: 'Esterno' })).person;
-  const top = async (who, bonus = 0) => (await desk('/api/credits', { key: crypto.randomUUID(), person: who.id, paid: 2000, bonus })).credit;
-  const k = await top(f, R.creditBonus((await state()).cfg, 'esterno', 2000)); assert.equal(k.todo, 2000);
+  const k = await oldTopup(f, 2000, true); assert.equal((await desk('/api/credits/search', { q: 'Scontrino Esterno' })).credits[0].todo, 2000);
   assert.equal((await desk('/api/receipts', { credit: k.id, total: 2000, how: 'contanti' })).receipt.lines[0].k, 'ricariche');
-  assert.equal((await top(p, R.creditBonus((await state()).cfg, 'socio', 2000))).todo, 0);
+  assert.equal((await desk('/api/credits', { key: crypto.randomUUID(), person: p.id, paid: 2000, bonus: R.creditBonus((await state()).cfg, 2000) })).status, 200);
+  assert.equal((await desk('/api/credits/search', { q: 'Scontrino Socio' })).credits[0].todo ?? 0, 0);
   await boss('/api/config', { key: 'doc.on', value: false });
 });
 
@@ -1236,7 +1257,8 @@ test('bilancio: ricavi del giorno per argomento e per azienda', async () => {
   const mk = async name => (await desk('/api/people', { phone: '333 000 0000', surname: 'Bilancio', name })).person, socio = await mk('Socio'), altro = await mk('Altro');
   const { type } = await boss('/api/card-types', { name: 'Bilancio', price: 7000, expires: d });
   await desk('/api/memberships', { person: socio.id, type: type.id, start: t, price: 7000, end: d }); assert.deepEqual(await delta(), { tessere: [0, 7000] });
-  await desk('/api/credits', { key: crypto.randomUUID(), person: altro.id, paid: 600, bonus: 0 }); assert.deepEqual(await delta(), { ricariche: [600, 0] });
+  await oldTopup(altro, 600); assert.deepEqual(await delta(), { ricariche: [600, 0] });
+  await desk('/api/credits', { key: crypto.randomUUID(), person: socio.id, paid: 600, bonus: 0 }); assert.deepEqual(await delta(), { ricariche: [0, 600] });
   const { article: a } = await boss('/api/articles', { name: 'Polsino bilancio', price: 500 }), items = [{ id: a.id, q: 1, price: 500 }];
   await desk('/api/sales', { key: crypto.randomUUID(), items }); assert.deepEqual(await delta(), { articoli: [500, 0] });
 
@@ -1309,7 +1331,7 @@ test('attività sociali: elenco del gestore, iscrizioni e incassi', async () => 
 
 test('attività sociali: pagamento con il conto crediti', async () => {
   const t = R.today(), p = (await desk('/api/people', { phone: '333 000 0000', surname: 'Credito', name: 'Gita' })).person;
-  const top = paid => desk('/api/credits', { key: crypto.randomUUID(), person: p.id, paid, bonus: 0 }), saldo = async () => (await desk('/api/people/' + p.id)).person.credit;
+  const top = paid => oldTopup(p, paid), saldo = async () => (await desk('/api/people/' + p.id)).person.credit;
   const cash = async () => Object.values((await state(t, t)).cash[t] ?? {}).reduce((s, n) => s + n, 0);
   const { activity: a } = await boss('/api/activities', { name: 'Gita con il credito', price: 3000, members: false }), base = { activity: a.id, person: p.id, price: 3000 };
   assert.equal((await desk('/api/enrolments', { ...base, pay: true, credit: true })).status, 409, 'senza credito'); assert.equal((await desk('/api/activities/' + a.id)).activity.n, 0);
@@ -1691,7 +1713,7 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   // Omocodia: è lo stesso codice, scritto come sulla tessera.
   const omo = CF.compute({ ...f, code: place.code }).slice(0, 14) + 'Q', card = omo + CF.check(omo); await pool.query('UPDATE people SET cf = $2 WHERE id = $1', [p.id, card]);
   const w = R.add(R.today(), 12), { b: [old] } = await desk('/api/bookings', form({ court: 's1', sport: 'squash', date: w, dates: [w], start: 600, dur: 60, np: 2, person: p.id, phone: p.phone }));
-  assert.equal((await desk('/api/credits', { key: crypto.randomUUID(), person: p.id, paid: 1500, bonus: 0 })).status, 200);
+  await oldTopup(p, 1500);
   const c = client(), r = await signUp(c, f);
   assert.equal(r.status, 200); assert.equal(r.user.role, 'giocatore'); assert.equal((await people('Ritrovata')).length, 1);
   // Tariffa e credito li trova subito; i dati della scheda cambiano solo con la prima prenotazione.
@@ -1723,12 +1745,16 @@ test('conto crediti del giocatore: vede solo il suo saldo e i suoi movimenti, se
   const r = await desk('/api/users', { login: 'credito1', name: 'Credito', role: 'giocatore', person: p.id }), me = await enter('credito1', r.temp, 'password-credito');
   assert.equal((await me('/api/play')).purse, null); assert.deepEqual((await me('/api/play/credit')).moves, []);
   const fix = (person, amount, note) => boss('/api/credits/adjust', { key: crypto.randomUUID(), person, amount, note });
+  await makeMember(o); const card = await makeMember(p);
   await fix(o.id, 9900, 'di un altro'); await fix(p.id, 2500, 'appunto riservato'); await fix(p.id, -2500, 'appunto riservato');
   assert.equal((await me('/api/play')).purse, 0, 'speso tutto: il conto resta visibile');
   const res = await me('/api/play/credit');
   assert.deepEqual(res.moves.map(k => [k.kind, k.amount, k.balance]), [['rettifica', -2500, 0], ['rettifica', 2500, 2500]]);
   assert.ok(!/riservato|note|company/.test(JSON.stringify(res)));
   assert.equal((await desk('/api/play/credit')).status, 403);
+  // Chi non è più socio lo vede solo finché gli resta del credito.
+  await desk(`/api/memberships/${card.id}/cancel`, {}); assert.equal((await me('/api/play')).purse, null);
+  await oldTopup(p, 700); assert.equal((await me('/api/play')).purse, 700);
   // Un accesso senza scheda in anagrafica non ha un conto.
   const u = await desk('/api/users', { login: 'credito2', name: 'Senza', role: 'giocatore' }), none = await enter('credito2', u.temp, 'password-credito');
   assert.equal((await none('/api/play')).purse, null); assert.deepEqual((await none('/api/play/credit')).moves, []);
