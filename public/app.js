@@ -48,7 +48,7 @@ async function call(method, path, body) {
   catch { throw new Error('Connessione assente: nulla è stato confermato. Controlla e riprova.'); }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && ME) toLogin();
-  if (!r.ok) throw Object.assign(new Error(d.error || 'Errore del server. Riprova tra poco.'), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(d.error || 'Errore del server. Riprova tra poco.'), { status: r.status, ask: d.ask });
   return d;
 }
 const get = p => call('GET', p), post = (p, b = {}) => call('POST', p, b);
@@ -927,6 +927,8 @@ function vDlg() {
   ${live(b) ? '<p class="mut small" style="margin-top:12px">Per spostarla puoi anche trascinarla nel calendario. Dal telefono tienila premuta, poi trascina.</p>' : ''}
   <details data-log="${b.id}"><summary>Chi l’ha modificata</summary><ul class="log"><li>Caricamento…</li></ul></details>`;
   }
+  if (D.k === 'play' && D.ask) return `<h2 id="dt">Hai già una scheda?</h2><p style="margin:12px 0">${esc(D.ask)}</p><p class="note">Se è la tua, sarà aggiornata con i dati della tua registrazione e la prenotazione sarà confermata.</p>
+  <div class="row"><button class="main" data-a="pbook" data-v="si">Sì, sono io</button><button data-a="pbook" data-v="no">No, è un’altra persona</button></div>`;
   if (D.k === 'play') {
     const can = d => freeAt(D.sport, D.date, d).find(f => f.t === D.t), ds = R.playerDurations(C, D.sport, D.date, D.t).filter(can); if (!ds.includes(D.dur)) D.dur = ds[0];
     const dur = D.dur, f = ds.length ? can(dur) : null; if (!f) return `<h2 id="dt">Ora non più disponibile</h2><p style="margin:12px 0">Qualcuno l’ha appena prenotata. Scegli un’altra ora.</p><button class="main" data-a="x">Torna alle ore libere</button>`;
@@ -1687,10 +1689,11 @@ const ACT = {
   pc(e) { D.court = e.v; show(); },
   toside() { const s = $('#side'); s.scrollIntoView(); s.focus({ preventScroll: true }); },
   async pmoves() { const { moves } = await get('/api/play/credit'); D = { k: 'pmoves', moves }; show(); },
-  async pbook() {
-    const { court, sport, date, t, dur, np } = D;
-    try { const { b } = await post('/api/play', { court, sport, date, start: t, dur, np, share: S.share }); S.b.push(b); D = { k: 'done', b }; show(); }
-    catch (e) { if (e.status === 409) { await load(); if (D) { D.err = S.share ? e.message : ''; show(); } draw(); } throw e; }
+  /** e.v = la risposta a "Sei tu?", se il server l'ha chiesto. */
+  async pbook(e) {
+    const { court, sport, date, t, dur, np } = D, mine = e.v ? e.v === 'si' : undefined;
+    try { const { b } = await post('/api/play', { court, sport, date, start: t, dur, np, share: S.share, mine }); S.b.push(b); D = { k: 'done', b }; show(); }
+    catch (e) { if (e.ask) { if (D) { D.ask = e.message; D.err = ''; show(); } return; } if (D) D.ask = ''; if (e.status === 409) { await load(); if (D) { D.err = S.share ? e.message : ''; show(); } draw(); } throw e; }
     await refresh();
   },
   pcancel(e) { D = { k: 'pcancel', id: e.id }; show(); },

@@ -365,7 +365,7 @@ function sameName(x, p) {
   return s + n === a + b || s + n === b + a;
 }
 /**
- * La scheda che il circolo ha già di questa persona: x se è sicura, doubt se deve pensarci la segreteria (other: l'email è nella scheda di un'altra persona). Conta l'email, già confermata con il codice:
+ * La scheda che il circolo ha già di questa persona: x se è sicura, ask se bisogna chiedere all'utente se è la sua, doubt se deve pensarci la segreteria (other: l'email è nella scheda di un'altra persona). Conta l'email, già confermata con il codice:
  * codice fiscale, nome e telefono li può conoscere anche qualcun altro, quindi da soli non bastano a collegare.
  */
 async function findCard(db, p) {
@@ -374,10 +374,11 @@ async function findCard(db, p) {
     WHERE cf = $1 OR lower(email) = $3 OR right(regexp_replace(phone, '\\D', '', 'g'), ${TAIL}) = $2 ORDER BY id FOR UPDATE`, [p.cf, p.phone.replace(/\D/g, '').slice(-TAIL), login])).rows;
   const [x, ...more] = near.filter(y => y.email.toLowerCase() === login);
   if (!x) return { doubt: near.some(y => y.cf === p.cf || sameName(y, p)) };
-  // Con un altro codice fiscale può essere un'altra persona che usa la stessa email. Se nella scheda manca, come per quasi tutti i frequentatori, decide il nome. Gli altri dati diversi li corregge l'utente.
-  const other = x.cf ? x.cf !== p.cf && !CF.matches(x.cf, p.cf) : !sameName(x, p);
-  if (other) return { doubt: true, other };
-  return more.length || x.taken || near.some(y => y !== x && y.cf === p.cf) ? { doubt: true } : { x };
+  // Con un altro codice fiscale è un'altra persona che usa la stessa email. Gli altri dati diversi li corregge l'utente.
+  if (x.cf && x.cf !== p.cf && !CF.matches(x.cf, p.cf)) return { doubt: true, other: true };
+  if (more.length || x.taken || near.some(y => y !== x && y.cf === p.cf)) return { doubt: true };
+  // Il codice fiscale manca, come per quasi tutti i frequentatori: con un altro nome può essere un'altra persona, o la stessa scritta in modo diverso.
+  return x.cf || sameName(x, p) ? { x } : { ask: x };
 }
 /** Scrive nella scheda x i dati dell'utente: dove sono diversi valgono i suoi. Quello che in p è vuoto resta com'era. */
 async function takeData(c, me, x, p) {
@@ -390,9 +391,9 @@ async function takeData(c, me, x, p) {
 }
 /**
  * Alla prima prenotazione i dati di chi si è registrato passano al circolo: nasce la sua scheda, o si aggiorna quella che c'è già.
- * share = ha letto l'avviso sulla condivisione dei dati. Restituisce il codice della scheda, null per un accesso creato dalla segreteria senza scheda.
+ * share = ha letto l'avviso sulla condivisione dei dati; mine = ha risposto che la scheda con la sua email è sua (true) o di un altro (false). Restituisce il codice della scheda, null per un accesso creato dalla segreteria senza scheda.
  */
-async function joinClub(c, me, share) {
+async function joinClub(c, me, share, mine) {
   const u = (await c.query('SELECT person_id, profile AS p FROM users WHERE id = $1 FOR UPDATE', [me.id])).rows[0], { p } = u; // riletto: due prenotazioni insieme non creano due schede
   if (!p) return u.person_id;
   if (share !== true) throw new Fail(409, 'Ricarica la pagina: prima di confermare va letto l’avviso sui tuoi dati.');
@@ -406,9 +407,11 @@ async function joinClub(c, me, share) {
     for (const k of ['cf', 'email']) if (await used(k, p[k])) p[k] = '';
   } else {
     const r = await findCard(c, p);
-    if (r.doubt) throw Object.assign(new Fail(409, r.other ? 'Questa email è già usata in questo circolo per un’altra persona. Rivolgiti alla segreteria per sistemarla.'
+    // La domanda non dice il nome scritto nella scheda.
+    if (r.ask && typeof mine !== 'boolean') throw Object.assign(new Fail(409, 'In questo circolo c’è già una scheda con la tua email, ma con un nome diverso. Sei tu?'), { data: { ask: true } });
+    if (r.doubt || r.ask && !mine) throw Object.assign(new Fail(409, r.other || r.ask ? 'Questa email è già usata in questo circolo per un’altra persona. Rivolgiti alla segreteria per sistemarla.'
       : 'Risulti già nell’anagrafica del circolo: chiedi alla segreteria di collegare il tuo accesso, poi potrai prenotare.'), { asked: true });
-    x = r.x;
+    x = r.x || r.ask;
   }
   if (x) row = await takeData(c, me, x, p);
   else { const ks = Object.keys(p); row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0]; }
@@ -1550,7 +1553,7 @@ export const routes = {
     const np = readNp(q, f.sport);
     if (await findClash(c, f)) throw new Fail(409, 'Qualcuno ha appena prenotato questo campo. Scegline un altro.');
     // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.
-    const card = await joinClub(c, me, q.share), who = await booker(c, { type: 'gioco', person: card }), name = who ? fullName(who) : me.name;
+    const card = await joinClub(c, me, q.share, q.mine), who = await booker(c, { type: 'gioco', person: card }), name = who ? fullName(who) : me.name;
     f.cat = R.catOn(await cardsOf(c, card), f.date);
     return { b: { ...await insert(c, randomUUID(), me, { ...f, name, person: who?.id ?? null, phone: who?.phone || me.phone, by: me.id, price: R.price(cfg, f.court, f.sport, f.cat, f.start, f.dur, np), light: R.light(cfg, f.court, f.sport, f.start, f.dur), pl: players(name, np) }), mine: true } };
   }).catch(async e => {

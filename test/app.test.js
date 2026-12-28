@@ -1639,10 +1639,22 @@ test('registrazione di chi è già in anagrafica: si collega solo con la stessa 
   };
 
   // Dubbi: ci pensa la segreteria. Ci si registra, ma non si prenota e la scheda resta com'è.
-  const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altronome', f => ({ email: f.email, name: 'Figlio' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
+  const cases = [['Senzamail', () => ({})], ['Altramail', () => ({ email: 'diversa@example.com' })], ['Altrocodice', f => ({ email: f.email, sex: 'F', birth: '1971-03-04', place })]];
   for (const [i, [surname, extra]] of cases.entries()) {
-    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname, surname.startsWith('Altr') && surname !== 'Altramail' ? /già usata in questo circolo per un’altra persona/ : /Risulti già/);
+    const f = data(surname, i); await add({ surname, name: 'Rosa', phone: f.phone, ...extra(f) }); await refused(f, 1, surname, surname === 'Altrocodice' ? /già usata in questo circolo per un’altra persona/ : /Risulti già/);
   }
+  // Senza codice fiscale e con un altro nome si chiede all'utente, senza dire quale nome c'è scritto.
+  const gf = data('Altronome', 4), kid = await add({ surname: 'Altronome', name: 'Figlio', phone: gf.phone, email: gf.email }), g = client();
+  assert.equal((await signUp(g, gf)).status, 200);
+  const login = async () => (await pool.query('SELECT person_id, asked FROM users WHERE login = $1', [gf.email])).rows[0];
+  for (const mine of [undefined, 'si']) { const r = await plays(g, 630, { mine }); assert.equal(r.status, 409); assert.equal(r.ask, true); assert.match(r.error, /Sei tu\?/); assert.ok(!/Figlio/.test(r.error)); }
+  assert.deepEqual(await login(), { person_id: null, asked: false });
+  const no = await plays(g, 630, { mine: false }); assert.equal(no.status, 409); assert.equal(no.ask, undefined); assert.match(no.error, /già usata in questo circolo per un’altra persona/);
+  assert.deepEqual(await login(), { person_id: null, asked: true }); assert.equal((await desk('/api/people/' + kid.id)).person.name, 'Figlio');
+  assert.equal((await plays(g, 630, { mine: true, share: undefined })).status, 409, 'senza avviso');
+  const yes = await plays(g, 630, { mine: true }); assert.equal(yes.status, 200); assert.equal(yes.b.person, kid.id);
+  assert.deepEqual(await login(), { person_id: kid.id, asked: false }); assert.equal((await desk('/api/people/' + kid.id)).person.name, 'Rosa');
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [yes.b.id]);
   const two = data('Famiglia', 5);
   await add({ surname: 'Famiglia', name: 'Rosa', phone: two.phone, email: two.email });
   // Una scheda di prima della regola, con la stessa email.
