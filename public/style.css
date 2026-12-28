@@ -98,6 +98,7 @@ th:first-child,td:first-child{text-align:left}td.h{background:color-mix(in srgb,
 .names{display:grid;gap:14px;max-width:440px;margin-top:20px}.names h3:not(:first-child){margin-top:12px}
 .courts{display:grid;margin-top:8px}.courts .nm{padding:16px 0;border-top:1px solid var(--line)}.courts .nm>div{flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 @media(max-width:1000px){.courts .nm{align-items:flex-start}.courts .nm>div{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.courts .nm{flex-wrap:wrap}.courts .nm>div{flex-basis:calc(100% - 48px)}.courts .nm>button{margin-left:48px}}
 .nm{display:flex;gap:14px;align-items:center}.nm svg{width:34px;flex:none}.nm label{flex:1}
 /* aziende */
 .cos{margin-top:20px}.cos h4{margin-top:22px}.cos .f{margin:8px 0 0;align-items:start}.cos .f input,.cos .f select{margin-top:4px}

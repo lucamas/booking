@@ -55,6 +55,9 @@ before(async () => {
   server = createApp(pool, { mail }).listen(0); await new Promise(r => server.once('listening', r));
   base = 'http://127.0.0.1:' + server.address().port;
   boss = await enter('capo', 'provvisoria-1', 'password-del-capo');
+  // Il primo accesso è un gestore come gli altri: i campi non li decide.
+  const capo = (await boss('/api/users')).users.find(u => u.login === 'capo'); assert.equal(capo.role, 'gestore'); assert.equal(capo.super, false);
+  assert.equal((await boss('/api/config', { key: 'court', value: { n: 'Extra', sp: ['padel'], after: '' } })).status, 403);
   const mk = async (login, role, person = null) => { const r = await boss('/api/users', { login, name: login, role, person }); assert.equal(r.status, 200); return enter(login, r.temp, 'password-' + login); };
   desk = await mk('segreteria', 'segreteria'); marco = await mk('marco', 'giocatore');
   // Anna è socia: il suo accesso è collegato a una scheda con la tessera.
@@ -321,7 +324,7 @@ test('continuative: chi prenota viene dall’anagrafica e paga la sua tariffa, l
   assert.match(await no({ person: null }), /anagrafica/); assert.match(await no({ end: 660 }), /durata minima per padel/);
   assert.match(await no({ courts: [] }), /campo/); assert.match(await no({ days: [] }), /giorno/); assert.match(await no({ days: [3], to: mon }), /nessuno/);
   assert.match(await no({ to: R.add(mon, -1) }), /fine/); assert.match(await no({ from: R.add(R.today(), -1) }), /passata/); assert.match(await no({ end: 600 }), /fine/);
-  assert.match(await no({ type: 'chiusura', title: ' ' }), /tabellone/); assert.match(await no({ days: [0, 1, 2, 3, 4, 5, 6], courts: R.COURTS.map(c => c.id), to: R.add(mon, 90) }), /al massimo 500/);
+  assert.match(await no({ type: 'chiusura', title: ' ' }), /tabellone/); assert.match(await no({ days: [0, 1, 2, 3, 4, 5, 6], courts: R.defaultConfig().courts.map(c => c.id), to: R.add(mon, 90) }), /al massimo 500/);
   // Weekend con un altro orario: la data risulta fuori orario, le altre restano disponibili.
   await boss('/api/config', { key: 'wopen', value: 660 });
   const c = { type: 'chiusura', title: 'Rifacimento fondo', courts: ['s1', 'm2'], days: [1, 6], from: mon, to: R.add(mon, 6), start: 600, end: 630 }, z = await desk('/api/series/check', c);
@@ -444,9 +447,75 @@ test('nomi di circolo e campi: li cambia solo il gestore e le prenotazioni resta
   assert.equal((await boss('/api/config', { key: 'courts.p2', value: ' Centrale ' })).status, 200);
   assert.equal((await boss('/api/config', { key: 'name', value: 'Circolo Nuovo' })).status, 200);
   const s = await state();
-  assert.equal(s.cfg.name, 'Circolo Nuovo'); assert.equal(s.cfg.courts.p2, 'Centrale');
+  assert.equal(s.cfg.name, 'Circolo Nuovo'); assert.equal(s.cfg.courts.find(c => c.id === 'p2').n, 'Centrale');
   assert.equal(s.b.find(x => x.id === b.id).court, 'p2');
-  assert.equal((await anna('/api/play')).cfg.courts.p2, 'Centrale');
+  assert.equal((await anna('/api/play')).cfg.courts.find(c => c.id === 'p2').n, 'Centrale');
+});
+
+test('campi: chi gestisce TheClub li aggiunge, li sposta, ne cambia gli sport e li toglie', async () => {
+  const set = (key, value, who = boss) => who('/api/config', { key, value }), ids = r => r.cfg.courts.map(c => c.id).join(), d = R.add(D, 80), base = 't1,t2,m1,m2,p1,p2,p3,s1';
+  const book = o => desk('/api/bookings', form({ date: d, start: 600, ...o }));
+  assert.equal((await set('court', { n: 'Padel 4', sp: ['padel'], after: 'p3' }, desk)).status, 403);
+  await pool.query("UPDATE users SET super = true WHERE login = 'capo'"); // dalle pagine non si può
+  for (const v of [null, {}, { n: ' ', sp: ['padel'] }, { n: 'X', sp: [] }, { n: 'X', sp: ['golf'] }, { n: 'padel 3', sp: ['padel'] }, { n: 'X', sp: ['padel'], after: 'zz' }, { id: 'zz', n: 'X', sp: ['padel'] }]) assert.equal((await set('court', v)).status, 400, JSON.stringify(v));
+  assert.match((await set('courts.p1', 'PADEL 3')).error, /già un campo/);
+
+  let r = await set('court', { n: ' Padel  4 ', sp: ['padel'], after: 'p3' });
+  assert.equal(ids(r), 't1,t2,m1,m2,p1,p2,p3,c1,s1'); assert.deepEqual(r.cfg.courts[7], { id: 'c1', n: 'Padel 4', sp: ['padel'] });
+  const { b: [b] } = await book({ court: 'c1' }); assert.equal(b.court, 'c1');
+  assert.equal((await book({ court: 'c1' })).status, 409); assert.equal((await book({ court: 'c1', start: 900, sport: 'tennis', np: 2 })).status, 400);
+  assert.ok((await anna('/api/play')).cfg.courts.some(c => c.id === 'c1'));
+
+  // Lo sport e il campo non si tolgono finché servono a una prenotazione.
+  assert.match((await set('court', { id: 'c1', n: 'Padel 4', sp: ['squash'], after: '' })).error, /ancora 1 prenotazione per lo sport/);
+  assert.match((await set('court-del', 'c1')).error, /ancora 1 prenotazione su questo campo/);
+  r = await set('court', { id: 'c1', n: 'Coperto', sp: ['padel', 'tennis'], after: '' });
+  assert.equal(ids(r), 'c1,' + base); assert.deepEqual(r.cfg.courts[0].sp, ['tennis', 'padel']);
+  assert.equal((await book({ court: 'c1', start: 900, sport: 'tennis', np: 2, dur: 60 })).status, 200);
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE court = 'c1' AND start_min = 900");
+  assert.equal((await set('court', { id: 'c1', n: 'Coperto', sp: ['padel'], after: 's1' })).status, 200);
+
+  // Una prenotazione passata tiene il suo campo e si può ancora correggere, ma lì non se ne fanno altre.
+  const past = R.add(R.today(), -3); await pool.query('UPDATE bookings SET date = $2 WHERE id = $1', [b.id, past]);
+  r = await set('court-del', 'c1'); assert.equal(r.cfg.courts.at(-1).off, true); assert.ok(!R.courts(r.cfg).some(c => c.id === 'c1'));
+  assert.equal((await set('court-del', 'c1')).status, 400);
+  const fix = { ...b, date: past, name: 'Bianchi', np: 4 }; assert.equal((await desk('/api/check', fix)).status, 200); assert.equal((await desk('/api/bookings/' + b.id, fix)).b.name, 'Bianchi');
+  assert.match((await book({ court: 'c1' })).error, /non c’è più/);
+  assert.match((await anna('/api/play', { court: 'c1', sport: 'padel', date: D, start: 600, dur: 90, np: 4 })).error, /non c’è più/);
+  assert.equal((await desk('/api/series/check', { type: 'chiusura', title: 'X', courts: ['c1'], days: [1], from: d, to: R.add(d, 7), start: 600, end: 660 })).status, 400);
+
+  // Annullata, tolto il campo, non si ripristina; rimesso in uso sì.
+  assert.equal((await set('court-back', 'c1')).status, 200); assert.equal((await set('court-back', 'c1')).status, 400);
+  const { b: [b2] } = await book({ court: 'c1' }), gone = await desk(`/api/bookings/${b2.id}/cancel`, { rev: b2.rev });
+  assert.equal(gone.status, 200); await set('court-del', 'c1');
+  assert.match((await desk('/api/undo', { op: gone.op })).error, /è stato tolto/);
+
+  // Mai usato: sparisce, con la sua descrizione. L'ultimo campo rimasto non si toglie.
+  await set('court', { n: 'Prova', sp: ['calcio'], after: '' }); await set('about.c2.cop', 'si');
+  r = await set('court-del', 'c2'); assert.equal(ids(r), base + ',c1'); assert.equal(r.cfg.about.c2, undefined);
+  const one = { ...R.defaultConfig(), courts: [{ id: 'a', n: 'A', sp: ['padel'] }] };
+  assert.match(R.setConfig(one, 'court-del', 'a').error, /almeno un campo/); assert.deepEqual(R.sportsOf(one), ['padel']);
+});
+
+test('i campi li decide solo chi gestisce TheClub, e nessun gestore può prendere il suo accesso', async () => {
+  const made = await boss('/api/users', { login: 'gestore2', name: 'Gestore due', role: 'gestore', super: true }); assert.equal(made.user.super, false);
+  const g = await enter('gestore2', made.temp, 'password-gestore2');
+  for (const [key, value] of [['court', { n: 'Extra', sp: ['padel'], after: '' }], ['court-del', 't1'], ['court-back', 'c1']]) assert.equal((await g('/api/config', { key, value })).status, 403, key);
+  const old = (await g(`/api/state?from=${D}&to=${D}`)).cfg.courts.find(c => c.id === 't1').n;
+  for (const [key, value] of [['courts.t1', 'Uno'], ['about.t1.cop', 'no'], ['courts.t1', old], ['about.t1.cop', '']]) assert.equal((await g('/api/config', { key, value })).status, 200, key);
+  const capo = (await g('/api/users')).users.find(u => u.login === 'capo'); assert.equal(capo.super, true);
+  assert.equal((await g(`/api/users/${capo.id}/reset`, {})).status, 403);
+  assert.equal((await g(`/api/users/${capo.id}`, { name: 'X', role: 'segreteria', active: false })).status, 403);
+  assert.equal((await boss(`/api/users/${made.user.id}`, { name: 'Gestore due', role: 'gestore', active: false })).status, 200);
+});
+
+test('i campi scritti con la configurazione di prima restano gli stessi, con il loro nome', async () => {
+  const now = (await pool.query('SELECT data FROM config')).rows[0].data, v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
+  await pool.query('UPDATE config SET data = $1', [{ ...now, courts: { t1: 'Centrale', p2: 'Blu' } }]); await pool.query('DELETE FROM schema_version WHERE v >= $1', [v - 1]);
+  await pool.query('UPDATE users SET super = false'); await migrate(pool);
+  assert.equal((await pool.query('SELECT 1 FROM users WHERE super')).rows.length, 0, 'l’aggiornamento non dà a nessuno i poteri di TheClub');
+  const got = (await pool.query('SELECT data FROM config')).rows[0].data; await pool.query('UPDATE config SET data = $1', [now]);
+  assert.deepEqual(got, { ...now, courts: R.defaultConfig().courts.map(c => ({ ...c, n: { t1: 'Centrale', p2: 'Blu' }[c.id] ?? c.n })) });
 });
 
 test('se non è cambiato nulla il calendario non viene riletto, altrimenti sì', async () => {

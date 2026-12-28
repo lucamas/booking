@@ -35,7 +35,7 @@ async function readBody(req, max) {
 
 export function createApp(pool, { secure = false, trustProxy = false, mail = null } = {}) {
   const tries = A.limiter();
-  const publicUser = u => ({ name: u.name, login: u.login, role: u.role, must_change: u.must_change, id: u.id });
+  const publicUser = u => ({ name: u.name, login: u.login, role: u.role, super: u.super, must_change: u.must_change, id: u.id });
 
   const ipOf = req => trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
   /** Ciò che si può fare senza accesso ha un limite per indirizzo; dal circolo più persone possono avere lo stesso. */

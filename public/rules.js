@@ -2,7 +2,8 @@
 // Date: testo "AAAA-MM-GG". Ore: minuti dalla mezzanotte. Importi: centesimi.
 export const SLOT = 30;
 export const TZ = 'Europe/Rome';
-export const COURTS = [
+/** Campi di partenza. Quelli veri stanno nella configurazione del circolo (cfg.courts) e li decide il gestore. */
+const START_COURTS = [
   { id: 't1', n: 'Tennis 1', sp: ['tennis'] }, { id: 't2', n: 'Tennis 2', sp: ['tennis'] },
   { id: 'm1', n: 'Multisport 1', sp: ['tennis', 'calcio'] }, { id: 'm2', n: 'Multisport 2', sp: ['tennis', 'calcio'] },
   { id: 'p1', n: 'Padel 1', sp: ['padel'] }, { id: 'p2', n: 'Padel 2', sp: ['padel'] }, { id: 'p3', n: 'Padel 3', sp: ['padel'] },
@@ -28,7 +29,7 @@ export const ROLES = { gestore: 'Gestore', segreteria: 'Segreteria', giocatore: 
 export const defaultConfig = () => ({
   name: 'Circolo di prova', checked: false,
   open: 480, close: 1380, wopen: 480, wclose: 1380, sera: 1080, luci: 1020, adv: 14, free: 24, closed: [],
-  courts: Object.fromEntries(COURTS.map(c => [c.id, c.n])),
+  courts: structuredClone(START_COURTS), // nell'ordine del calendario: [{ id, n: nome, sp: sport, off: true se tolto }]
   about: {}, // descrizione dei campi per i giocatori: { campo: { fondo, cop: 'si' o 'no', luci: 'si' = comprese nella tariffa, 'no' = a parte } }
   slots: [], // turni fissi per i giocatori: [{ id, sport, days: giorni della settimana (0 = domenica), turns: [[inizio, fine]...] }]
   doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0, attivita: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
@@ -43,7 +44,36 @@ export const defaultConfig = () => ({
   les: Object.fromEntries(Object.keys(SPORTS).map(k => [k, { socio: [0, 0, 0, 0], esterno: [0, 0, 0, 0] }])),
 });
 
-export const court = id => COURTS.find(c => c.id === id);
+// ---------- campi ----------
+export const COURTS_MAX = 40;
+/** Campi in uso. Quelli tolti restano in cfg.courts, perché le prenotazioni passate ne mostrino il nome. */
+export const courts = cfg => cfg.courts.filter(c => !c.off);
+export const court = (cfg, id) => cfg.courts.find(c => c.id === id);
+export const courtName = (cfg, id) => court(cfg, id)?.n ?? '';
+/** Sport che si possono praticare nel circolo, nell'ordine di SPORTS. */
+export const sportsOf = cfg => Object.keys(SPORTS).filter(k => courts(cfg).some(c => c.sp.includes(k)));
+/** Nome ripulito di un campo, oppure { error }. Due campi in uso non possono avere lo stesso. */
+function readCourtName(cfg, v, id) {
+  const n = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+  if (!n || n.length > 40) return { error: 'Scrivi un nome, al massimo 40 caratteri.' };
+  if (courts(cfg).some(c => c.id !== id && c.n.toLowerCase() === n.toLowerCase())) return { error: 'C’è già un campo con questo nome.' };
+  return { n };
+}
+/** Campo nuovo (senza id) o modificato: { id, n, sp, after }, dove after è il campo che lo precede nel calendario, '' se è il primo. */
+function setCourt(next, q) {
+  const old = q?.id == null ? null : court(next, q.id);
+  if (q?.id != null && (!old || old.off)) return 'Questo campo non c’è più.';
+  const { n, error } = readCourtName(next, q?.n, q?.id), sp = Object.keys(SPORTS).filter(k => Array.isArray(q?.sp) && q.sp.includes(k));
+  if (error) return error;
+  if (!sp.length) return 'Scegli almeno uno sport.';
+  if (!old && next.courts.length >= COURTS_MAX) return `Si possono inserire al massimo ${COURTS_MAX} campi.`;
+  const rest = next.courts.filter(c => c !== old), at = q.after ? rest.findIndex(c => c.id === q.after) : -1;
+  if (q.after && at < 0) return 'Scegli la posizione.';
+  const id = old?.id ?? 'c' + (Math.max(0, ...next.courts.map(c => /^c(\d+)$/.exec(c.id)?.[1] ?? 0)) + 1);
+  rest.splice(at + 1, 0, { id, n, sp });
+  next.courts = rest;
+  return '';
+}
 
 // ---------- date e ore ----------
 const p2 = n => String(n).padStart(2, '0');
@@ -232,10 +262,28 @@ export function setConfig(cfg, key, value) {
   const [a, b] = String(key).split('.'), next = structuredClone(cfg);
   const text = v => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 40;
   const num = v => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-  if (key === 'name' || (a === 'courts' && court(b))) {
+  if (key === 'name') {
     if (!text(value)) return { error: 'Scrivi un nome, al massimo 40 caratteri.' };
-    if (key === 'name') next.name = value.trim(); else next.courts[b] = value.trim();
-  } else if (a === 'about' && court(b)) {
+    next.name = value.trim();
+  } else if (a === 'courts' && court(cfg, b)) {
+    const { n, error } = readCourtName(cfg, value, b);
+    if (error) return { error };
+    court(next, b).n = n;
+  } else if (key === 'court') {
+    const error = setCourt(next, value);
+    if (error) return { error };
+  } else if (key === 'court-del') { // che non abbia prenotazioni future lo controlla il server
+    const c = court(next, value);
+    if (!c || c.off) return { error: 'Questo campo non c’è più.' };
+    if (courts(next).length < 2) return { error: 'Il circolo deve avere almeno un campo.' };
+    c.off = true;
+  } else if (key === 'court-back') {
+    const c = court(next, value);
+    if (!c?.off) return { error: 'Questo campo è già in uso.' };
+    const { error } = readCourtName(next, c.n, c.id);
+    if (error) return { error };
+    delete c.off;
+  } else if (a === 'about' && court(cfg, b)) {
     const k = key.split('.')[2], v = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : null;
     if (k === 'fondo' ? v === null || v.length > 40 : !['cop', 'luci'].includes(k) || !['', 'si', 'no'].includes(v)) return { error: k === 'fondo' ? 'Scrivi la superficie, al massimo 40 caratteri.' : 'Impostazione sconosciuta.' };
     next.about[b] = { ...about(next, b), [k]: v };

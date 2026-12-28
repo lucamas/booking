@@ -409,6 +409,16 @@ ALTER TABLE credit_moves
 `, `
 -- Descrizione dei campi per i giocatori: superficie, coperto o scoperto, luci comprese o a parte.
 UPDATE config SET data = '{"about":{}}' || data;
+`, `
+-- I campi stanno nella configurazione del circolo, con i loro sport e in ordine: prima lì c'era solo il nome. Quelli che c'erano restano, con lo stesso codice.
+UPDATE config SET data = jsonb_set(data, '{courts}', (
+  SELECT jsonb_agg(jsonb_build_object('id', c.id, 'n', coalesce(data->'courts'->>c.id, c.n), 'sp', c.sp) ORDER BY c.i)
+  FROM (VALUES (1, 't1', 'Tennis 1', '["tennis"]'::jsonb), (2, 't2', 'Tennis 2', '["tennis"]'), (3, 'm1', 'Multisport 1', '["tennis","calcio"]'), (4, 'm2', 'Multisport 2', '["tennis","calcio"]'),
+    (5, 'p1', 'Padel 1', '["padel"]'), (6, 'p2', 'Padel 2', '["padel"]'), (7, 'p3', 'Padel 3', '["padel"]'), (8, 's1', 'Squash', '["squash"]')) c(i, id, n, sp)))
+  WHERE jsonb_typeof(data->'courts') = 'object';
+`, `
+-- Chi gestisce TheClub: è un gestore che in più decide i campi del circolo. Per ora non lo è nessun accesso, e dalle pagine non si assegna: arriverà con la pagina di TheClub.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS super boolean NOT NULL DEFAULT false CHECK (NOT super OR role = 'gestore');
 `];
 
 export function connect(url) {
