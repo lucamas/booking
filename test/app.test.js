@@ -1549,9 +1549,10 @@ test('registrazione: senza il codice arrivato per email non si crea nulla', asyn
   mailDown = true; assert.equal((await c('/api/register/code', f)).status, 502); mailDown = false;
 
   assert.deepEqual(await c('/api/register/code', f), { status: 200 });
-  const first = last();
+  const first = last(), { from, subject, text, html } = mails.at(-1), club = (await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0].name;
+  assert.equal(from, 'TheClub'); assert.match(subject, /TheClub/); assert.ok(club && ![from, subject, text, html].some(x => x.includes(club)));
   assert.ok(mails.at(-1).text.includes(first)); assert.ok(mails.at(-1).html.includes(`>${first}<`));
-  assert.ok(codeMail({ club: 'A & B', name: '<img src=x>', code: '123456', minutes: 15 }).html.includes('Ciao &#60;img src=x&#62;,')); // il nome lo scrive chiunque
+  assert.ok(codeMail({ name: '<img src=x>', code: '123456', minutes: 15 }).html.includes('Ciao &#60;img src=x&#62;,')); // il nome lo scrive chiunque
   // Il codice vale solo per l'indirizzo a cui è arrivato.
   assert.equal((await c('/api/register', { ...f, email: 'altrui@example.com', code: first })).status, 409);
   for (let i = 0; i < 5; i++) assert.equal((await c('/api/register', { ...f, code: wrong() })).status, 400);

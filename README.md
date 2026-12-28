@@ -29,7 +29,7 @@ Le tabelle si creano e si aggiornano da sole all'avvio.
 |---|---|
 | `DATABASE_URL` | Indirizzo del database (obbligatoria) |
 | `ADMIN_LOGIN`, `ADMIN_PASSWORD` | Primo accesso, creato solo se non esiste nessun utente. Nome predefinito: `gestore` |
-| `BREVO_API_KEY`, `MAIL_FROM` | Chiave API di [Brevo](https://www.brevo.com) e indirizzo del mittente, verificato su Brevo: servono per il codice inviato a chi si registra. Online, se mancano, i giocatori non possono registrarsi da soli; in locale il codice si legge nel terminale |
+| `BREVO_API_KEY`, `MAIL_FROM` | Chiave API di [Brevo](https://www.brevo.com) e indirizzo del mittente, verificato su Brevo: servono per il codice inviato a chi si registra o ha dimenticato la password. Online, se mancano, i giocatori non possono registrarsi da soli; in locale il codice si legge nel terminale |
 | `PORT` | Porta, predefinita 3000 |
 | `NODE_ENV=production` | Da usare online, dietro un proxy HTTPS: attiva i cookie sicuri e legge l'indirizzo del visitatore da `X-Forwarded-For` |
 
