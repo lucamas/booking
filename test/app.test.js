@@ -446,6 +446,12 @@ test('nomi di circolo e campi: li cambia solo il gestore e le prenotazioni resta
   assert.equal((await boss('/api/config', { key: 'courts.p2', value: '   ' })).status, 400);
   assert.equal((await boss('/api/config', { key: 'courts.p2', value: ' Centrale ' })).status, 200);
   assert.equal((await boss('/api/config', { key: 'name', value: 'Circolo Nuovo' })).status, 200);
+  // Indirizzo e città: facoltativi, si possono svuotare.
+  assert.equal((await desk('/api/config', { key: 'city', value: 'Bergamo' })).status, 403);
+  for (const [key, value] of [['addr', 'x'.repeat(101)], ['city', 'x'.repeat(61)], ['city', null]]) assert.equal((await boss('/api/config', { key, value })).status, 400);
+  await boss('/api/config', { key: 'addr', value: ' Via  Roma 1 ' }); await boss('/api/config', { key: 'city', value: 'Bergamo' });
+  const seen = (await anna('/api/play')).cfg; assert.deepEqual([seen.addr, seen.city], ['Via Roma 1', 'Bergamo']);
+  assert.equal((await boss('/api/config', { key: 'addr', value: '' })).cfg.addr, '');
   const s = await state();
   assert.equal(s.cfg.name, 'Circolo Nuovo'); assert.equal(s.cfg.courts.find(c => c.id === 'p2').n, 'Centrale');
   assert.equal(s.b.find(x => x.id === b.id).court, 'p2');

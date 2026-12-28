@@ -73,7 +73,7 @@ main .cal{flex:0 1 auto;min-height:420px;max-height:none}
 .clubs small{display:block;margin-top:4px;font-size:16px;font-weight:400;color:var(--mut)}.clubs em{font-style:normal;color:var(--act)}#top:focus{outline:0}
 /* Con la foto: il velo scuro tiene leggibile il testo su qualsiasi immagine. */
 .clubs li .ph{position:relative;isolation:isolate;overflow:hidden;min-height:220px;align-items:flex-end;border:0;background:#123a7c;color:#fff}.ph img{position:absolute;inset:0;z-index:-2;width:100%;height:100%;object-fit:cover}
-.ph::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(rgb(8 16 32/.1) 25%,rgb(8 16 32/.82) 78%)}.ph:hover::before{background:linear-gradient(rgb(8 16 32/.2) 25%,rgb(8 16 32/.88) 78%)}.clubs .ph b{font-size:26px}.clubs .ph small,.clubs .ph em{color:#fff}
+.ph::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(rgb(8 16 32/.08),rgb(8 16 32/.62) 45%,rgb(8 16 32/.85))}.ph:hover::before{background:linear-gradient(rgb(8 16 32/.18),rgb(8 16 32/.7) 45%,rgb(8 16 32/.9))}.clubs .ph b{font-size:26px}.ph span,.ph em{text-shadow:0 1px 3px rgb(0 0 0/.6)}.clubs .ph small,.clubs .ph em{color:#fff}
 .play{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:32px;max-width:1160px;margin:auto}
 .sports{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0 22px}
 .sports button{background:var(--c);color:#fff;border:0;padding:14px;display:flex;flex-direction:column;gap:10px;align-items:center;border-radius:12px;font-size:18px;line-height:1.15}

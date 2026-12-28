@@ -239,10 +239,10 @@ function vSlots() {
     : '<div class="closed" style="margin-top:12px"><h3>Nessun turno fisso</h3><p class="mut">I giocatori scelgono liberamente ora di inizio e durata. Con “Nuova regola” fissi i turni di uno sport, per esempio quelli serali.</p></div>'}`;
 }
 function vNames() {
-  const C = S.cfg, x = (k, l, v) => `<label>${l}<input maxlength="40" autocomplete="off" id="c-${k.replaceAll('.', '-')}" data-cfg="${k}" value="${esc(v)}"></label>`;
+  const C = S.cfg, x = (k, l, v, max = 40) => `<label>${l}<input maxlength="${max}" autocomplete="off" id="c-${k.replaceAll('.', '-')}" data-cfg="${k}" value="${esc(v)}"></label>`;
   const sel = (k, l, v, o) => `<label>${l}<select id="c-${k.replaceAll('.', '-')}" data-cfg="${k}">${opts([['', 'Da indicare'], ...o], v)}</select></label>`;
   return `<p class="mut">Ogni valore si salva appena esci dalla casella. I nomi compaiono nel calendario e ai giocatori; le prenotazioni già fatte restano al loro posto.</p>
- <div class="names"><h3>Nome del circolo</h3>${x('name', 'Circolo', C.name)}</div>
+ <div class="names"><h3>Circolo</h3>${x('name', 'Nome', C.name)}${x('addr', 'Indirizzo', C.addr ?? '', R.PLACE.addr)}${x('city', 'Città', C.city ?? '', R.PLACE.city)}<p class="mut small">Indirizzo e città li vedono i giocatori nell’elenco dei circoli. La sede legale sta in Aziende.</p></div>
  <h3 style="margin-top:26px">Foto del circolo</h3><div class="logo"><div class="pic cover">${C.photo ? photo('Foto del circolo') : '<span class="mut small">Nessuna foto</span>'}</div><div><div class="row"><label class="btn">${C.photo ? 'Cambia foto' : 'Carica foto'}<input type="file" id="photo" accept="image/png,image/jpeg,image/webp" aria-label="${C.photo ? 'Cambia' : 'Carica'} la foto del circolo"></label>${C.photo ? '<button class="danger" data-a="photo-del" aria-label="Togli la foto del circolo">Togli</button>' : ''}</div><p class="mut small">I giocatori la vedono come sfondo del circolo, nell’elenco in cui scelgono dove giocare. Meglio una foto orizzontale. PNG, JPG o WebP.</p></div></div>
  <div class="bar" style="margin:26px 0 4px"><h3>Campi</h3>${us() ? '<button class="main" data-a="court-new">Nuovo campo</button>' : ''}</div><p class="mut">${us() ? '' : 'I campi e i loro sport li imposta TheClub: per aggiungerne o toglierne uno contattaci. '}Superficie e copertura descrivono il campo ai giocatori: ciò che resta da indicare non si mostra. Dove le luci sono comprese il prezzo non aumenta con il buio e il giocatore lo legge accanto alla tariffa; dove sono a parte si aggiunge, dalle ${hm(C.luci)}, il costo scritto in Orari e tariffe.</p>
  <datalist id="floors">${R.FLOORS.map(f => `<option value="${f}">`).join('')}</datalist>
@@ -786,7 +786,7 @@ const IN = '#prenota', inClub = () => location.hash === IN;
 function vClubs() {
   const C = S.cfg;
   return `<div class="clubs"><h2 id="top" tabindex="-1">Dove vuoi giocare?</h2><p class="mut">Scegli il circolo in cui prenotare.</p>
- <ul><li><button id="club-1" data-a="club"${C.photo ? ' class="ph"' : ''}>${C.photo ? photo('') : ''}<span><b>${esc(C.name)}</b><small>${sportNames(R.sportsOf(C)).map((n, i) => i ? n.toLowerCase() : n).join(', ')}</small></span><em>${R.catOn(S.mycards, today()) === 'socio' ? 'Socio' : 'Frequentatore'}</em></button></li></ul></div>`;
+ <ul><li><button id="club-1" data-a="club"${C.photo ? ' class="ph"' : ''}>${C.photo ? photo('') : ''}<span><b>${esc(C.name)}</b>${C.addr || C.city ? `<small>${esc([C.addr, C.city].filter(Boolean).join(', '))}</small>` : ''}<small>${sportNames(R.sportsOf(C)).map((n, i) => i ? n.toLowerCase() : n).join(', ')}</small></span><em>${R.catOn(S.mycards, today()) === 'socio' ? 'Socio' : 'Frequentatore'}</em></button></li></ul></div>`;
 }
 /** Dall'elenco al circolo e ritorno: si riparte dall'inizio della pagina. */
 function moved() { hide(); draw(); scrollTo(0, 0); $('#top')?.focus({ preventScroll: true }); }
@@ -1720,7 +1720,7 @@ async function courtDo(key, value, done) {
   try { await saveCfg(key, value); } catch (e) { if (D !== d) throw e; d.sure = false; show(); $('#cerr').textContent = e.message; return; }
   hide(); toast(done);
 }
-async function saveCfg(key, value) { const r = await post('/api/config', { key, value }); S.cfg = r.cfg; if (!/^(sp|les|courts|about)\.|^(open|close|sera|luci|adv|free|name)$/.test(key)) draw(); $('#club').textContent = S.cfg.name; toast('Salvato'); return r.n; }
+async function saveCfg(key, value) { const r = await post('/api/config', { key, value }); S.cfg = r.cfg; if (!/^(sp|les|courts|about)\.|^(open|close|sera|luci|adv|free|name|addr|city)$/.test(key)) draw(); $('#club span').textContent = S.cfg.name; toast('Salvato'); return r.n; }
 
 /** Esegue un'azione alla volta, così un doppio clic non prenota due volte, e mostra gli errori. */
 let busy = false, clicked = false, line = Promise.resolve();
@@ -1906,7 +1906,7 @@ document.addEventListener('change', e => {
   else if (t.id === 'photo') { const f = t.files[0]; t.value = ''; if (f) act(() => savePhoto(f)); }
   else if (t.dataset.logo) { const f = t.files[0]; t.value = ''; if (f) act(() => saveLogo(t.dataset.logo, f)); }
   else if (t.dataset.cfg) {
-    const k = t.dataset.cfg, v = /^(name|courts\.|about\.|credit\.who|doc\.(ip|serial))/.test(k) ? t.value : /^doc\.(on|tls)$|\.ext$/.test(k) ? t.value === 'true' : t.value === '' ? NaN : +t.value;
+    const k = t.dataset.cfg, v = /^(name|addr|city|courts\.|about\.|credit\.who|doc\.(ip|serial))/.test(k) ? t.value : /^doc\.(on|tls)$|\.ext$/.test(k) ? t.value === 'true' : t.value === '' ? NaN : +t.value;
     act(() => saveCfg(k, v).catch(x => { draw(); throw x; }));
   }
 });
