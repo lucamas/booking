@@ -291,6 +291,7 @@ const TODAY = `(now() AT TIME ZONE '${R.TZ}')::date`;
 const cardUntil = when => `(SELECT max(end_date) FROM memberships m WHERE m.person_id = people.id AND m.st = 'ok' AND ${when})`;
 const PERSON = `id, surname, name, sex, birth, birth_code, birth_place, cf, address, cap, city, prov, email, phone, rev,
   ${cardUntil(`${TODAY} BETWEEN start_date AND end_date`)} AS card, ${cardUntil(`end_date >= ${TODAY}`)} AS card_last,
+  EXISTS (SELECT 1 FROM card_types t WHERE t.active AND t.expires > ${cardUntil(`end_date >= ${TODAY}`)}) AS renew, -- c'è in vendita una tessera che dura più della sua
   (SELECT coalesce(sum(amount), 0) FROM credit_moves k WHERE k.person_id = people.id) AS credit`;
 const fullName = p => p.surname + ' ' + p.name;
 /** Chi prenota, se scelto dall'anagrafica: il nome è quello della scheda. */

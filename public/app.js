@@ -656,7 +656,7 @@ const wallet = (p, acts = '') => `<div class="wallet${p ? '' : ' off'}"><svg cla
 const cutText = n => { const b = D.f.person?.card ? R.creditBonus(S.cfg, n) : 0; return eur(n) + (b ? `<small>+ ${eur(b)}</small>` : ''); };
 function topSum() {
   const p = D.f.person, paid = topPaid(), bonus = R.creditBonus(S.cfg, paid);
-  if (p && !p.card) return `${NOT_MEMBER} ${p.credit ? `I suoi ${eur(p.credit)} restano, e può ancora spenderli. ` : ''}Per ricaricare serve una tessera valida.<br><button id="r-sell" data-a="topup-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>`;
+  if (p && !p.card) return `${NOT_MEMBER} ${p.credit ? `I suoi ${eur(p.credit)} restano, e può ancora spenderli. ` : ''}Per ricaricare serve una tessera valida.<br>${sellBtn(p, 'id="r-sell" data-a="topup-sell"')}`;
   if (!p || !paid) return p ? 'Scegli un importo.' : 'Scegli la persona e l’importo.';
   return `<b>${eur(paid + bonus)}</b> sul conto<br>${bonus ? `${eur(paid)} pagati + ${eur(bonus)} di sconto (${pctText(S.cfg.credit.pct)}).` : 'Nessuno sconto.'} Il saldo diventa ${eur(p.credit + paid + bonus)}.`;
 }
@@ -690,6 +690,8 @@ function showAdj() {
   const b = $('#j-ok'); b.textContent = adjText(); b.disabled = !adjOk();
 }
 
+/** Chi ha già una tessera la rinnova solo se in vendita ce n'è una che dura di più. */
+const sellBtn = (p, a) => p.card_last && !p.renew ? '' : `<button ${a}>${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>`;
 /** Una nuova tessera parte da oggi, o dal giorno dopo la scadenza di quella che ha già. */
 const cardStart = p => p?.card_last ? add(p.card_last, 1) : today();
 async function openSell(p) {
@@ -701,7 +703,8 @@ const userWho = u => !u.person ? 'Senza collegamento paga la tariffa esterno.' :
 const sellType = (d = D) => d.types.find(t => t.id === d.f.type);
 /** Chi diventa socio controlla e completa la sua scheda; chi rinnova solo se manca qualcosa per il modulo. */
 const sellAsks = p => !p.card_last || R.missingForCard(p).length > 0;
-const sellWho = p => !p ? 'Se non c’è, inseriscila prima in Persone.' : p.card_last ? `Ha già una tessera fino al ${itD(p.card_last)}: la nuova parte dal giorno dopo.${sellAsks(p) ? ' Prima si completano i suoi dati.' : ''}` : 'Ora è Frequentatore: con la tessera diventa Socio. Prima si completano i suoi dati.';
+const sellLong = p => !p.card_last || D.types.some(t => t.expires > p.card_last);
+const sellWho = p => !p ? 'Se non c’è, inseriscila prima in Persone.' : p.card_last ? `Ha già una tessera fino al ${itD(p.card_last)}${sellLong(p) ? `: la nuova parte dal giorno dopo.${sellAsks(p) ? ' Prima si completano i suoi dati.' : ''}` : ' e in vendita non ce n’è una che dura di più.'}` : 'Ora è Frequentatore: con la tessera diventa Socio. Prima si completano i suoi dati.';
 const sellSum = (d = D) => { const t = sellType(d), s = d.f.start; return `<b>${eur(t.price)}</b><br>${!R.isDate(s) ? 'Scegli da quando vale.' : s > t.expires ? `<span class="err">Questa tessera scade il ${itD(t.expires)}, prima dell’inizio.</span>` : `Valida dal ${itD(s)} al ${itD(t.expires)}`}`; };
 
 /** Registra la vendita. details = scheda completata, salvata insieme alla tessera. */
@@ -786,7 +789,7 @@ function chooseBooker(p) {
     const u = D.u; D.f.name = p.surname + ' ' + p.name;
     Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
   } else if (['till', 'topup', 'adjust', 'enrol', 'pupil'].includes(D.k)) { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
-  else if (D.k === 'sell') D.form = null, Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) });
+  else if (D.k === 'sell') D.form = null, Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) }), D.f.type = [sellType(), ...D.types].find(t => t.expires >= D.f.start)?.id ?? D.f.type;
   else Object.assign(isLes() ? D.f.ls[D.at] : D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
   D.list = []; D.sel = -1;
   if (D.k === 'form') act(check); else show();
@@ -986,7 +989,7 @@ function vDlg() {
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
     return `<h2 id="dt">${esc(D.title)}</h2>${D.own ? `<p class="mut" style="margin-bottom:12px">Sono tutti obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>` : D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono tutti per diventare socio. Solo i minorenni possono non avere l’email.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
-      : `<div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? `<button data-a="person-sell">${p.card_last ? 'Rinnova tessera' : 'Vendi tessera'}</button>` : ''}</div>`}${p.id && !D.sale && (p.card || p.credit) ? wallet(p, '<button data-a="person-moves">Movimenti</button>' + (p.card ? '<button class="go" data-a="person-topup">Ricarica</button>' : '')) : ''}<div class="f">
+      : `<div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? sellBtn(p, 'data-a="person-sell"') : ''}</div>`}${p.id && !D.sale && (p.card || p.credit) ? wallet(p, '<button data-a="person-moves">Movimenti</button>' + (p.card ? '<button class="go" data-a="person-topup">Ricarica</button>' : '')) : ''}<div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
   ${t('birth', 'Data di nascita', `type="date" min="1900-01-01" max="${today()}"`)}
@@ -1059,7 +1062,7 @@ function vDlg() {
   <label>Tessera<select id="s-type">${opts(D.types.map(t => [t.id, t.name]), f.type)}</select></label>
   <label>Valida dal<input type="date" id="s-start" value="${f.start}"></label></div>
   <p class="tot" id="s-sum">${sellSum()}</p><p id="serr" class="err" role="alert"></p>
-  <div class="row"><button class="main" data-a="sell-ok">${f.person && sellAsks(f.person) ? 'Avanti' : 'Registra vendita e incasso'}</button>${close}</div>`;
+  <div class="row"><button class="main" data-a="sell-ok" ${f.person && !sellLong(f.person) ? 'disabled' : ''}>${f.person && sellAsks(f.person) ? 'Avanti' : 'Registra vendita e incasso'}</button>${close}</div>`;
   }
   if (D.k === 'enrol') {
     const { act: a, f } = D, ok = f.person && !enrolNo() ? '' : 'disabled';
@@ -1894,7 +1897,7 @@ document.addEventListener('input', e => {
   if (D?.k === 'quick' && t.id.startsWith('q-')) { D.p[t.id.slice(2)] = t.value; if (D.dup) { D.dup = null; show(); } else $('#qerr').textContent = ''; }
   if (t.id === 'pfind') { U.who = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
   if (t.id === 'mfind') { U.card = t.value; clearTimeout(findT); findT = setTimeout(() => refresh().catch(x => toast(x.message)), 250); }
-  if (t.id === 's-name') { D.f.name = t.value; D.f.person = null; $('#s-who').textContent = sellWho(null); searchBooker(); }
+  if (t.id === 's-name') { D.f.name = t.value; D.f.person = null; $('#s-who').textContent = sellWho(null); dlg.querySelector('[data-a=sell-ok]').disabled = false; searchBooker(); }
   if (['t-name', 't-price', 't-expires'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'b-name') { listAt('who'); D.f.name = t.value; D.f.person = null; D.credit = false; D.sel = -1; $('#b-who').textContent = buyerText(null); $('#t-how').innerHTML = ''; $('#s-ok').textContent = shopText(); searchBooker(); }
   if (t.id === 'r-name') { D.f.name = t.value; D.f.person = null; D.sel = -1; showTop(); searchBooker(); }
