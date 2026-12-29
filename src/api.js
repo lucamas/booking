@@ -419,6 +419,7 @@ async function joinClub(c, me, share, mine) {
   if (share !== true) throw new Fail(409, 'Ricarica la pagina: prima di confermare va letto l’avviso sui tuoi dati.');
   // Chi si è registrato prima di questa regola può averli scritti in un altro modo.
   Object.assign(p, { surname: CF.properName(p.surname), name: CF.properName(p.name), phone: CF.tel(p.phone), email: CF.mail(p.email) }); p.search = CF.searchText(p);
+  const own = { ...p }; // la copia che resta a TheClub, prima di togliere ciò che il circolo non può avere due volte
   await c.query(`SELECT pg_advisory_xact_lock(hashtext('register'))`);
   await lockMail(c, p.email);
   let x, row;
@@ -441,7 +442,7 @@ async function joinClub(c, me, share, mine) {
     if (p.cf && (await c.query('SELECT 1 FROM people WHERE cf = $1', [p.cf])).rows.length) { p.cf = ''; p.search = CF.searchText(p); }
     const ks = Object.keys(p); row = (await c.query(`INSERT INTO people (${ks}) VALUES (${ks.map((_, i) => '$' + (i + 1))}) RETURNING *`, Object.values(p))).rows[0];
   }
-  await c.query('UPDATE users SET person_id = $2, phone = $3, profile = NULL, asked = false WHERE id = $1', [me.id, row.id, row.phone]);
+  await c.query('UPDATE users SET person_id = $2, phone = $3, profile = NULL, data = $4, asked = false WHERE id = $1', [me.id, row.id, row.phone, own]);
   await logPerson(c, me, x ? 'dati condivisi alla prima prenotazione' : 'persona inserita alla prima prenotazione', row.id);
   return row.id;
 }
@@ -487,8 +488,8 @@ export async function register(pool, q) {
     await lockMail(c, login);
     const again = await sameLogin(c, login), { x } = await findCard(c, p);
     if (again) await c.query('DELETE FROM sessions WHERE user_id = $1', [again.id]);
-    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, profile, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,$6,false)
-      ON CONFLICT (login) DO UPDATE SET name = excluded.name, phone = excluded.phone, person_id = excluded.person_id, profile = excluded.profile, pass = excluded.pass, must_change = false, active = true WHERE users.id = ${again?.id ?? 0} RETURNING *`,
+    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, profile, data, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,$5,$6,false)
+      ON CONFLICT (login) DO UPDATE SET name = excluded.name, phone = excluded.phone, person_id = excluded.person_id, profile = excluded.profile, data = excluded.data, pass = excluded.pass, must_change = false, active = true WHERE users.id = ${again?.id ?? 0} RETURNING *`,
       [login, `${p.name} ${p.surname}`.slice(0, 60), x ? x.phone : p.phone, x?.id ?? null, p, pass])).rows[0];
     if (!u) throw new Fail(409, 'C’è già un accesso con questa email.');
     await c.query('DELETE FROM email_codes WHERE email = $1', [login]);
@@ -621,6 +622,8 @@ async function myData(db, me, lock = '') {
   // L'email è il nome utente: un'altra non sarebbe confermata.
   return r || { surname: '', name: '', sex: '', birth: '', birth_code: '', birth_place: '', cf: '', address: '', cap: '', city: '', prov: '', phone: u.phone, email: me.login.includes('@') ? me.login : '', own: true };
 }
+/** L'accesso di questa persona sta per restare senza scheda: i dati che ha dato a TheClub tornano da condividere, così alla prossima prenotazione rilegge l'avviso ma non li riscrive. Il circolo continua a vedere l'accesso (asked). */
+const giveBack = (c, person) => c.query('UPDATE users SET profile = data, asked = true WHERE person_id = $1 AND profile IS NULL AND data IS NOT NULL', [person]);
 /** Ciò che un giocatore vede della propria scheda. */
 const mine = r => { const { surname, name, birth, birth_place, cf, email, phone, address, cap, city, prov, rev = 0 } = r; return { surname, name, birth, birth_place, cf, email, phone, address, cap, city, prov, rev, ...r.own && { own: true, sex: r.sex, place: person(r).place } }; };
 /** Parole cercate, da confrontare con people.search. */
@@ -844,12 +847,12 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 // ---------- TheClub ----------
 /** Solo chi gestisce TheClub (users.super). */
 const SUPER = ['theclub'];
-/** Le voci del registro scritte da joinClub: i dati dell'utente sono passati al circolo. Uguali nell'indice audit_shared. */
-const SHARED = "('dati condivisi alla prima prenotazione', 'persona inserita alla prima prenotazione')";
+/** Le voci del registro scritte da joinClub, e prima ancora dalla registrazione: i dati dell'utente sono passati al circolo. Uguali nell'indice audit_shared. */
+const SHARED = "('persona registrata da sola', 'dati condivisi alla prima prenotazione', 'persona inserita alla prima prenotazione')";
 /** Chi ha un accesso da giocatore. Le persone inserite solo dal circolo non ci sono: sono dati suoi. */
 const MEMBER = `SELECT u.id, u.login, u.active, u.created_at AS since, u.person_id AS person, u.profile IS NOT NULL AS own, (u.profile IS NOT NULL AND u.person_id IS NULL AND NOT u.asked) AS hidden,
-  coalesce(u.profile->>'surname' || ' ' || (u.profile->>'name'), p.surname || ' ' || p.name, u.name) AS who, coalesce(u.profile->>'phone', p.phone, u.phone) AS phone,
-  (SELECT max(end_date) FROM memberships m WHERE m.person_id = p.id AND m.st = 'ok' AND ${TODAY} BETWEEN start_date AND end_date) AS card,
+  coalesce(u.data->>'surname' || ' ' || (u.data->>'name'), p.surname || ' ' || p.name, u.name) AS who, coalesce(u.data->>'phone', p.phone, u.phone) AS phone,
+  u.data, (SELECT max(end_date) FROM memberships m WHERE m.person_id = p.id AND m.st = 'ok' AND ${TODAY} BETWEEN start_date AND end_date) AS card,
   (SELECT max(at) FROM audit a WHERE a.user_id = u.id AND a.action IN ${SHARED}) AS shared, count(*) OVER () AS n
   FROM users u LEFT JOIN people p ON p.id = u.person_id WHERE u.role = 'giocatore'`;
 /**
@@ -1207,7 +1210,7 @@ export const routes = {
   })],
   // Con POST, come in Persone: ciò che si cerca non finisce negli indirizzi registrati dall'hosting.
   'POST /api/theclub/people/search': [SUPER, async ({ pool, q }) => {
-    const rows = (await pool.query(`${MEMBER} AND upper(u.login || ' ' || u.name || ' ') || coalesce(u.profile->>'search', p.search, u.phone) LIKE ALL ($1::text[]) ORDER BY lower(coalesce(u.profile->>'surname' || ' ' || (u.profile->>'name'), p.surname || ' ' || p.name, u.name)), u.id LIMIT 200`, [likes(q.q)])).rows;
+    const rows = (await pool.query(`${MEMBER} AND upper(u.login || ' ' || u.name || ' ') || coalesce(u.data->>'search', p.search, u.phone) LIKE ALL ($1::text[]) ORDER BY lower(coalesce(u.data->>'surname' || ' ' || (u.data->>'name'), p.surname || ' ' || p.name, u.name)), u.id LIMIT 200`, [likes(q.q)])).rows;
     const at = await thisClub(pool);
     return { total: rows[0]?.n ?? 0, people: rows.map(u => member(u, at)) };
   }],
@@ -1218,7 +1221,7 @@ export const routes = {
     // Quelle fatte da lui e quelle in cui la sua scheda ha prenotato o ha un posto. Degli altri giocatori non si dice nulla.
     const bs = (await pool.query(`SELECT id, court, sport, date, start_min AS start, dur, type, st, user_id = $1 AS self, person_id = $2 AS his, count(*) OVER () AS n FROM bookings
       WHERE user_id = $1 OR person_id = $2 OR pl @> jsonb_build_array(jsonb_build_object('p', $2::int)) ORDER BY date DESC, start_min DESC, id DESC LIMIT $3`, [u.id, u.person, q.all ? 5000 : 100])).rows;
-    return { person: { ...member(u, at), data: mine(await myData(pool, u)) }, total: bs[0]?.n ?? 0,
+    return { person: { ...member(u, at), data: mine(u.data ?? await myData(pool, u)) }, total: bs[0]?.n ?? 0,
       bookings: bs.map(({ n, self, his, court, ...b }) => ({ ...b, club: at.name, court: R.courtName(cfg, court), by: self ? 'online' : his ? 'circolo' : 'altri' })) };
   }],
 
@@ -1242,6 +1245,7 @@ export const routes = {
     mayManage(me, u.role);
     if (old.id === me.id && (u.role !== old.role || !active)) throw new Fail(409, 'Non puoi togliere l’accesso o cambiare ruolo a te stesso.');
     if (!active) await c.query('DELETE FROM sessions WHERE user_id = $1', [old.id]);
+    if (old.person && !u.person) await giveBack(c, old.person);
     // Nel registro, così la pagina già aperta del giocatore rilegge i prezzi.
     if (old.person !== u.person) await c.query('INSERT INTO audit (op, user_id, action, after) VALUES ($1,$2,$3,$4)', [randomUUID(), me.id, 'accesso collegato', { user: old.id, person: u.person }]);
     return { user: (await c.query(`UPDATE users SET name=$2, phone=$3, role=$4, person_id=$5, active=$6 WHERE id = $1 RETURNING ${USER}`, [old.id, u.name, u.phone, u.role, u.person, active])).rows[0] };
@@ -1279,6 +1283,7 @@ export const routes = {
   'POST /api/people/:id': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => ({ person: person(await savePerson(c, me, id, q)) }))],
   'POST /api/people/:id/delete': [STAFF, async ({ pool, me, q, id }) => tx(pool, async c => {
     const p = await lockPerson(c, id, q.rev);
+    await giveBack(c, p.id);
     await c.query('DELETE FROM people WHERE id = $1', [p.id]);
     await logPerson(c, me, 'persona eliminata', p.id);
     return {};
@@ -1714,13 +1719,16 @@ export const routes = {
     if (own) {
       const now = readOwn({ ...old, ...q, email: old.email });
       // Un accesso che il circolo vedeva già resta visibile (asked) anche ora che ha dei dati.
-      await c.query('UPDATE users SET asked = asked OR profile IS NULL, profile = $2, name = $3, phone = CASE WHEN person_id IS NULL THEN $4 ELSE phone END WHERE id = $1', [me.id, now, `${now.name} ${now.surname}`.slice(0, 60), now.phone]);
+      await c.query('UPDATE users SET asked = asked OR profile IS NULL, profile = $2, data = $2, name = $3, phone = CASE WHEN person_id IS NULL THEN $4 ELSE phone END WHERE id = $1', [me.id, now, `${now.name} ${now.surname}`.slice(0, 60), now.phone]);
       return { me: mine({ ...now, own }) };
     }
     const p = { ...old, rev: q.rev, phone: realPhone(text(q.phone, 25, 'Scrivi il telefono.')) };
     for (const [k, l] of [['address', 'via e numero civico'], ['cap', 'CAP'], ['city', 'comune'], ['prov', 'provincia']]) p[k] = text(q[k], 120, `Manca ancora: ${l}.`);
     const row = await savePerson(c, me, old.id, p);
     await c.query('UPDATE users SET phone = $2 WHERE id = $1', [me.id, row.phone]);
+    // Anche nella copia di TheClub, se c'è.
+    const { data } = (await c.query('SELECT data FROM users WHERE id = $1', [me.id])).rows[0];
+    if (data) { for (const k of ['phone', 'address', 'cap', 'city', 'prov']) data[k] = row[k]; data.search = CF.searchText(data); await c.query('UPDATE users SET data = $2 WHERE id = $1', [me.id, data]); }
     return { me: mine(row) };
   })],
   // I movimenti del proprio conto crediti. La descrizione di una rettifica è un appunto del gestore: il giocatore non la riceve.
