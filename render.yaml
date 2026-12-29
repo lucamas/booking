@@ -21,6 +21,12 @@ services:
       # Password del primo accesso (almeno 10 caratteri): si scrive solo su Render.
       - key: ADMIN_PASSWORD
         sync: false
+      # Accesso di chi gestisce TheClub: un nome utente non ancora usato e una password provvisoria di almeno 10 caratteri.
+      # A servizio già creato Render non le chiede: si aggiungono a mano in Environment.
+      - key: THECLUB_LOGIN
+        sync: false
+      - key: THECLUB_PASSWORD
+        sync: false
       # Email con il codice per chi si registra: chiave API di Brevo e indirizzo del mittente, verificato su Brevo.
       - key: BREVO_API_KEY
         sync: false

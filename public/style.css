@@ -161,7 +161,7 @@ footer{padding:0 max(16px,2.5vw) 32px;font-size:14px;color:var(--mut)}footer .ro
 
 /* accesso e intestazione */
 header .who{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
-header .who button{background:none;color:#fff;border-color:rgb(255 255 255/.6)}header .who button:hover{border-color:var(--ball)}
+header .who :is(button,a.btn){background:none;color:#fff;border-color:rgb(255 255 255/.6)}header .who :is(button,a.btn):hover{border-color:var(--ball)}
 header .me{position:relative;margin:0}.me summary{display:flex;gap:8px;align-items:center;min-height:44px;padding:0 14px;border:1px solid rgb(255 255 255/.6);border-radius:8px;cursor:pointer;list-style:none;font-weight:600}.me summary::-webkit-details-marker{display:none}.me summary:hover{border-color:var(--ball)}.me summary::after{content:"";width:8px;height:8px;margin:-4px 0 0 4px;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .me>div{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:max(100%,200px);display:grid;padding:6px;border-radius:10px;background:var(--bg);box-shadow:0 8px 28px rgb(0 0 0/.3)}header .who .me button{border:0;color:var(--ink);text-align:left}header .who .me button:hover{background:var(--pan)}.me>div :focus-visible{outline-color:var(--act)}
 .nm2{display:none;margin:0;padding:8px 14px 10px;border-bottom:1px solid var(--line);color:var(--mut)}.me-f{align-items:end}
@@ -302,3 +302,11 @@ dialog:has(.lens){width:min(760px,calc(100vw - 24px));padding-bottom:0}.lens{dis
 .merge{display:grid;grid-template-columns:130px 1fr;gap:8px 12px;align-items:center;margin:12px 0 14px}.merge dt{color:var(--mut)}.merge dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .merge .ab{display:grid;grid-template-columns:1fr 1fr;gap:8px}.merge .ab button{min-width:0;overflow-wrap:anywhere;text-align:left;font-weight:400}.merge .ab [aria-pressed=true]{background:var(--key);border-color:var(--key);color:var(--onkey);font-weight:600}
 @media(max-width:560px){.merge{grid-template-columns:1fr;gap:4px}.merge dd{margin-bottom:8px}}
+/* sezione di TheClub */
+.tag.quasi{background:#ffd84a;color:#151a24}.tag.vuoto,.tag.prima{background:var(--grey)}.tag.attivo{background:var(--calcio)}
+.card{margin-top:16px;padding:18px;background:var(--bg);border:1px solid var(--line);border-radius:10px}.card>.bar{margin-bottom:8px}.card .users{margin-top:8px}.card h4{margin-top:18px}.card .facts dt{flex-basis:170px}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:0 16px;align-items:stretch}
+.sub{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.sub label{flex:0 1 200px}.sub+.err{margin-top:10px}.sub+.err:empty{display:none}
+.users td .mini{display:inline-block;width:20px;margin-right:10px;vertical-align:middle}.mini svg{display:block;width:20px}
+@media(max-width:600px){.card{padding:14px}.card .facts div{display:block}}
+@media(max-width:600px){#nav:has(#nav-circoli){justify-content:flex-start}}

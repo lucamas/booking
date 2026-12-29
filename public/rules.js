@@ -49,6 +49,13 @@ export const defaultConfig = () => ({
 
 // ---------- campi ----------
 export const COURTS_MAX = 40;
+/** Abbonamento di un circolo a TheClub, compreso l'ultimo giorno: [codice, scritta]. Per ora si vede soltanto: alla scadenza non si blocca nulla. */
+export function subState({ start, end }, now = today()) {
+  if (!start || !end) return ['vuoto', 'Da impostare'];
+  if (now < start) return ['prima', 'Non ancora iniziato'];
+  if (now > end) return ['scaduto', 'Scaduto'];
+  return add(now, 30) >= end ? ['quasi', 'In scadenza'] : ['attivo', 'Attivo'];
+}
 /** Campi in uso. Quelli tolti restano in cfg.courts, perché le prenotazioni passate ne mostrino il nome. */
 export const courts = cfg => cfg.courts.filter(c => !c.off);
 export const court = (cfg, id) => cfg.courts.find(c => c.id === id);
