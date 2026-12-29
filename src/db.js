@@ -449,6 +449,18 @@ CREATE TABLE IF NOT EXISTS clubs (id serial PRIMARY KEY, sub_start date, sub_end
 INSERT INTO clubs (sub_start) SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM clubs);
 -- Quando i dati di un utente sono passati al circolo (SHARED in api.js).
 CREATE INDEX IF NOT EXISTS audit_shared ON audit (user_id) WHERE action IN ('dati condivisi alla prima prenotazione', 'persona inserita alla prima prenotazione');
+`, `
+-- Copia dei dati di chi si registra, che resta a TheClub anche dopo la prima prenotazione (profile dice solo se devono ancora passare al circolo).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS data jsonb;
+UPDATE users SET data = profile WHERE data IS NULL AND profile IS NOT NULL;
+-- Per chi ha già prenotato si riprendono dalla scheda del circolo, se c'è ancora. Chi ha un accesso creato dalla segreteria non ha mai dato i suoi dati a TheClub: resta senza.
+UPDATE users u SET data = jsonb_build_object('surname', p.surname, 'name', p.name, 'sex', p.sex, 'birth', p.birth, 'birth_code', p.birth_code, 'birth_place', p.birth_place, 'address', p.address, 'cap', p.cap, 'city', p.city, 'prov', p.prov,
+    'email', u.login, 'phone', p.phone, 'cf', p.cf, 'search', p.search)
+  FROM people p WHERE p.id = u.person_id AND u.data IS NULL AND u.role = 'giocatore' AND u.login LIKE '%@%' AND EXISTS (SELECT 1 FROM audit a WHERE a.user_id = u.id
+    AND a.action IN ('persona registrata da sola', 'persona già in anagrafica, registrata da sola', 'dati condivisi alla prima prenotazione', 'persona inserita alla prima prenotazione'));
+-- Prima della PR 61 i dati passavano al circolo già alla registrazione.
+DROP INDEX IF EXISTS audit_shared;
+CREATE INDEX audit_shared ON audit (user_id) WHERE action IN ('persona registrata da sola', 'dati condivisi alla prima prenotazione', 'persona inserita alla prima prenotazione');
 `];
 
 /** Le schede inserite prima della regola sulla forma dei dati (cf.js) si sistemano tutte insieme, con le prenotazioni da oggi in poi. */

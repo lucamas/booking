@@ -1657,7 +1657,7 @@ test('registrazione: i dati restano in TheClub e passano al circolo con la prima
   assert.equal(p.cf, CF.compute({ surname: 'Nuovi', name: 'Carla', sex: 'F', birth: '1990-05-10', code: 'A794' })); // non quello inviato
   assert.deepEqual(R.missingData(p), []); assert.equal(p.prov, 'BG'); assert.equal(p.phone, '3471112233'); assert.equal(p.address, 'Via Roma 7');
   assert.equal((await user()).person, p.id); assert.equal((await c('/api/play')).share, false);
-  assert.equal((await pool.query('SELECT profile FROM users WHERE id = $1', [id])).rows[0].profile, null, 'i dati stanno in un posto solo');
+  assert.equal((await pool.query('SELECT profile FROM users WHERE id = $1', [id])).rows[0].profile, null, 'non ci sono più dati da passare');
   assert.equal((await plays(c, 720, { share: undefined })).status, 200, 'l’avviso è solo per la prima');
 
   // Con un'altra email nasce un'altra scheda, senza il codice fiscale, che resta alla prima.
@@ -2106,7 +2106,30 @@ test('sezione di TheClub: accesso, abbonamento, dati del circolo e persone regis
   one = await get(p.id); assert.deepEqual(one.bookings.map(b => b.by), ['altri', 'circolo', 'online']); assert.doesNotMatch(JSON.stringify(one), /Segreto/);
   // Tolta la scheda, resta scritto che i dati erano passati.
   const { rev } = (await pool.query('SELECT rev FROM people WHERE id = $1', [person])).rows[0]; await ok(desk, `/api/people/${person}/delete`, { rev });
-  assert.equal((await get(p.id)).person.clubs[0].st, 'tolta');
+  one = (await get(p.id)).person; assert.equal(one.clubs[0].st, 'tolta');
+  // I dati della registrazione restano a TheClub: prenotando di nuovo si rilegge l'avviso, senza riscriverli.
+  assert.equal(one.data.address, 'Via Roma 1'); assert.equal(one.data.cf.length, 16); assert.deepEqual((await find('zanetti')).map(x => x.id), [p.id]);
+  const now = await ok(ivo, '/api/play'); assert.equal(now.need, false); assert.equal(now.share, true);
+  assert.ok((await ok(desk, '/api/users')).users.some(u => u.id === p.id), 'il circolo vede ancora l’accesso');
+  assert.equal((await plays(ivo, 600, { date: R.add(R.today(), 12), share: undefined })).status, 409);
+  const again = (await ok(plays, ivo, 600, { date: R.add(R.today(), 12) })).b.person; assert.notEqual(again, person);
+  assert.equal((await ok(desk, '/api/people/' + again)).person.address, 'Via Roma 1'); assert.equal((await get(p.id)).person.clubs[0].st, 'passati');
+  // Ciò che cambia lui vale anche per la copia; ciò che corregge il circolo resta al circolo.
+  const { me } = await ok(ivo, '/api/play/me'); await ok(ivo, '/api/play/me', { ...me, address: 'Via Nuova 2' });
+  const card = (await ok(desk, '/api/people/' + again)).person; await ok(desk, '/api/people/' + again, { ...card, city: 'Milano' });
+  one = (await get(p.id)).person.data; assert.equal(one.address, 'Via Nuova 2'); assert.equal(one.city, 'Bergamo');
+  // Scollegando l'accesso i dati tornano da condividere, come eliminando la scheda.
+  const { user } = await ok(desk, '/api/users/' + p.id, { name: 'Ivo Zanetti', phone: '3337654321', role: 'giocatore', person: null, active: true }); assert.equal(user.person, null);
+  assert.equal((await ok(ivo, '/api/play')).need, false);
+  await ok(desk, '/api/users/' + p.id, { name: 'Ivo Zanetti', phone: '3337654321', role: 'giocatore', person: again, active: true }); await ok(plays, ivo, 660, { date: R.add(R.today(), 12) });
+
+  // Aggiornamento: a chi si era registrato la copia si rifà dalla scheda, non a chi ha un accesso creato dalla segreteria.
+  const { person: solo } = await ok(desk, '/api/people', { surname: 'Creato', name: 'Dalcircolo', phone: '3331234567' });
+  const { user: his } = await ok(desk, '/api/users', { login: 'creato@example.com', name: 'Dalcircolo Creato', role: 'giocatore', person: solo.id });
+  const v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
+  await pool.query('UPDATE users SET data = NULL'); await pool.query('DELETE FROM schema_version WHERE v = $1', [v]); await migrate(pool);
+  const copy = async uid => (await pool.query('SELECT data FROM users WHERE id = $1', [uid])).rows[0].data;
+  assert.equal((await copy(p.id)).address, 'Via Nuova 2'); assert.equal((await copy(p.id)).birth, '1988-04-12'); assert.equal(await copy(his.id), null);
   // Il personale non è tra le persone registrate.
   const capo = (await pool.query("SELECT id FROM users WHERE login = 'capo'")).rows[0].id; assert.equal((await top('/api/theclub/people/' + capo)).status, 404);
 });
