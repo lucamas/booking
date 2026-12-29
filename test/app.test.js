@@ -153,8 +153,7 @@ test('calcio a 5: quota unica, e le prenotazioni in dieci quote si adeguano solo
   await desk(`/api/bookings/${named.id}/player`, { rev: named.rev, i: 1, n: 'Ospite' });
   const b1 = (await pay(back, { i: 0, paid: true })).b; await pay(b1, { i: 0, paid: false });
   const c0 = (await state(R.today(), R.today())).cash;
-  const v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
-  await pool.query('DELETE FROM schema_version WHERE v = $1', [v]); await migrate(pool);
+  await pool.query('DELETE FROM schema_version WHERE v >= 35'); await migrate(pool);
   const now = await get(a.id); assert.deepEqual([now.pl, now.price, R.due(now)], [[{ n: 'Squadra', paid: 0 }], a.price, a.price]);
   assert.deepEqual(await get(paid.id), p1); assert.equal((await get(named.id)).pl[1].n, 'Ospite'); assert.equal((await get(back.id)).pl.length, 10);
   assert.deepEqual((await state(R.today(), R.today())).cash, c0);
@@ -373,6 +372,37 @@ test('continuative: chi prenota viene dall’anagrafica e paga la sua tariffa, l
   const c = { type: 'chiusura', title: 'Rifacimento fondo', courts: ['s1', 'm2'], days: [1, 6], from: mon, to: R.add(mon, 6), start: 600, end: 630 }, z = await desk('/api/series/check', c);
   await boss('/api/config', { key: 'wopen', value: 480 });
   assert.deepEqual(z.rows.map(r => !r.why), [true, true, false, false]); assert.match(z.rows[2].why, /sabato e la domenica/);
+});
+
+test('continuative: la tariffa concordata sostituisce quella base e resta spostando la prenotazione, non cambiando chi prenota', async () => {
+  const mon = monday(200), mk = async surname => (await desk('/api/people', { phone: '333 000 0000', surname, name: 'Ivo' })).person, p = await mk('Concordata'), other = await mk('Diversa');
+  const q = { type: 'gioco', person: p.id, courts: ['p1'], days: [1], from: mon, to: R.add(mon, 14), start: 960, end: 1050, rates: { padel: 3050 } }; // padel: base 40 euro, luce 4 dalle 17
+  const k = await desk('/api/series/check', q);
+  assert.deepEqual(k.rows.map(r => [r.price, r.light, r.full]), Array(3).fill([3450, 400, 4400]));
+  assert.equal((await desk('/api/series', { ...q, rates: { padel: 3000 }, sig: k.sig })).status, 409, 'si conferma solo la tariffa vista');
+  assert.equal((await desk('/api/series', { ...q, sig: k.sig })).n, 3);
+  const [b, b2, b3] = (await state(mon, R.add(mon, 14))).b.filter(x => x.person === p.id);
+  assert.deepEqual([b.price, b.light, b.rate, R.due(b)], [3450, 400, 3050, 3450]);
+  const edit = (x, o) => desk('/api/bookings/' + x.id, { ...x, np: 4, ...o });
+  // Di sera la base costerebbe di più: resta quella concordata. Senza luce si toglie solo la luce.
+  const eve = await edit(b, { start: 1140 }); assert.deepEqual([eve.b.price, eve.b.rate], [3450, 3050]);
+  const day = await edit(eve.b, { start: 600 }); assert.deepEqual([day.b.price, day.b.light, day.b.rate], [3050, 0, 3050]);
+  const long = await edit(day.b, { dur: 180 }); assert.deepEqual([long.b.price, long.b.rate], [6100, 6100]);
+  // Un'altra persona paga la tariffa base; con il ripristino torna quella concordata.
+  const who = await edit(b2, { person: other.id }); assert.deepEqual([who.b.price, who.b.rate], [4400, null]);
+  await desk('/api/undo', { op: who.op }); const back = (await state(b2.date, b2.date)).b.find(x => x.id === b2.id); assert.deepEqual([back.price, back.rate], [3450, 3050]);
+  // Diventa socio: la concordata non cambia. Dal posto di chi prenota, un altro nome la toglie.
+  const start = R.today(), expires = R.add(mon, 30), { type } = await boss('/api/card-types', { name: 'Concordata', price: 0, expires });
+  await pool.query("INSERT INTO memberships (person_id, type_id, name, price, start_date, end_date, user_id) VALUES ($1,$2,'x',0,$3,$4,(SELECT min(id) FROM users))", [p.id, type.id, start, expires]);
+  const seat = (x, o) => desk(`/api/bookings/${x.id}/player`, { rev: x.rev, i: 0, ...o });
+  const socio = await seat(b3, { person: p.id }); assert.deepEqual([socio.b.cat, socio.b.price, socio.b.rate], ['socio', 3450, 3050]);
+  const gone = await seat(socio.b, { person: other.id }); assert.deepEqual([gone.b.cat, gone.b.price, gone.b.rate], ['esterno', 4400, null]);
+  for (const rate of [-1, 10.5, '30', 1e7]) assert.equal((await desk('/api/series/check', { ...q, rates: { padel: rate } })).status, 400);
+  // Con più sport ognuno ha la sua: qui solo il padel è concordato.
+  const two = await desk('/api/series/check', { ...q, person: other.id, courts: ['p3', 's1'], to: mon });
+  assert.deepEqual(two.rows.map(r => [r.court, r.rate, r.price]), [['p3', 3050, 3450], ['s1', null, 2100]]);
+  // Corsi e chiusure la ignorano.
+  assert.ok((await desk('/api/series/check', { ...q, type: 'corso', title: 'X', courts: ['p3'] })).rows.every(r => r.price === 0 && r.rate === null));
 });
 
 test('giocatore: vede solo orari occupati, paga la sua tariffa, rispetta i limiti', async () => {

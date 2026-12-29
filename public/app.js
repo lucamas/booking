@@ -793,7 +793,7 @@ function chooseBooker(p) {
     Object.assign(u, { person: p.id, card: p.card, name: u.name.trim() ? u.name : p.name + ' ' + p.surname, phone: u.phone || p.phone });
   } else if (['till', 'topup', 'adjust', 'enrol', 'pupil'].includes(D.k)) { D.credit = false; Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name }); }
   else if (D.k === 'sell') D.form = null, Object.assign(D.f, { person: p, name: p.surname + ' ' + p.name, start: cardStart(p) }), D.f.type = [sellType(), ...D.types].find(t => t.expires >= D.f.start)?.id ?? D.f.type;
-  else Object.assign(isLes() ? D.f.ls[D.at] : D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone });
+  else Object.assign(isLes() ? D.f.ls[D.at] : D.f, { person: p.id, name: p.surname + ' ' + p.name, phone: p.phone, ...(D.k === 'series' ? { card: p.card_last } : {}) });
   D.list = []; D.sel = -1;
   if (D.k === 'form') act(check); else show();
 }
@@ -969,7 +969,7 @@ function vDlg() {
     const f = D.f, sps = formSports(f), g = f.type === 'gioco', les = f.type === 'lezione', { open, close: shutAt } = R.hours(C, f.date), starts = []; for (let t = open; t < shutAt; t += 30) starts.push([t, hm(t)]); if (!starts.some(s => s[0] === f.start)) starts.push([f.start, hm(f.start)]);
     const lo = g ? C.sp[f.sport].dur : 30; if (f.dur < lo) f.dur = lo;
     const durs = [...new Set([...Array(16).keys()].map(i => 30 * (i + 1)).filter(d => d >= lo).concat(f.dur))].sort((a, b) => a - b).map(d => [d, d + ' minuti']);
-    const k = D.chk, o = f.old, same = o && ['type', 'sport', 'cat', 'dur', 'start'].every(x => o[x] === f[x]) && R.isDouble(o.sport, o.pl.length) === R.isDouble(f.sport, f.np), pr = same ? o.price - o.light + R.keepLight(C, o, f.court) : R.price(C, f.court, f.sport, f.cat, f.start, f.dur, f.np, o?.light_set);
+    const k = D.chk, pr = f.old ? R.reprice(C, f.old, f, f.np).price : R.price(C, f.court, f.sport, f.cat, f.start, f.dur, f.np);
     return `<h2 id="dt">${f.id ? 'Modifica o sposta' : 'Nuova prenotazione'}</h2><div class="f">
   <label>Tipo<select id="f-type">${opts(Object.entries(TYPES).filter(([t]) => !['corso', 'chiusura'].includes(t) || f.old?.type === t), f.type)}</select></label>
   <label>Campo<select id="f-court">${opts(courts(x => x.id === f.old?.court).map(c => [c.id, c.n]), f.court)}</select></label>
@@ -991,7 +991,7 @@ function vDlg() {
     // Gli altri campi della stessa serie cadono negli stessi giorni: basta guardare quelli già caricati.
     const q = shares(b), wide = b.series && S.b.some(x => x.series === b.series && x.court !== b.court && live(x));
     const les = b.type === 'lezione', coach = coachName(b.coach);
-    return `<h2 id="dt">${coach ? 'Lezione con ' + esc(coach) : esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + b.cat : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono ${les && q.length ? 'di ' + esc(b.name) + ' ' : ''}<a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione continuativa' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: resta' + (refund(b) ? 'no quote da restituire' : 'no articoli da pagare') + '.</span>' })[b.st] || ''}</p>
+    return `<h2 id="dt">${coach ? 'Lezione con ' + esc(coach) : esc(b.name)}</h2><p>${sn(b)}, ${cn(b.court)}${b.type === 'gioco' ? ', tariffa ' + (b.rate != null ? 'concordata' : b.cat) : ', ' + TYPES[b.type].toLowerCase()}<br>${longD(b.date)}, ${hm(b.start)}-${hm(b.start + b.dur)}${b.phone ? `<br>Telefono ${les && q.length ? 'di ' + esc(b.name) + ' ' : ''}<a href="tel:${esc(b.phone.replace(/[^\d+]/g, ''))}">${esc(b.phone)}</a>` : ''}${b.series ? '<br>Prenotazione continuativa' : ''}${b.by ? '<br>Prenotata dal giocatore' : ''}${({ tardiva: '<br><span class="err">Disdetta tardiva: il campo è libero, la quota resta dovuta.</span>', assente: '<br><span class="err">Non si sono presentati: la quota resta dovuta.</span>', annullata: '<br><span class="err">Annullata: resta' + (refund(b) ? 'no quote da restituire' : 'no articoli da pagare') + '.</span>' })[b.st] || ''}</p>
   ${q.length ? `<div class="pl sum"><h3>${due(b) ? 'Da pagare ' + eur(due(b)) + (due(b) < R.total(b) ? ` <span class="mut">su ${eur(R.total(b))}</span>` : '') : refund(b) ? 'Da restituire ' + eur(refund(b)) : R.freeSeats(b) ? 'Allievi da inserire' : 'Pagato, ' + eur(R.total(b))}</h3>${due(b) && !(b.type === 'gioco' && q.length === 1) ? `<div class="cash">${vPay(b, 'all', 'Tutte le quote')}</div>` : ''}${vSlip(b, 'all')}</div>${b.pl.map((p, i) => { const none = les && !p.n, who = esc(R.playerName(b, i)), over = p.paid > q[i], ok = p.paid === q[i], sum = eur(over ? p.paid - q[i] : ok ? q[i] : q[i] - p.paid); return `<div class="pl"><div class="combo addp"><button type="button" data-a="quick" data-i="${i}" aria-label="Aggiungi una persona in anagrafica, posto ${i + 1}" title="Aggiungi una persona in anagrafica">+</button><input data-pl="${i}" id="pl-${i}" maxlength="130" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-label="${les ? `Persona ${i + 1}, cerca in anagrafica` : (i ? 'Giocatore ' + (i + 1) : 'Chi ha prenotato') + ', cerca in anagrafica o scrivi un nome'}" ${none ? 'placeholder="Aggiungi un allievo" ' : ''}value="${who}">${live(b) && !none ? `<button type="button" data-a="shop" data-i="${i}" id="shop-${i}" aria-label="Vendi articoli a ${who}, posto ${i + 1}" title="Vendi articoli">${CART}</button>` : ''}</div><div class="cash">${none ? '' : !ok && !over ? vPay(b, i, `${who}, posto ${i + 1}`) + (p.cr ? `<button class="back" data-a="pay" data-i="${i}" data-v="off" aria-label="Rimetti ${eur(p.cr)} sul conto crediti, posto ${i + 1}" title="Rimetti sul conto crediti">già ${eur(p.cr)} dal conto <span aria-hidden="true">×</span></button>` : '')
       : `<button data-a="pay" data-i="${i}" data-v="off" id="pay-${i}" ${on(ok)} aria-label="${who}, posto ${i + 1}: ${over ? `da rendere ${sum}, segna come restituito` : `pagato ${sum}, segna come non pagato`}"><span>${over ? 'Da rendere ' + sum : q[i] || b.st !== 'annullata' ? 'Pagato ' + sum : 'A posto'}${p.cr ? `<small>${p.cr < p.paid ? eur(p.cr) + ' ' : ''}con il conto crediti</small>` : ''}</span></button>`}${vSlip(b, i)}</div>${p.art ? `<div class="art">${p.art.map((x, k) => `<button data-a="unsell" data-i="${i}" data-k="${k}" aria-label="Togli ${x.q > 1 ? 'uno: ' : ''}${esc(x.n)} dal conto di ${who}" title="Togli dal conto">${x.q > 1 ? x.q + ' × ' : ''}${esc(x.n)}, ${eur(x.c * x.q)} <span aria-hidden="true">×</span></button>`).join('')}</div>` : ''}</div>`; }).join('')}<div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div>` : ''}
   ${b.type === 'gioco' && b.st !== 'annullata' ? vLight(b) : ''}
@@ -1214,7 +1214,7 @@ async function check() {
 // ---------- prenotazioni continuative: prima la richiesta, poi l'elenco delle date da confermare ----------
 const DAYS = [[1, 'lunedì'], [2, 'martedì'], [3, 'mercoledì'], [4, 'giovedì'], [5, 'venerdì'], [6, 'sabato'], [0, 'domenica']];
 function openSeries() {
-  D = { k: 'series', list: [], sel: -1, err: '', rows: null, f: { type: 'gioco', courts: [], days: [], from: U.date < today() ? today() : U.date, to: '', start: 1080, end: 1170, sport: 'tennis', np: 2, name: '', phone: '', person: null, title: '' } };
+  D = { k: 'series', list: [], sel: -1, err: '', rows: null, f: { type: 'gioco', courts: [], days: [], from: U.date < today() ? today() : U.date, to: '', start: 1080, end: 1170, sport: 'tennis', np: 2, name: '', phone: '', person: null, title: '', card: null, rates: {} } };
   show();
 }
 /** Campi scelti con più sport: ci si gioca a uno solo, uguale per tutti (f.sport). */
@@ -1226,6 +1226,21 @@ function tidySeries() {
   const f = D.f, ms = multis(f); if (!ms.some(c => c.sp.includes(f.sport))) f.sport = ms[0]?.sp[0] ?? 'tennis';
   f.courts = f.courts.filter(id => fits(f, court(id)));
 }
+/** Sport di una prenotazione normale sui campi scelti, con quante quote: ognuno ha la sua tariffa. */
+const seriesSports = f => f.type !== 'gioco' ? [] : [...new Set(courts().filter(c => f.courts.includes(c.id)).map(c => c.sp[1] ? f.sport : c.sp[0]))].map(sport => ({ sport, np: SPORTS[sport].dbl ? f.np : SPORTS[sport].pl[0] }));
+/** Tariffa base in centesimi, luci escluse, con la categoria che chi prenota ha il primo giorno. */
+const seriesCat = f => f.card && f.card >= (f.from || today()) ? 'socio' : 'esterno';
+const baseRate = (f, { sport, np }) => R.fee(S.cfg, sport, seriesCat(f), f.start, Math.max(0, f.end - f.start), np);
+const inCents = v => Math.round(+v * 100);
+/** Tariffe cambiate a mano: solo queste si inviano, le altre le calcola il server giorno per giorno. */
+const ownRates = f => Object.fromEntries(seriesSports(f).filter(x => f.rates[x.sport] && inCents(f.rates[x.sport]) !== baseRate(f, x)).map(x => [x.sport, inCents(f.rates[x.sport])]));
+/** Una casella per sport, già compilata con la tariffa base finché non si scrive altro. */
+function vSeriesRates() {
+  const f = D.f, xs = seriesSports(f), own = ownRates(f); if (!xs.length) return '';
+  return `<div class="sfees">${xs.map(x => { const { sport, np } = x, b = baseRate(f, x); return `<label>Tariffa ${SPORTS[sport].n.toLowerCase()}${SPORTS[sport].dbl ? ' ' + R.formatName(np).toLowerCase() : ''} €<input id="g-rate-${sport}" data-rate="${sport}" type="number" min="0" max="10000" step="0.01" inputmode="decimal" autocomplete="off" aria-describedby="g-rate-t" value="${esc(f.rates[sport] || b / 100)}"><small class="mut">${sport in own ? 'Base: ' + eur(b) : 'Tariffa base'}</small></label>`; }).join('')}</div>
+  <p id="g-rate-t" class="mut small">Per ogni prenotazione, ${seriesCat(f) === 'socio' ? 'da socio' : 'da frequentatore'}. Puoi cambiarla. Le luci, se servono, si aggiungono a parte.${seriesCat(f) === 'socio' && f.to > f.card ? ` La tessera scade il ${itD(f.card)}: dopo, la base è quella da frequentatore.` : ''}</p>`;
+}
+const showRates = () => { const el = $('#g-rates'); if (el) el.innerHTML = vSeriesRates(); };
 function vSeries() {
   const C = S.cfg, f = D.f, g = f.type === 'gioco', cs = courts().filter(c => f.courts.includes(c.id)), ms = multis(f), dual = ms.length > 0;
   const dbl = g && cs.some(c => SPORTS[c.sp[1] ? f.sport : c.sp[0]].dbl), lo = Math.min(C.open, C.wopen), hi = Math.max(C.close, C.wclose);
@@ -1237,20 +1252,20 @@ function vSeries() {
   <div class="f"><label>Dal<input type="date" id="g-from" min="${today()}" value="${f.from}"></label><label>Al<input type="date" id="g-to" min="${f.from || today()}" value="${f.to}"></label>
   <label>Dalle ore<select id="g-start">${times(lo, hi - R.SLOT, f.start)}</select></label><label>Alle ore<select id="g-end">${times(lo + R.SLOT, hi, f.end)}</select></label>
   ${dual ? `<label>Sport nei campi multisport<select id="g-sport">${opts(ms[0].sp.filter(s => ms.every(c => c.sp.includes(s))).map(s => [s, SPORTS[s].n]), f.sport)}</select></label>` : ''}${dbl ? `<label>Singolo o doppio<select id="g-np">${opts(formats('tennis'), f.np)}</select></label>` : ''}
-  ${g ? `<div class="w combo"><label for="g-name">Chi prenota</label><div class="addp"><button type="button" id="g-add" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="g-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="g-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="g-who" class="mut small">${whoText(f)}</p></div>`
+  ${g ? `<div class="w combo"><label for="g-name">Chi prenota</label><div class="addp"><button type="button" id="g-add" data-a="quick" aria-label="Aggiungi una persona in anagrafica" title="Aggiungi una persona in anagrafica">+</button><input id="g-name" maxlength="130" autocomplete="off" spellcheck="false" value="${esc(f.name)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="p-list" aria-describedby="g-who" placeholder="Cerca in anagrafica"></div><div id="p-list" role="listbox" aria-label="Persone trovate" hidden></div><p id="g-who" class="mut small">${whoText(f)}</p></div><div class="w" id="g-rates">${vSeriesRates()}</div>`
     : `<label class="w">Nome sul tabellone<input id="g-title" maxlength="60" autocomplete="off" placeholder="Per esempio: ${f.type === 'corso' ? 'Scuola tennis' : 'Rifacimento del fondo'}" value="${esc(f.title)}"></label>`}</div>
   <p id="gerr" class="err" role="alert">${esc(D.err)}</p><div class="row"><button class="main" data-a="g-check">Controlla le date</button>${close}</div>`;
 }
 function vSeriesList() {
-  const f = D.f, rows = D.rows, free = rows.filter(r => !r.why), no = rows.length - free.length, sum = free.reduce((s, r) => s + r.price, 0), year = rows[0].date.slice(0, 4) !== rows.at(-1).date.slice(0, 4);
+  const f = D.f, rows = D.rows, free = rows.filter(r => !r.why), no = rows.length - free.length, sum = free.reduce((s, r) => s + r.price, 0), full = free.reduce((s, r) => s + r.full, 0), year = rows[0].date.slice(0, 4) !== rows.at(-1).date.slice(0, 4);
   const days = DAYS.filter(([v]) => f.days.includes(v)).map(([, l]) => l).join(', ');
   return `<h2 id="dt">Controlla e conferma</h2><p>${R.SERIES[f.type] === 'Normale' ? '' : R.SERIES[f.type] + ': '}<b>${esc(f.type === 'gioco' ? f.name : f.title.trim())}</b><br>${days[0].toUpperCase() + days.slice(1)}, ${hm(f.start)}-${hm(f.end)}</p>
-  <p class="tot" style="margin-top:12px"><b>${free.length === 1 ? '1 prenotazione' : free.length + ' prenotazioni'}</b>${sum ? `, ${eur(sum)} in tutto` : ''}${no ? `<br><span class="err">${no === 1 ? '1 non disponibile, non verrà prenotata' : no + ' non disponibili, non verranno prenotate'}</span>` : ''}</p>
-  <ul class="dates" tabindex="0" aria-label="Date">${rows.map((r, i) => `<li${r.why ? ' class="no"' : ''}><b>${rows[i - 1]?.date === r.date ? '' : fmt(r.date, { weekday: 'short', day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) })}</b><span>${cn(r.court)}</span><span>${r.why ? 'Non disponibile<small>' + esc(r.why) + '</small>' : 'Disponibile' + (r.price ? ', ' + eur(r.price) : '')}</span></li>`).join('')}</ul>
+  <p class="tot" style="margin-top:12px"><b>${free.length === 1 ? '1 prenotazione' : free.length + ' prenotazioni'}</b>${full || sum ? `, ${eur(sum)} in tutto` : ''}${full !== sum ? `<br>Con la tariffa base: ${eur(full)}` : ''}${no ? `<br><span class="err">${no === 1 ? '1 non disponibile, non verrà prenotata' : no + ' non disponibili, non verranno prenotate'}</span>` : ''}</p>
+  <ul class="dates" tabindex="0" aria-label="Date">${rows.map((r, i) => `<li${r.why ? ' class="no"' : ''}><b>${rows[i - 1]?.date === r.date ? '' : fmt(r.date, { weekday: 'short', day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) })}</b><span>${cn(r.court)}</span><span>${r.why ? 'Non disponibile<small>' + esc(r.why) + '</small>' : 'Disponibile' + (r.price || r.full ? ', ' + eur(r.price) : '')}</span></li>`).join('')}</ul>
   <p id="gerr" class="err" role="alert">${esc(D.err)}</p><div class="row"><button class="main" data-a="g-ok" ${free.length ? '' : 'disabled'}>Conferma</button><button data-a="g-back">Indietro</button></div>`;
 }
 /** Dati da inviare: solo quelli che servono alla categoria scelta. */
-const seriesForm = () => { const { name, phone, ...f } = D.f; return f; };
+const seriesForm = () => { const { name, phone, card, ...f } = D.f; return { ...f, rates: ownRates(D.f) }; };
 function openForm(o) {
   const c = court(o.court) ?? courts()[0], sp = o.sport || (c.sp.includes(U.filter) ? U.filter : c.sp[0]);
   D = { k: 'form', list: [], sel: -1, chk: { dates: [], msg: '' }, f: { type: 'gioco', court: c.id, sport: sp, date: U.date, start: 1080, dur: S.cfg.sp[sp].dur, cat: 'esterno', name: '', phone: '', person: null, np: SPORTS[sp].pl[0], coach: null, lp: 1, ls: Array.from({ length: R.LESSON_MAX }, (_, i) => ({ person: o.old?.pl[i]?.p ?? null, name: o.old?.pl[i]?.n ?? '', phone: '' })), ...o } };
@@ -1326,6 +1341,8 @@ const ACT = {
     if (!f.to) return fail('Scegli la data di fine.', '#g-to');
     if (f.end <= f.start) return fail('L’ora di fine deve essere dopo quella di inizio.', '#g-end');
     if (f.type === 'gioco' ? !f.person : !f.title.trim()) return f.type === 'gioco' ? fail('Scegli dall’elenco chi prenota. Se non c’è, inseriscilo con il +.', '#g-name') : fail('Scrivi il nome da mostrare sul tabellone.', '#g-title');
+    const wrong = [...document.querySelectorAll('[data-rate]')].find(x => !x.checkValidity());
+    if (wrong) return fail('Scrivi la tariffa in euro, da 0 a 10.000.', '#' + wrong.id);
     try { const r = await post('/api/series/check', seriesForm()); d.err = ''; Object.assign(d, r); if (D === d) { show(); dlg.scrollTop = 0; } } catch (e) { fail(e.message); }
   },
   'g-back'() { D.rows = null; D.err = ''; show(); },
@@ -1848,7 +1865,7 @@ async function setPlayer(id, i, who) {
   // Un nome scritto a mano in un altro posto non ridisegna la finestra: chi scrive può essere già nella casella dopo.
   if (open()) { if (!i || who.person || b.type === 'lezione') show(); else if (document.activeElement !== $('#pl-' + i)) $('#pl-' + i).value = R.playerName(b, i); }
   if (b.price !== old.price && b.type === 'lezione') toast(!b.pl[i].n ? `${old.pl[i].n} non è più nella lezione.` : `${b.pl[i].n} paga ${eur(b.pl[i].c)}: il totale passa da ${eur(old.price)} a ${eur(b.price)}.`);
-  else if (b.price !== old.price) toast(`Ora vale la tariffa ${b.cat}: il prezzo passa da ${eur(old.price)} a ${eur(b.price)}.`);
+  else if (b.price !== old.price) toast(`Ora vale la tariffa ${old.rate != null ? 'base, ' : ''}${b.cat}: il prezzo passa da ${eur(old.price)} a ${eur(b.price)}.`);
 }
 /** Salva dalla finestra di un campo: un rifiuto si legge lì, senza perdere ciò che si è scritto. */
 async function courtDo(key, value, done) {
@@ -1940,8 +1957,9 @@ document.addEventListener('input', e => {
     if (D.f.person || D.f.id) { const d = D; clearTimeout(catT); catT = setTimeout(() => D === d && check(), 250); }
     if (D.f.person) D.f.phone = ''; // era quello della persona scelta prima
     D.f.person = null; t.maxLength = 60; $('#f-who').innerHTML = whoText(D.f); searchBooker(); }
+  if (t.dataset.rate) D.f.rates[t.dataset.rate] = t.value;
   if (t.id === 'g-title') D.f.title = t.value;
-  if (t.id === 'g-name') { Object.assign(D.f, { name: t.value, person: null, phone: '' }); D.sel = -1; $('#g-who').textContent = ''; searchBooker(); }
+  if (t.id === 'g-name') { Object.assign(D.f, { name: t.value, person: null, phone: '', card: null }); D.sel = -1; $('#g-who').textContent = ''; showRates(); searchBooker(); }
   if (t.dataset.pl) { D.at = +t.dataset.pl; D.f.name = t.value; D.sel = -1; searchBooker(); }
   if (t.dataset.ls) {
     const d = D, i = +t.dataset.ls, had = d.f.ls[i].person; d.at = i; d.sel = -1; Object.assign(d.f.ls[i], { name: t.value, person: null });
@@ -2036,7 +2054,10 @@ document.addEventListener('change', e => {
   else if (/^g-(from|to|start|end|sport|np)$/.test(id)) {
     const k = id.slice(2), f = D.f, v = ['start', 'end', 'np'].includes(k) ? +t.value : t.value;
     if (k === 'start') f.end = Math.min(f.end + v - f.start, Math.max(S.cfg.close, S.cfg.wclose)); // la durata resta quella
-    f[k] = v; if (k === 'sport') tidySeries(); if (k !== 'from' && k !== 'to') show();
+    f[k] = v; if (k === 'sport') tidySeries(); if (k === 'from' || k === 'to') showRates(); else show();
+  } else if (t.dataset.rate) { // svuotata, o uguale alla base: si propone di nuovo quella
+    const f = D.f, k = t.dataset.rate; if (t.validity.valid && !(k in ownRates(f))) delete f.rates[k];
+    if (t.validity.valid) { t.value = f.rates[k] || baseRate(f, seriesSports(f).find(x => x.sport === k)) / 100; t.nextElementSibling.textContent = f.rates[k] ? 'Base: ' + eur(baseRate(f, seriesSports(f).find(x => x.sport === k))) : 'Tariffa base'; }
   } else if (id.startsWith('f-') && id !== 'f-name') {
     const k = id.slice(2), f = D.f, was = f.sport; f[k] = ['start', 'dur', 'np', 'lp', 'coach'].includes(k) ? +t.value : t.value;
     if (k === 'type') { D.list = []; // una lezione dura di solito un'ora; chi prenota diventa la prima persona

@@ -26,8 +26,8 @@ const text = (v, max, empty) => {
 const phone = v => { const s = text(v, 25, ''); if (s && !/^\+?[\d\s./-]{5,}$/.test(s)) throw bad('Numero di telefono non valido.'); return CF.tel(s); };
 const password = v => { if (typeof v !== 'string' || v.length < 10 || v.length > 200) throw bad('La password deve avere almeno 10 caratteri.'); return v; };
 
-const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, light, light_set, pl, st, paid, series, user_id AS by, person_id AS person, coach_id AS coach, rev`;
-const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', light: 'light', light_set: 'light_set', pl: 'pl', st: 'st', paid: 'paid', person: 'person_id', coach: 'coach_id' };
+const COLS = `id, court, sport, date, start_min AS start, dur, type, name, phone, cat, price, light, light_set, rate, pl, st, paid, series, user_id AS by, person_id AS person, coach_id AS coach, rev`;
+const FIELDS = { court: 'court', sport: 'sport', date: 'date', start: 'start_min', dur: 'dur', type: 'type', name: 'name', phone: 'phone', cat: 'cat', price: 'price', light: 'light', light_set: 'light_set', rate: 'rate', pl: 'pl', st: 'st', paid: 'paid', person: 'person_id', coach: 'coach_id' };
 const val = (k, v) => k === 'pl' ? JSON.stringify(v) : v;
 const config = async (db, lock = '') => (await db.query(`SELECT data FROM config WHERE id = 1 ${lock}`)).rows[0].data;
 /** Per chi prenota: finché non ha finito il gestore non può togliere il campo. Più prenotazioni insieme non si aspettano. */
@@ -119,10 +119,12 @@ async function planSeries(c, q, lock) {
   if (to > R.add(from, 366)) throw bad('Il periodo può durare al massimo un anno.');
   if (dur <= 0) throw bad('L’ora di fine deve essere dopo quella di inizio.');
   if (start % R.SLOT || dur % R.SLOT) throw bad('Gli orari vanno di 30 in 30 minuti.');
+  // Tariffe concordate per sport, al posto di quella base: { sport: centesimi }.
+  const rateOf = sport => g && Object.hasOwn(q.rates ?? {}, sport) ? int(q.rates[sport], 0, 1e6, 'Importo della tariffa') : null;
   const courts = R.courts(cfg).filter(x => ids.has(x.id)).map(({ id, sp }) => {
     const sport = R.isPlay(type) && sp.length > 1 ? pick(q.sport, sp, 'Sport') : sp[0], s = R.SPORTS[sport], min = cfg.sp[sport].dur;
     if (g && dur < min) throw bad(`La durata minima per ${s.n.toLowerCase()} è ${min} minuti.`);
-    return { court: id, sport, np: !g ? 0 : s.dbl ? pick(q.np, s.pl, 'Numero di giocatori') : s.pl[0] };
+    return { court: id, sport, np: !g ? 0 : s.dbl ? pick(q.np, s.pl, 'Numero di giocatori') : s.pl[0], rate: rateOf(sport) };
   });
   const who = g ? await booker(c, q) : null;
   if (g && !who) throw bad('Scegli dall’anagrafica chi prenota.');
@@ -138,7 +140,8 @@ async function planSeries(c, q, lock) {
     const shut = R.isClosed(cfg, date) ? 'Circolo chiuso.' : R.hoursProblem(cfg, { date, start, dur }) || (R.inShut(cfg, { date, start, dur }) ? `Circolo chiuso ${R.shutText(cfg, date)}.` : ''), cat = R.catOn(cards, date);
     return courts.map(x => {
       const why = shut || taken.filter(b => b.court === x.court && b.date === date).map(b => `${b.type === 'gioco' ? 'Già prenotato' : R.TYPES[b.type]}: ${b.name}, ${R.hm(b.start)}-${R.hm(b.start + b.dur)}`).join('; ');
-      return { date, ...x, cat, price: g ? R.price(cfg, x.court, x.sport, cat, start, dur, x.np) : 0, light: g ? R.light(cfg, x.court, x.sport, start, dur) : 0, why };
+      const light = g ? R.light(cfg, x.court, x.sport, start, dur) : 0, full = g ? R.fee(cfg, x.sport, cat, start, dur, x.np) + light : 0;
+      return { date, ...x, cat, price: x.rate == null ? full : x.rate + light, light, full, why };
     });
   });
   const free = rows.filter(r => !r.why), base = { type, start, dur, name, person: who?.id ?? null, phone: who?.phone ?? '' };
@@ -943,12 +946,9 @@ export const routes = {
     [f.cat] = await tariffs(c, f.person, f.name, [f.date], b);
     f.coach = null;
     const np = g ? readNp(q, f.sport, b) : les ? seatIds(q).length : 0;
-    // Il prezzo già concordato resta, se non cambia nulla che lo determina.
-    const same = ['type', 'sport', 'cat', 'dur', 'start'].every(k => b[k] === f[k]) && R.isDouble(b.sport, b.pl.length) === R.isDouble(f.sport, np);
     // La luce scelta dalla segreteria resta anche se cambia l'orario.
     f.light_set = g ? b.light_set : null;
-    f.light = !g ? 0 : same ? R.keepLight(cfg, b, f.court) : R.light(cfg, f.court, f.sport, f.start, f.dur, f.light_set);
-    f.price = !g ? 0 : same ? b.price - b.light + f.light : R.fee(cfg, f.sport, f.cat, f.start, f.dur, np) + f.light;
+    Object.assign(f, g ? R.reprice(cfg, b, f, np) : { price: 0, light: 0, rate: null });
     const gone = b.pl.slice(np).find(p => p.paid);
     if (gone) throw new Fail(409, `${gone.n || 'Uno dei giocatori da togliere'} ha già pagato: prima segna la quota come non pagata.`);
     const buyer = b.pl.slice(np).find(p => p.art);
@@ -1043,7 +1043,10 @@ export const routes = {
       if (who || (n !== b.name && b.person)) {
         const [cat] = await tariffs(c, who?.id ?? null, n, [b.date]);
         Object.assign(patch, { person: who?.id ?? null, phone: who?.phone ?? '' });
-        if (cat !== b.cat) Object.assign(patch, { cat, price: R.fee(cfg, b.sport, cat, b.start, b.dur, b.pl.length) + b.light });
+        // La tariffa concordata è di chi aveva prenotato: con un'altra persona torna quella base.
+        const deal = b.rate != null, gone = deal && patch.person !== b.person;
+        if (cat !== b.cat) patch.cat = cat;
+        if (gone || cat !== b.cat && !deal) Object.assign(patch, { rate: null, price: R.fee(cfg, b.sport, cat, b.start, b.dur, b.pl.length) + b.light });
       }
     }
     if (les) {
@@ -1079,9 +1082,9 @@ export const routes = {
       if (R.live(o) && R.court(cfg, o.court)?.off) throw new Fail(409, `Non si può ripristinare: il campo ${R.courtName(cfg, o.court)} è stato tolto.`);
       const x = await findClash(c, o, o.id);
       if (x) throw new Fail(409, 'Non si può ripristinare. ' + clashText(cfg, x));
-      const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid = false, light = b.light, light_set = b.light_set, coach = null } = o;
+      const { court, sport, date, start, dur, type, name, phone, cat, price, pl, st, paid = false, light = b.light, light_set = b.light_set, rate = null, coach = null } = o;
       const person = o.person ? (await c.query('SELECT id FROM people WHERE id = $1 FOR SHARE', [o.person])).rows[0]?.id ?? null : null; // nel frattempo può essere stata eliminata
-      const now = await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, light, light_set, pl, st, paid, person, coach });
+      const now = await change(c, op, me, 'ripristinata', b, { court, sport, date, start, dur, type, name, phone, cat, price, light, light_set, rate, pl, st, paid, person, coach });
       await moveCash(c, me, b, now);
     }
     return { n: rows.length };

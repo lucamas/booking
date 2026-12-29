@@ -175,6 +175,17 @@ export function fee(cfg, sport, cat, start, dur, np) {
   return Math.round(e * 100 * dur / r.dur / 50) * 50;
 }
 export const price = (cfg, court, sport, cat, start, dur, np, set) => fee(cfg, sport, cat, start, dur, np) + light(cfg, court, sport, start, dur, set);
+/**
+ * Prezzo di una prenotazione old che diventa f, con np quote: { price, light, rate }. Ciò che era già concordato resta, se non cambia nulla che lo determina.
+ * rate = tariffa concordata di una continuativa: segue la durata e resta anche cambiando giorno, ora e campo, finché non cambiano chi prenota o lo sport.
+ */
+export function reprice(cfg, old, f, np) {
+  const g = old.type === f.type && old.sport === f.sport && isDouble(old.sport, old.pl.length) === isDouble(f.sport, np);
+  const same = g && ['cat', 'dur', 'start'].every(k => old[k] === f[k]), deal = old.rate != null;
+  const rate = deal && g && (old.person ?? null) === (f.person ?? null) && (f.person || old.name === f.name) ? f.dur === old.dur ? old.rate : Math.round(old.rate * f.dur / old.dur / 50) * 50 : null;
+  const lit = same ? keepLight(cfg, old, f.court) : light(cfg, f.court, f.sport, f.start, f.dur, old.light_set);
+  return { price: (rate ?? (same && !deal ? old.price - old.light : fee(cfg, f.sport, f.cat, f.start, f.dur, np))) + lit, light: lit, rate };
+}
 /** Lezione: quanto paga una persona della categoria cat, se la prendono in np. 0 = senza tariffa, non si prenota. */
 export const lessonFee = (cfg, sport, cat, np, dur) => Math.round(cfg.les[sport][cat][np - 1] * 100 * dur / 60);
 /** Una lezione per np persone si può prenotare se almeno una categoria ha la tariffa. */
