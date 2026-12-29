@@ -129,6 +129,7 @@ const CONF = [
     ['set', 'Orari e tariffe', ico('<circle cx="12" cy="12" r="9"/><path d="M12 6.8V12l3.4 2.2"/>'), () => vSet()],
     ['shut', 'Chiusure', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4M9.5 13l5 5M14.5 13l-5 5"/>'), () => vShuts()],
     ['slots', 'Turni fissi', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/><path d="M7 13.7h10M7 17.3h10" stroke-width="2.6"/>'), () => vSlots()],
+    ['fill', 'Tappabuchi', ico('<path d="M3 4.5h18M3 19.5h18"/><rect x="3" y="8" width="5.5" height="8" rx="1"/><rect x="15.5" y="8" width="5.5" height="8" rx="1"/><path d="M12 9.5v5M9.8 12h4.4"/>'), () => vFill()],
     ['co', 'Aziende', ico('<path d="M4.5 21V4.5A1.5 1.5 0 0 1 6 3h7a1.5 1.5 0 0 1 1.5 1.5V21M14.5 9.5H18a1.5 1.5 0 0 1 1.5 1.5v10M2.5 21h19M8 7.5h3M8 12h3M8 16.5h3"/>'), () => vCompanies()]],
   ['Lezioni e corsi',
     ['coach', 'Maestri', ico('<circle cx="12" cy="7.5" r="4"/><path d="M4.5 21c0-4.2 3.3-6.8 7.5-6.8s7.5 2.6 7.5 6.8M12 14.2v3.3"/>'), () => vCoaches()],
@@ -148,7 +149,7 @@ function vConf() {
   const [, title, , view] = mine.flatMap(g => g[1]).find(x => x[0] === k);
   const item = ([v, l, i]) => { const todo = v === 'set' && !S.cfg.checked; return `<button id="sec-${v}" data-a="conf" data-v="${v}"${k === v ? ' aria-current="page"' : ''}>${i}<span>${l}${todo ? ' <small>Da controllare</small>' : ''}</span></button>`; };
   return `<div class="conf${U.menu ? ' menu' : ''}"><nav class="side" aria-label="Sezioni della configurazione"><h2>Configurazione</h2>${mine.map(([t, xs]) => `<div class="grp"${t ? ` role="group" aria-label="${t}"` : ''}>${t ? `<p>${t}</p>` : ''}${xs.map(item).join('')}</div>`).join('')}</nav>
- <div class="sec"><button class="link up-to" id="conf-back" data-a="conf-menu">‹ Configurazione</button>${['set', 'names', 'co', 'les', 'credit', 'doc'].includes(k) ? `<div class="bar"><h2>${title}</h2></div>` : ''}${view()}</div></div>`;
+ <div class="sec"><button class="link up-to" id="conf-back" data-a="conf-menu">‹ Configurazione</button>${['set', 'names', 'fill', 'co', 'les', 'credit', 'doc'].includes(k) ? `<div class="bar"><h2>${title}</h2></div>` : ''}${view()}</div></div>`;
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno"><div class="end">${x}</div></div>`;
 /** Sport mostrato toccando il nome di un campo: per i campi doppi il secondo, perché il primo si sceglie già dagli altri campi. */
@@ -248,6 +249,14 @@ function vSlots() {
   return `<div class="bar"><h2>Turni fissi</h2><button class="main" data-a="slot-new">Nuova regola</button></div><p class="mut">Valgono solo per le prenotazioni fatte dai giocatori: un turno fisso si prenota per intero, senza iniziare prima o dopo. Gestore e segreteria prenotano come vogliono. Le prenotazioni già fatte restano come sono.</p>
  ${rs.length ? `<div class="users turns"><table><thead><tr><th>Sport</th><th>Giorni</th><th>Turni</th></tr></thead><tbody>${rs.map(r => `<tr><td><button class="link" data-a="slot-edit" data-id="${r.id}" aria-label="${esc(`${SPORTS[r.sport].n}, ${daysText(r.days)}: modifica`)}">${SPORTS[r.sport].n}</button></td><td>${daysText(r.days)}</td><td>${r.turns.map(t => `<span class="turn" style="--c:var(--${r.sport})">${R.turnText(t)}</span>`).join('')}${R.offTurns(C, r).map(x => `<small class="err">${R.turnText(x.turn)} non vale di ${listDays(x.days).join(' e di ')}: è fuori dall’orario di apertura.</small>`).join('')}</td></tr>`).join('')}</tbody></table></div>`
     : '<div class="closed" style="margin-top:12px"><h3>Nessun turno fisso</h3><p class="mut">I giocatori scelgono liberamente ora di inizio e durata. Con “Nuova regola” fissi i turni di uno sport, per esempio quelli serali.</p></div>'}`;
+}
+/** Tappabuchi: si attiva o no, e vale solo per i giocatori. */
+function vFill() {
+  const on = S.cfg.fill;
+  return `<p class="mut">Il giocatore non può prenotare online se lascia 30 minuti vuoti tra la sua prenotazione e quella prima o dopo, perché nessuno potrebbe più prenotarli. Lo stesso vale tra la sua prenotazione e l’apertura o la chiusura del circolo.</p>
+ <div class="set" style="margin:18px 0 8px"><label>Tappabuchi<select id="c-fill" data-cfg="fill">${opts([['false', 'Non attivo'], ['true', 'Attivo']], on)}</select></label></div>
+ <p class="mut">${on ? 'I giocatori non vedono gli orari che lascerebbero un buco.' : 'I giocatori prenotano a qualsiasi ora libera, anche lasciando 30 minuti vuoti.'}</p>
+ <h3 style="margin-top:26px">Quando non si applica</h3><ul class="log bul"><li>Gestore e segreteria prenotano come vogliono.</li><li>I turni fissi si possono sempre prenotare, perché il loro orario lo decide il circolo.</li><li>Se in uno spazio libero ogni scelta lascerebbe un buco, il giocatore può prenotare lo stesso. Per esempio, tra due prenotazioni restano 2 ore e il padel dura 90 minuti.</li></ul>`;
 }
 function vNames() {
   const C = S.cfg, x = (k, l, v, max = 40) => `<label>${l}<input maxlength="${max}" autocomplete="off" id="c-${k.replaceAll('.', '-')}" data-cfg="${k}" value="${esc(v)}"></label>`;
@@ -857,14 +866,15 @@ function vClubs() {
 /** Dall'elenco al circolo e ritorno: si riparte dall'inizio della pagina. */
 function moved() { hide(); draw(); scrollTo(0, 0); $('#top')?.focus({ preventScroll: true }); }
 /** Ore libere con i campi (cs). Senza una durata vale la più breve che si può prenotare a quell'ora. */
-function freeAt(sport, date, want) {
-  const C = S.cfg, { open, close: shutAt } = R.hours(C, date), o = [];
+function freeAt(sport, date, want, C = S.cfg) {
+  const { open, close: shutAt } = R.hours(C, date), o = [];
   for (let t = open; t < shutAt; t += R.SLOT) {
-    const dur = want ?? R.playerDurations(C, sport, date, t)[0];
-    if (!dur || t + dur > shutAt || R.instant(date, t) <= Date.now()) continue;
-    if (R.inShut(C, { date, start: t, dur })) continue;
-    const cs = courts().filter(c => c.sp.includes(sport) && !clash(S.b, c.id, date, t, t + dur));
-    if (cs.length) o.push({ t, dur, cs });
+    if (R.instant(date, t) <= Date.now()) continue;
+    for (const dur of want ? [want] : R.playerDurations(C, sport, date, t)) {
+      if (t + dur > shutAt || R.inShut(C, { date, start: t, dur })) continue;
+      const cs = courts().filter(c => c.sp.includes(sport) && !clash(S.b, c.id, date, t, t + dur) && !R.gapProblem(C, S.b, { court: c.id, sport, date, start: t, dur }));
+      if (cs.length) { o.push({ t, dur, cs }); break; }
+    }
   }
   return o;
 }
@@ -891,14 +901,14 @@ function aboutCourt(id) {
 function vPlay() {
   const C = S.cfg, ds = Array.from({ length: C.adv + 1 }, (_, i) => add(today(), i)); if (!ds.includes(U.pday)) U.pday = ds[0];
   const kinds = R.sportsFor(C, S.likes); if (!kinds.includes(U.sport)) U.sport = kinds[0];
-  const fr = freeAt(U.sport, U.pday);
+  const fr = freeAt(U.sport, U.pday), hid = C.fill && freeAt(U.sport, U.pday, undefined, { ...C, fill: false }).length > fr.length;
   // Dove singolo e doppio, o le luci dei campi, costano diverso si mostra il prezzo più basso: la scelta si fa nella finestra.
   const fixed = R.turnsOn(C, U.sport, U.pday), from = ({ t, dur, cs }) => { const ps = cs.flatMap(c => SPORTS[U.sport].pl.map(n => R.price(C, c.id, U.sport, R.catOn(S.mycards, U.pday), t, dur, n))), lo = Math.min(...ps); return (ps.some(p => p !== lo) ? 'da ' : '') + eur(lo); };
   const parts = [['Mattina', 0, 780], ['Pomeriggio', 780, 1080], ['Sera', 1080, 1440]].map(([l, a, z]) => [l, fr.filter(f => f.t >= a && f.t < z)]).filter(x => x[1].length);
   const mine = S.b.filter(b => b.mine && live(b) && R.instant(b.date, b.start + b.dur) > Date.now()), owed = S.b.filter(b => b.mine && b.st === 'tardiva' && due(b));
   return `<div class="play"><section><h2 id="top" tabindex="-1">Prenota un campo</h2><button class="link toside" data-a="toside">Vai a tariffe${S.purse == null ? '' : ', credito'} e prenotazioni</button><div class="sports" role="group" aria-label="Sport">${kinds.map(k => { const s = SPORTS[k], q = courts().filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>${kinds.length < R.sportsOf(C).length ? '<p class="mut small only">Vedi solo gli sport che ti interessano. <button id="likes-open" class="link" data-a="me">Cambia</button></p>' : ''}
  <h3>${longD(U.pday)}</h3><div class="days" role="group" aria-label="Giorno">${ds.map(k => `<button data-a="pday" data-v="${k}" ${on(k === U.pday)} ${R.isClosed(C, k) ? 'disabled' : ''} aria-label="${longD(k)}${R.isClosed(C, k) ? ', chiuso' : ''}">${k === today() ? 'Oggi' : fmt(k, { weekday: 'short' })}<b>${day(k).getUTCDate()}</b>${R.isClosed(C, k) ? 'chiuso' : fmt(k, { month: 'short' })}</button>`).join('')}</div>${R.shutOn(C, U.pday).length && !R.isClosed(C, U.pday) ? `<p class="note">Quel giorno il circolo è chiuso ${R.shutText(C, U.pday)}.</p>` : ''}
- ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${from(f)}<br>${fixed.some(([a]) => a === f.t) ? `<span>fino alle ${hm(f.t + f.dur)}</span><br>` : ''}<span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
+ ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${from(f)}<br>${f.dur !== C.sp[U.sport].dur || fixed.some(([a]) => a === f.t) ? `<span>fino alle ${hm(f.t + f.dur)}</span><br>` : ''}<span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}${hid ? '<p class="mut small" style="margin-top:14px">Alcuni orari non compaiono perché lascerebbero 30 minuti vuoti accanto a un’altra prenotazione, all’apertura o alla chiusura.</p>' : ''}</section>
  <aside id="side" tabindex="-1">${vPrices()}${S.purse == null ? '' : wallet({ credit: S.purse, surname: S.who || ME.name, name: '' }, '<button data-a="pmoves">Movimenti</button>')}<h3 style="margin:22px 0 8px">Le mie prenotazioni</h3>${mine.map(b => `<div class="mine"><b>${sn(b)}, ${cn(b.court)}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}, ${due(b) ? 'da pagare al circolo ' + eur(due(b)) : 'pagata'}<br>${b.st === 'ok' && R.instant(b.date, b.start) > Date.now() ? R.isLate(S.cfg, b) ? `<span class="mut small">Mancano meno di ${S.cfg.free} ore: non si può più disdire.</span>` : `<button data-a="pcancel" data-id="${b.id}" class="danger">Disdici</button>` : ''}</div>`).join('') || '<p class="mut">Nessuna prenotazione. Scegli un’ora libera per iniziare.</p>'}${owed.map(b => `<div class="mine"><b>Disdetta tardiva</b><br>${longD(b.date)}, ${hm(b.start)}<br>Resta da pagare ${eur(due(b))}</div>`).join('')}</aside></div>`;
 }
 
@@ -2046,7 +2056,7 @@ document.addEventListener('change', e => {
   else if (t.id === 'photo') { const f = t.files[0]; t.value = ''; if (f) act(() => savePhoto(f)); }
   else if (t.dataset.logo) { const f = t.files[0]; t.value = ''; if (f) act(() => saveLogo(t.dataset.logo, f)); }
   else if (t.dataset.cfg) {
-    const k = t.dataset.cfg, v = /^(name|addr|city|courts\.|about\.|doc\.(ip|serial))/.test(k) ? t.value : /^doc\.(on|tls)$|\.ext$/.test(k) ? t.value === 'true' : t.value === '' ? NaN : +t.value;
+    const k = t.dataset.cfg, v = /^(name|addr|city|courts\.|about\.|doc\.(ip|serial))/.test(k) ? t.value : /^doc\.(on|tls)$|^fill$|\.ext$/.test(k) ? t.value === 'true' : t.value === '' ? NaN : +t.value;
     act(() => saveCfg(k, v).catch(x => { draw(); throw x; }));
   }
 });

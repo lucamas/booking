@@ -35,6 +35,7 @@ export const defaultConfig = () => ({
   about: {}, // descrizione dei campi per i giocatori: { campo: { fondo, cop: 'si' o 'no', luci: 'si' = comprese nella tariffa, 'no' = a parte } }
   // closed = chiusure del circolo: [{ id, from, to: primo e ultimo giorno, start, end: ore di chiusura in ognuno di quei giorni, assenti se è chiuso tutto il giorno }]
   slots: [], // turni fissi per i giocatori: [{ id, sport, days: giorni della settimana (0 = domenica), turns: [[inizio, fine]...] }]
+  fill: false, // tappabuchi: i giocatori non possono lasciare 30 minuti vuoti accanto alla loro prenotazione
   doc: { on: false, ip: '', tls: false, serial: '', dep: { campo: 0, lezioni: 0, articoli: 0, ricariche: 0, attivita: 0 } }, // registratore telematico; dep = reparto, che ne decide l'IVA
   credit: { pct: 0 }, // sconto sulle ricariche del conto, in percentuale
   sp: {
@@ -268,6 +269,27 @@ export function playerDurations(cfg, sport, date, start) {
   const t = turnsOn(cfg, sport, date).find(([a]) => a === start), { dur, ext } = cfg.sp[sport];
   return t ? [t[1] - t[0]] : (ext ? [0, 30, 60, 90] : [0]).map(x => dur + x).filter(d => !turnProblem(cfg, { sport, date, start, dur: d }));
 }
+// ---------- tappabuchi: vale solo per i giocatori, se il circolo lo attiva ----------
+/**
+ * Una prenotazione non può lasciare mezz'ora vuota, che nessuno prenoterebbe, prima o dopo di sé: fino a un'altra prenotazione (bs), all'apertura, alla chiusura o a una chiusura straordinaria.
+ * Restituisce il motivo del rifiuto, oppure ''. Non vale per i turni fissi, che hanno l'ora decisa dal circolo, per la mezz'ora già cominciata,
+ * e quando in quello spazio libero ogni scelta possibile lascerebbe un buco.
+ */
+export function gapProblem(cfg, bs, { court: id, sport, date, start, dur }, now = Date.now()) {
+  if (!cfg.fill || court(cfg, id).sp.some(k => cfg.sp[k].dur <= SLOT)) return '';
+  const span = openSpans(cfg, date).find(([x, y]) => x <= start && start + dur <= y);
+  if (!span) return '';
+  const near = bs.filter(b => live(b) && b.court === id && b.date === date), at = clock(now), gone = t => date === at.date && t <= at.min;
+  // Lo spazio libero in cui cade la prenotazione.
+  const a = Math.max(span[0], ...near.map(b => b.start + b.dur).filter(t => t <= start)), z = Math.min(span[1], ...near.map(b => b.start).filter(t => t >= start + dur));
+  const turns = turnsOn(cfg, sport, date), isTurn = (s, d) => turns.some(([x, y]) => x === s && y === s + d);
+  const before = s => s - a === SLOT && !gone(a), after = e => z - e === SLOT, fits = (s, d) => isTurn(s, d) || !before(s) && !after(s + d);
+  if (fits(start, dur)) return '';
+  let other = false;
+  for (let s = a; s < z && !other; s += SLOT) other = !gone(s) && playerDurations(cfg, sport, date, s).some(d => s + d <= z && fits(s, d));
+  if (!other) return '';
+  return `Così resterebbero 30 minuti vuoti ${after(start + dur) ? (before(start) ? 'prima e ' : '') + 'dopo la' : 'prima della'} tua prenotazione. Scegli un altro orario${cfg.sp[sport].ext ? ', un’altra durata' : ''} o un altro campo.`;
+}
 /** Un giorno qualunque con quel giorno della settimana, per leggerne gli orari. */
 const sample = d => add('2026-01-04', d);
 /** Turni di una regola che in alcuni dei suoi giorni non valgono, perché fuori dall'orario di apertura: [{ turn, days }]. */
@@ -363,6 +385,9 @@ export function setConfig(cfg, key, value) {
     const k = key.split('.')[2], v = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : null;
     if (k === 'fondo' ? v === null || v.length > 40 : !['cop', 'luci'].includes(k) || !['', 'si', 'no'].includes(v)) return { error: k === 'fondo' ? 'Scrivi la superficie, al massimo 40 caratteri.' : 'Impostazione sconosciuta.' };
     next.about[b] = { ...about(next, b), [k]: v };
+  } else if (key === 'fill') {
+    if (typeof value !== 'boolean') return { error: 'Valore non valido.' };
+    next.fill = value;
   } else if (key === 'checked') next.checked = value === true;
   else if (['open', 'close', 'wopen', 'wclose', 'sera', 'luci'].includes(key)) {
     if (!num(value) || value % SLOT || value > 1440) return { error: 'Gli orari vanno di 30 in 30 minuti.' };
