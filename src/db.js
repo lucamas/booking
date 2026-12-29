@@ -443,6 +443,12 @@ UPDATE bookings b SET pl = jsonb_build_array(b.pl->0), rev = rev + 1
 `, `
 -- Tariffa concordata per una prenotazione continuativa, senza la luce. Vuota: vale quella base del circolo.
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS rate int CHECK (rate >= 0);
+`, `
+-- I circoli di TheClub, con il loro abbonamento. Per ora c'è solo quello di questa installazione: nome, campi e aziende stanno nelle sue tabelle.
+CREATE TABLE IF NOT EXISTS clubs (id serial PRIMARY KEY, sub_start date, sub_end date, CHECK (sub_end > sub_start));
+INSERT INTO clubs (sub_start) SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM clubs);
+-- Quando i dati di un utente sono passati al circolo (SHARED in api.js).
+CREATE INDEX IF NOT EXISTS audit_shared ON audit (user_id) WHERE action IN ('dati condivisi alla prima prenotazione', 'persona inserita alla prima prenotazione');
 `];
 
 /** Le schede inserite prima della regola sulla forma dei dati (cf.js) si sistemano tutte insieme, con le prenotazioni da oggi in poi. */

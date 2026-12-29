@@ -2,6 +2,7 @@ import * as R from './rules.js';
 import * as CF from './cf.js';
 import * as CO from './company.js';
 import * as P from './printer.js';
+import { pic } from './pic.js';
 const { SPORTS, TYPES, ROLES, hm, day, add, today, split, shares, due, refund, isPaid, live, clash } = R;
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -37,7 +38,7 @@ let undoOp = null;
 const U = { tab: 'cal', conf: '', menu: false, date: today(), filter: 'tutti', find: '', sport: 'padel', pday: today(), range: 1, who: '', card: '', sale: '', credit: '', act: 0, course: 0 };
 const staff = () => ME && ME.role !== 'giocatore';
 const boss = () => ME?.role === 'gestore';
-/** Chi gestisce TheClub: decide anche i campi del circolo. */
+/** Chi gestisce TheClub: è entrato in questo circolo dalla sua sezione, dove decide anche i campi. */
 const us = () => !!ME?.super;
 /** Sezione aperta dietro l'ingranaggio. Finché le tariffe sono da controllare, il gestore parte da lì. */
 const conf = () => U.tab !== 'conf' ? '' : U.conf || (boss() && S.cfg && !S.cfg.checked ? 'set' : 'sum');
@@ -91,14 +92,6 @@ async function load() {
   return JSON.stringify(S) !== old;
 }
 async function refresh() { await load(); draw(); }
-
-// ---------- disegno dei campi ----------
-function pic(sp){
- const col={tennis:'#b4462a',padel:'#1f62c4',calcio:'#2b7539',squash:'#7a3b69'}, multi=sp.length>1;
- const T='<path d="M12 8H48V92H12ZM17 8V92M43 8V92M17 30H43M17 70H43M30 30V70M8 50H52"/>';
- const C='<path d="M5 5H55V95H5ZM5 50H55M18 5A12 13 0 0 0 42 5M18 95A12 13 0 0 1 42 95"/><circle cx="30" cy="50" r="10"/>';
- const g={tennis:T,padel:'<path d="M8 6H52V94H8ZM8 24H52M8 76H52M30 24V76"/><path d="M4 50H56" stroke-width="2.6"/>',calcio:C,squash:'<path d="M8 6H52V94H8ZM8 54H52M30 54V94M8 54H20V67H8M52 54H40V67H52"/><path d="M8 6H52" stroke-width="4"/>'};
- return `<svg viewBox="0 0 60 100" aria-hidden="true"><rect width="60" height="100" rx="3" fill="${col[sp.at(-1)]}"/><g fill="none" stroke="#fff" stroke-width="1.6">${multi?`<g opacity=".95">${g[sp.at(-1)]}</g><g stroke="#e2ee4e">${g[sp[0]]}</g>`:g[sp[0]]}</g>${multi?'':'<rect x=".6" y=".6" width="58.8" height="98.8" rx="2.6" fill="none" stroke="#fff" stroke-opacity=".45"/>'}</svg>`}
 
 // ---------- segreteria ----------
 const GEAR = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.1l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.27-2.9l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.17l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
@@ -262,10 +255,9 @@ function vNames() {
   return `<p class="mut">Ogni valore si salva appena esci dalla casella. I nomi compaiono nel calendario e ai giocatori; le prenotazioni già fatte restano al loro posto.</p>
  <div class="names"><h3>Circolo</h3>${x('name', 'Nome', C.name)}${x('addr', 'Indirizzo', C.addr ?? '', R.PLACE.addr)}${x('city', 'Città', C.city ?? '', R.PLACE.city)}<p class="mut small">Indirizzo e città li vedono i giocatori nell’elenco dei circoli. La sede legale sta in Aziende.</p></div>
  <h3 style="margin-top:26px">Foto del circolo</h3><div class="logo"><div class="pic cover">${C.photo ? photo('Foto del circolo') : '<span class="mut small">Nessuna foto</span>'}</div><div><div class="row"><label class="btn">${C.photo ? 'Cambia foto' : 'Carica foto'}<input type="file" id="photo" accept="image/png,image/jpeg,image/webp" aria-label="${C.photo ? 'Cambia' : 'Carica'} la foto del circolo"></label>${C.photo ? '<button class="danger" data-a="photo-del" aria-label="Togli la foto del circolo">Togli</button>' : ''}</div><p class="mut small">I giocatori la vedono come sfondo del circolo, nell’elenco in cui scelgono dove giocare. Meglio una foto orizzontale. PNG, JPG o WebP.</p></div></div>
- <div class="bar" style="margin:26px 0 4px"><h3>Campi</h3>${us() ? '<button class="main" data-a="court-new">Nuovo campo</button>' : ''}</div><p class="mut">${us() ? '' : 'I campi e i loro sport li imposta TheClub: per aggiungerne o toglierne uno contattaci. '}Superficie e copertura descrivono il campo ai giocatori: ciò che resta da indicare non si mostra. Dove le luci sono comprese il prezzo non aumenta con il buio e il giocatore lo legge accanto alla tariffa; dove sono a parte si aggiunge, dalle ${hm(C.luci)}, il costo scritto in Orari e tariffe.</p>
+ <div class="bar" style="margin:26px 0 4px"><h3>Campi</h3></div><p class="mut">I campi e i loro sport li imposta TheClub${us() ? ', dalla scheda del circolo' : ': per aggiungerne o toglierne uno contattaci'}. Superficie e copertura descrivono il campo ai giocatori: ciò che resta da indicare non si mostra. Dove le luci sono comprese il prezzo non aumenta con il buio e il giocatore lo legge accanto alla tariffa; dove sono a parte si aggiunge, dalle ${hm(C.luci)}, il costo scritto in Orari e tariffe.</p>
  <datalist id="floors">${R.FLOORS.map(f => `<option value="${f}">`).join('')}</datalist>
- <div class="courts">${courts().map(c => { const p = `about.${c.id}.`, d = R.about(C, c.id); return `<div class="nm" role="group" aria-label="${esc(c.n)}">${pic(c.sp)}<div>${x('courts.' + c.id, sportNames(c.sp).join(' e '), c.n)}${x(p + 'fondo', 'Superficie', d.fondo).replace('<input', '<input list="floors" placeholder="Da indicare"')}${sel(p + 'cop', 'Copertura', d.cop, [['si', 'Coperto'], ['no', 'Scoperto']])}${sel(p + 'luci', 'Luci in tariffa', d.luci, [['si', 'Comprese'], ['no', 'A parte']])}</div>${us() ? `<button data-a="court" data-id="${c.id}" aria-label="Modifica ${esc(c.n)}: sport, posizione o togli">Modifica</button>` : ''}</div>`; }).join('')}</div>
- ${us() && C.courts.some(c => c.off) ? `<h3 style="margin-top:26px">Campi tolti</h3><p class="mut">Non si prenotano più; restano nelle prenotazioni passate.</p><div class="row" style="margin-top:10px">${C.courts.filter(c => c.off).map(c => `<button data-a="court-back" data-id="${c.id}">Rimetti in uso ${esc(c.n)}</button>`).join('')}</div>` : ''}`;
+ <div class="courts">${courts().map(c => { const p = `about.${c.id}.`, d = R.about(C, c.id); return `<div class="nm" role="group" aria-label="${esc(c.n)}">${pic(c.sp)}<div>${x('courts.' + c.id, sportNames(c.sp).join(' e '), c.n)}${x(p + 'fondo', 'Superficie', d.fondo).replace('<input', '<input list="floors" placeholder="Da indicare"')}${sel(p + 'cop', 'Copertura', d.cop, [['si', 'Coperto'], ['no', 'Scoperto']])}${sel(p + 'luci', 'Luci in tariffa', d.luci, [['si', 'Comprese'], ['no', 'A parte']])}</div></div>`; }).join('')}</div>`;
 }
 /** Valori rifiutati: restano nella casella con il motivo, finché non si correggono. */
 let badCo = {};
@@ -1148,15 +1140,6 @@ function vDlg() {
   ${D.sure ? '<p class="mut" style="margin-bottom:10px">Non si potrà più scegliere per nuove lezioni. Quelle già prenotate restano con il suo nome.</p>' : ''}<p id="kerr" class="err" role="alert"></p>
   <div class="row"><button class="main" data-a="coach-save">Salva</button>${close}${t.id ? `<button class="danger" data-a="coach-del">${D.sure ? 'Sì, elimina' : 'Elimina'}</button>` : ''}</div>`;
   }
-  if (D.k === 'court') {
-    const t = D.t, others = courts().filter(c => c.id !== t.id);
-    return `<h2 id="dt">${t.id ? esc(D.title) : 'Nuovo campo'}</h2><div class="f">
-  <label>Nome<input id="q-n" maxlength="40" autocomplete="off" placeholder="Per esempio: Padel 4" value="${esc(t.n)}"></label>
-  <label>Posizione nel calendario<select id="q-after">${opts([['', 'Per primo'], ...others.map(c => [c.id, 'Dopo ' + c.n])], t.after)}</select></label></div>
-  <h3 id="q-sp">Sport</h3><p class="mut small" style="margin-bottom:8px">Scegline più di uno se sullo stesso campo si gioca a sport diversi.</p><div class="chips" role="group" aria-labelledby="q-sp">${Object.entries(SPORTS).map(([k, s]) => `<button id="q-${k}" data-a="court-sport" data-v="${k}" ${on(t.sp.includes(k))}>${s.n}</button>`).join('')}</div>
-  ${D.sure ? '<p class="mut" style="margin-bottom:10px">Non si potrà più prenotare. Le prenotazioni passate restano, e potrai rimetterlo in uso.</p>' : ''}<p id="cerr" class="err" role="alert"></p>
-  <div class="row"><button class="main" data-a="court-save">Salva</button>${close}${t.id ? `<button class="danger" data-a="court-del">${D.sure ? 'Sì, togli' : 'Togli il campo'}</button>` : ''}</div>`;
-  }
   if (D.k === 'slot') {
     const t = D.t, times = (a, z, v) => opts(Array.from({ length: (z - a) / R.SLOT + 1 }, (_, i) => a + i * R.SLOT).map(m => [m, hm(m)]), v);
     return `<h2 id="dt">${t.id ? 'Turni fissi, ' + esc(D.title) : 'Nuova regola'}</h2>
@@ -1284,7 +1267,7 @@ function draw() {
   document.title = club ? `${club} - TheClub` : 'TheClub';
   $('#club').innerHTML = club ? `<picture><source media="(max-width:1200px)" srcset="/icon.svg"><img src="/logo.svg" alt="TheClub"></picture>${staff() ? `<span>${esc(club)}</span>` : `<button id="club-change" data-a="clubs" aria-label="${esc(club)}, cambia circolo" title="Cambia circolo">${esc(club)}</button>`}` : '<img src="/logo.svg" alt="TheClub">';
   $('#nav').innerHTML = ME ? nav() : '';
-  $('#who').innerHTML = ME ? staff() ? `<span>${esc(ME.name)}</span><span class="row"><button data-a="logout">Esci</button></span>`
+  $('#who').innerHTML = ME ? staff() ? `<span>${esc(ME.name)}</span><span class="row">${us() ? '<a class="btn" href="/">Torna a TheClub</a>' : ''}<button data-a="logout">Esci</button></span>`
     : `<details class="me"${$('#who details')?.open ? ' open' : ''}><summary id="me-menu" aria-label="Menu di ${esc(ME.name)}">${ico('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>')}<span>${esc(ME.name)}</span></summary><div><p class="nm2">${esc(ME.name)}</p><button data-a="me">I miei dati</button><button data-a="pw">Cambia password</button><button data-a="logout">Esci</button></div></details>` : '';
   const cal = $('#cal'), pos = cal && [cal.scrollLeft, cal.scrollTop], days = $('.days')?.scrollLeft;
   app.innerHTML = staff() ? vSeg() : inClub() ? vPlay() : vClubs();
@@ -1785,11 +1768,6 @@ const ACT = {
   'sell-back'() { clearTimeout(placeT); placeN++; const form = D; form.list = []; form.sel = -1; D = form.sale; D.form = form; show(); },
   'card-del'(e) { D = { k: 'mdel', m: S.cards.find(m => m.id === +e.id) }; show(); },
   async 'card-del-ok'() { await post(`/api/memberships/${D.m.id}/cancel`); hide(); await refresh(); toast('Tessera annullata.'); },
-  'court-new'() { D = { k: 'court', t: { n: '', sp: [], after: courts().at(-1).id } }; show(); },
-  court(e) { const cs = courts(), i = cs.findIndex(c => c.id === e.id), { id, n, sp } = cs[i]; D = { k: 'court', title: n, t: { id, n, sp: [...sp], after: cs[i - 1]?.id ?? '' } }; show(); },
-  'court-sport'(e) { const t = D.t; t.sp = Object.keys(SPORTS).filter(k => (k === e.v) !== t.sp.includes(k)); show(); },
-  async 'court-save'() { await courtDo('court', D.t, D.t.id ? 'Campo salvato' : 'Campo aggiunto'); },
-  async 'court-del'() { if (!D.sure) { D.sure = true; show(); return; } await courtDo('court-del', D.t.id, 'Campo tolto'); },
   'shut-new'() { const d = today(), { open, close: z } = R.hours(S.cfg, d); D = { k: 'shut', part: false, t: { from: d, to: d, start: Math.max(open, z - 240), end: z } }; show(); },
   'shut-edit'(e) { const c = S.cfg.closed.find(c => c.id === +e.id), { open, close: z } = R.hours(S.cfg, c.from); D = { k: 'shut', title: shutDays(c), part: c.start != null, t: { start: Math.max(open, z - 240), end: z, ...c } }; show(); },
   'shut-part'(e) { D.part = e.v === 'part'; show(); },
@@ -1807,7 +1785,6 @@ const ACT = {
   async 'shut-del'() { if (!D.sure) { D.sure = true; show(); return; } await saveCfg('shut-del', D.t.id); hide(); await refresh(); toast('Chiusura eliminata'); },
   'shut-hits'(e) { const c = S.cfg.closed.find(c => c.id === +e.id); D = { k: 'hits', title: shutDays(c), hits: S.hits.filter(b => b.shut === c.id) }; show(); },
   async 'shut-go'(e) { hide(); U.tab = 'cal'; U.filter = 'tutti'; await goto(e.v); },
-  async 'court-back'(e) { await saveCfg('court-back', e.id); toast('Campo rimesso in uso'); },
   'slot-new'() { const a = 1110, [sport] = R.sportsOf(S.cfg); D = { k: 'slot', t: { sport, days: DAYS.map(([d]) => d), turns: [[a, a + S.cfg.sp[sport].dur]] } }; show(); },
   'slot-edit'(e) { const r = S.cfg.slots.find(r => r.id === +e.id); D = { k: 'slot', title: SPORTS[r.sport].n.toLowerCase(), t: structuredClone(r) }; show(); },
   'slot-day'(e) { const t = D.t, v = +e.v; t.days = t.days.includes(v) ? t.days.filter(d => d !== v) : [...t.days, v]; show(); },
@@ -1867,12 +1844,6 @@ async function setPlayer(id, i, who) {
   if (open()) { if (!i || who.person || b.type === 'lezione') show(); else if (document.activeElement !== $('#pl-' + i)) $('#pl-' + i).value = R.playerName(b, i); }
   if (b.price !== old.price && b.type === 'lezione') toast(!b.pl[i].n ? `${old.pl[i].n} non è più nella lezione.` : `${b.pl[i].n} paga ${eur(b.pl[i].c)}: il totale passa da ${eur(old.price)} a ${eur(b.price)}.`);
   else if (b.price !== old.price) toast(`Ora vale la tariffa ${old.rate != null ? 'base, ' : ''}${b.cat}: il prezzo passa da ${eur(old.price)} a ${eur(b.price)}.`);
-}
-/** Salva dalla finestra di un campo: un rifiuto si legge lì, senza perdere ciò che si è scritto. */
-async function courtDo(key, value, done) {
-  const d = D;
-  try { await saveCfg(key, value); } catch (e) { if (D !== d) throw e; d.sure = false; show(); $('#cerr').textContent = e.message; return; }
-  hide(); toast(done);
 }
 async function saveCfg(key, value) { const r = await post('/api/config', { key, value }); S.cfg = r.cfg; if (!/^(sp|les|courts|about)\.|^(open|close|sera|luci|adv|free|name|addr|city)$/.test(key)) draw(); $('#club span').textContent = S.cfg.name; toast('Salvato'); }
 
@@ -1973,7 +1944,6 @@ document.addEventListener('input', e => {
     if (t.id === 'h-name') D.t.name = t.value; else if (k === 'name') x.name = t.value;
     else if (f) { x.pr[f] = t.value; for (const p of dlg.querySelectorAll(`[id^="h-l${l}-sum-"]`)) p.textContent = rateText(x, +p.id.split('-').at(-1)); }
   }
-  if (t.id === 'q-n') D.t.n = t.value;
   if (D?.k === 'coach' && ['k-surname', 'k-name'].includes(t.id)) D.t[t.id.slice(2)] = t.value;
   if (t.id === 'u-person') { D.f.name = t.value; D.u.person = D.u.card = null; $('#u-who').textContent = userWho(D.u); searchBooker(); }
   if (['u-name', 'u-login', 'u-phone'].includes(t.id)) D.u[t.id.slice(2)] = t.value;
@@ -2038,7 +2008,6 @@ document.addEventListener('change', e => {
   else if (id === 'h-sport') D.t.sport = t.value;
   else if (id === 'h-start' || id === 'h-end') { D.t[id.slice(2)] = t.value; tidyCourse(); syncCourse(); }
   else if (D?.k === 'course' && t.type === 'date') { const { l, k, n, j } = t.dataset, x = D.t.lengths[l]; if (n) x.due[n][j] = t.value; else { x[k] = t.value; tidyDue(x); syncCourse(); } }
-  else if (id === 'q-after') D.t.after = t.value;
   else if (id === 'o-from') { const x = D.t; if (!t.value) return; if (x.to === x.from || x.to < t.value) x.to = t.value; x.from = t.value; show(); }
   else if (id === 'o-to') { D.t.to = t.value; show(); }
   else if (id === 'o-start') { const x = D.t; x.start = +t.value; if (x.end <= x.start) x.end = x.start + R.SLOT; show(); }

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { connect, migrate } from './db.js';
 import * as A from './auth.js';
 import { mailer } from './mail.js';
-import { routes, register, forgot, recover, sendCode, places, Fail } from './api.js';
+import { routes, LOGIN, register, forgot, recover, sendCode, places, Fail } from './api.js';
 import { printerUrl } from '../public/rules.js';
 import { LOGO_MAX } from '../public/company.js';
 import { PHOTO_MAX } from '../public/rules.js';
@@ -18,7 +18,7 @@ for (const dir of ['', 'fonts/']) for (const f of readdirSync(new URL(dir, PUB))
   if (type) files.set('/' + dir + f, { type, body: readFileSync(new URL(dir + f, PUB)) });
 }
 files.set('/', files.get('/index.html'));
-const GATE = files.get('/accesso.html');
+const GATE = files.get('/accesso.html'), THECLUB = files.get('/theclub.html');
 
 const table = Object.entries(routes).map(([k, [roles, fn]]) => {
   const [method, path] = k.split(' ');
@@ -84,7 +84,7 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
     for (const r of table) {
       const m = r.method === req.method && r.re.exec(url.pathname);
       if (!m) continue;
-      if (!r.roles.includes(me.role)) throw new Fail(403, 'Non hai il permesso per questa operazione.');
+      if (!r.roles.includes(me.role) && !(me.super && r.roles.includes('theclub'))) throw new Fail(403, 'Non hai il permesso per questa operazione.');
       return r.fn({ pool, me, q, id: m[1], token });
     }
     throw new Fail(404, 'Pagina non trovata.');
@@ -113,10 +113,13 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
       }
       // L'indirizzo che avevano i giocatori quando l'accesso era separato.
       if (url.pathname === '/giocatori') { res.writeHead(302, { Location: '/' }); return res.end(); }
-      let f = files.get(url.pathname);
+      // Chi gestisce TheClub trova la sua sezione in "/", e da lì entra nel gestionale del circolo.
+      const inside = url.pathname === '/circolo';
+      let f = files.get(inside ? '/' : url.pathname);
       if (!f || !['GET', 'HEAD'].includes(req.method)) return send(404, { error: 'Pagina non trovata.' });
       // Lo stesso indirizzo per tutti: chi non è entrato, o deve ancora scegliere la password, trova l'accesso; gli altri l'app.
-      if (url.pathname === '/') { const me = await A.sessionUser(pool, tokenOf(req)); if (!me || me.must_change) f = GATE; }
+      if (url.pathname === '/') { const me = await A.sessionUser(pool, tokenOf(req)); if (!me || me.must_change) f = GATE; else if (me.super) f = THECLUB; }
+      if (inside) { const me = await A.sessionUser(pool, tokenOf(req)); if (!me?.super || me.must_change) { res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }); return res.end(); } }
       let { body } = f;
       if (f === files.get('/')) {
         // La pagina può parlare solo con questo server e con il registratore scritto in Configurazione.
@@ -124,7 +127,7 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
         if (url) res.setHeader('Content-Security-Policy', `${CSP}; connect-src 'self' ${url}`);
         body = body.toString().replace('<html', `<html data-printer="${url}"`);
       }
-      res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : url.pathname === '/' ? 'no-store' : 'no-cache' });
+      res.writeHead(200, { 'Content-Type': f.type, 'Cache-Control': f.type === 'font/woff2' ? 'public, max-age=31536000' : url.pathname === '/' || inside ? 'no-store' : 'no-cache' });
       res.end(req.method === 'HEAD' ? undefined : body);
     } catch (e) {
       if (e instanceof Fail) return send(e.status, { error: e.message, ...e.data });
@@ -152,15 +155,24 @@ export async function firstUser(pool, login = 'gestore', pass) {
   await pool.query(`INSERT INTO users (login, name, role, pass) VALUES ($1, 'Gestore', 'gestore', $2) ON CONFLICT DO NOTHING`, [login.toLowerCase(), await A.hash(pass)]);
   console.log(`Creato il primo accesso: ${login.toLowerCase()}`);
 }
+/** L'accesso di chi gestisce TheClub, dalle variabili d'ambiente, solo se non ce n'è ancora uno attivo. Un accesso che esiste già non prende questi poteri. */
+export async function firstSuper(pool, login, pass) {
+  if (!login || !pass || (await pool.query('SELECT 1 FROM users WHERE super AND active LIMIT 1')).rows.length) return;
+  const name = login.trim().toLowerCase();
+  if (!LOGIN.test(name) || pass.length < 10) { console.warn('Accesso di TheClub non creato: controlla THECLUB_LOGIN e usa in THECLUB_PASSWORD almeno 10 caratteri.'); return; }
+  const r = await pool.query(`INSERT INTO users (login, name, role, super, pass) VALUES ($1, 'TheClub', 'gestore', true, $2) ON CONFLICT DO NOTHING RETURNING id`, [name, await A.hash(pass)]);
+  console.log(r.rows.length ? 'Creato l’accesso di TheClub.' : 'Accesso di TheClub non creato: il nome utente in THECLUB_LOGIN è già usato, scegline un altro.');
+}
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { DATABASE_URL, PORT = 3000, ADMIN_LOGIN, ADMIN_PASSWORD, NODE_ENV } = process.env;
+  const { DATABASE_URL, PORT = 3000, ADMIN_LOGIN, ADMIN_PASSWORD, THECLUB_LOGIN, THECLUB_PASSWORD, NODE_ENV } = process.env;
   if (!DATABASE_URL) { console.error('Manca DATABASE_URL.'); process.exit(1); }
   const prod = NODE_ENV === 'production', pool = connect(DATABASE_URL);
   const mail = mailer(process.env);
   if (!mail) console.warn('Email non configurate: senza BREVO_API_KEY e MAIL_FROM i giocatori non possono registrarsi da soli.');
   await migrate(pool);
   await firstUser(pool, ADMIN_LOGIN || undefined, ADMIN_PASSWORD);
+  await firstSuper(pool, THECLUB_LOGIN, THECLUB_PASSWORD);
   const server = createApp(pool, { secure: prod, trustProxy: prod, mail }).listen(PORT, () => console.log(`In ascolto sulla porta ${PORT}`));
   process.on('SIGTERM', () => server.close(() => pool.end().then(() => process.exit(0))));
 }

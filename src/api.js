@@ -266,7 +266,7 @@ async function readLesson(c, cfg, b, q, old) {
 }
 
 // ---------- utenti ----------
-const LOGIN = /^[a-z0-9._@+-]{3,80}$/;
+export const LOGIN = /^[a-z0-9._@+-]{3,80}$/;
 const USER = `id, login, name, phone, role, super, must_change, active, person_id AS person,
   (SELECT p.surname || ' ' || p.name FROM people p WHERE p.id = users.person_id) AS who,
   (SELECT max(end_date) FROM memberships m WHERE m.person_id = users.person_id AND m.st = 'ok' AND (now() AT TIME ZONE '${R.TZ}')::date BETWEEN start_date AND end_date) AS card`;
@@ -841,6 +841,38 @@ const companyId = v => pick(v, Object.keys(CO.COMPANIES), 'Codice dell’azienda
 const logCompany = (c, me, action, before, after) => c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, action, before, after]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+// ---------- TheClub ----------
+/** Solo chi gestisce TheClub (users.super). */
+const SUPER = ['theclub'];
+/** Le voci del registro scritte da joinClub: i dati dell'utente sono passati al circolo. Uguali nell'indice audit_shared. */
+const SHARED = "('dati condivisi alla prima prenotazione', 'persona inserita alla prima prenotazione')";
+/** Chi ha un accesso da giocatore. Le persone inserite solo dal circolo non ci sono: sono dati suoi. */
+const MEMBER = `SELECT u.id, u.login, u.active, u.created_at AS since, u.person_id AS person, u.profile IS NOT NULL AS own, (u.profile IS NOT NULL AND u.person_id IS NULL AND NOT u.asked) AS hidden,
+  coalesce(u.profile->>'surname' || ' ' || (u.profile->>'name'), p.surname || ' ' || p.name, u.name) AS who, coalesce(u.profile->>'phone', p.phone, u.phone) AS phone,
+  (SELECT max(end_date) FROM memberships m WHERE m.person_id = p.id AND m.st = 'ok' AND ${TODAY} BETWEEN start_date AND end_date) AS card,
+  (SELECT max(at) FROM audit a WHERE a.user_id = u.id AND a.action IN ${SHARED}) AS shared, count(*) OVER () AS n
+  FROM users u LEFT JOIN people p ON p.id = u.person_id WHERE u.role = 'giocatore'`;
+/**
+ * In quali circoli sono i dati di un utente, e come ci sono arrivati: passati = alla prima prenotazione; collegata = ha collegato la scheda il circolo;
+ * trovata = il circolo ha già una scheda con la sua email, ma i dati scritti nella registrazione non sono ancora passati; tolta = passati, ma ora la scheda non c'è più; visto = il circolo vede solo l'accesso.
+ */
+function clubsOf(u, club) {
+  const st = u.person ? u.own ? 'trovata' : u.shared ? 'passati' : 'collegata' : u.shared ? 'tolta' : u.hidden ? '' : 'visto';
+  return st ? [{ ...club, st, at: ['passati', 'tolta'].includes(st) ? u.shared : null, card: u.card }] : [];
+}
+const member = (u, club) => ({ id: u.id, who: u.who, login: u.login, phone: u.phone, active: u.active, since: u.since, clubs: clubsOf(u, club) });
+/** Il circolo di questa installazione. */
+const thisClub = async db => (await db.query(`SELECT c.id, k.data->>'name' AS name FROM clubs c, config k ORDER BY c.id LIMIT 1`)).rows[0];
+const CLUB = `SELECT c.id, c.sub_start AS start, c.sub_end AS "end", k.data AS cfg, (SELECT count(*) FROM people) AS people,
+  (SELECT count(DISTINCT person_id) FROM memberships WHERE st = 'ok' AND ${TODAY} BETWEEN start_date AND end_date) AS members FROM clubs c, config k`;
+/** Della configurazione serve solo ciò che si vede in TheClub. */
+const club = ({ cfg, ...c }) => ({ ...c, name: cfg.name, addr: cfg.addr ?? '', city: cfg.city ?? '', photo: cfg.photo ?? null, courts: cfg.courts, about: cfg.about });
+async function clubNow(db, id) {
+  const c = (await db.query(`${CLUB} WHERE c.id = $1`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+  if (!c) throw new Fail(404, 'Circolo non trovato.');
+  return club(c);
+}
+
 const STAFF = ['gestore', 'segreteria'], ALL = [...STAFF, 'giocatore'];
 
 /** Ogni voce: [ruoli ammessi, funzione({pool, me, q, id})]. q = dati della richiesta. */
@@ -1155,6 +1187,40 @@ export const routes = {
     await logCompany(c, me, png ? 'logo caricato' : 'logo tolto', null, { company: id });
     return { company };
   })],
+
+  // --- TheClub: circoli e persone registrate ---
+  'GET /api/theclub/clubs': [SUPER, async ({ pool }) => ({ clubs: (await pool.query(`${CLUB} ORDER BY lower(k.data->>'name'), c.id`)).rows.map(club) })],
+  'GET /api/theclub/clubs/:id': [SUPER, async ({ pool, id }) => ({
+    club: await clubNow(pool, id),
+    companies: (await pool.query(`SELECT ${COMPANY} FROM companies ORDER BY id`)).rows,
+    staff: (await pool.query("SELECT id, name, login, phone, role, active FROM users WHERE role <> 'giocatore' AND NOT super ORDER BY active DESC, role, lower(name)")).rows,
+  })],
+  'POST /api/theclub/clubs/:id/subscription': [SUPER, async ({ pool, me, q, id }) => tx(pool, async c => {
+    const day = (v, what) => { if (v === '' || v == null) return null; if (!R.isDate(v)) throw bad(`La data di ${what} non è valida.`); return v; };
+    const start = day(q.start, 'inizio'), end = day(q.end, 'scadenza');
+    if (start && end && end <= start) throw bad('La scadenza deve essere dopo l’inizio.');
+    const old = (await c.query('SELECT sub_start AS start, sub_end AS "end" FROM clubs WHERE id = $1 FOR UPDATE', [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!old) throw new Fail(404, 'Circolo non trovato.');
+    await c.query('UPDATE clubs SET sub_start = $2, sub_end = $3 WHERE id = $1', [+id, start, end]);
+    await c.query('INSERT INTO audit (op, user_id, action, before, after) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), me.id, 'abbonamento del circolo', { club: +id, ...old }, { club: +id, start, end }]);
+    return { club: await clubNow(c, id) };
+  })],
+  // Con POST, come in Persone: ciò che si cerca non finisce negli indirizzi registrati dall'hosting.
+  'POST /api/theclub/people/search': [SUPER, async ({ pool, q }) => {
+    const rows = (await pool.query(`${MEMBER} AND upper(u.login || ' ' || u.name || ' ') || coalesce(u.profile->>'search', p.search, u.phone) LIKE ALL ($1::text[]) ORDER BY lower(coalesce(u.profile->>'surname' || ' ' || (u.profile->>'name'), p.surname || ' ' || p.name, u.name)), u.id LIMIT 200`, [likes(q.q)])).rows;
+    const at = await thisClub(pool);
+    return { total: rows[0]?.n ?? 0, people: rows.map(u => member(u, at)) };
+  }],
+  'GET /api/theclub/people/:id': [SUPER, async ({ pool, q, id }) => {
+    const u = (await pool.query(`${MEMBER} AND u.id = $1`, [int(+id, 1, 2 ** 31 - 1, 'Codice')])).rows[0];
+    if (!u) throw new Fail(404, 'Persona non trovata.');
+    const at = await thisClub(pool), cfg = await config(pool);
+    // Quelle fatte da lui e quelle in cui la sua scheda ha prenotato o ha un posto. Degli altri giocatori non si dice nulla.
+    const bs = (await pool.query(`SELECT id, court, sport, date, start_min AS start, dur, type, st, user_id = $1 AS self, person_id = $2 AS his, count(*) OVER () AS n FROM bookings
+      WHERE user_id = $1 OR person_id = $2 OR pl @> jsonb_build_array(jsonb_build_object('p', $2::int)) ORDER BY date DESC, start_min DESC, id DESC LIMIT $3`, [u.id, u.person, q.all ? 5000 : 100])).rows;
+    return { person: { ...member(u, at), data: mine(await myData(pool, u)) }, total: bs[0]?.n ?? 0,
+      bookings: bs.map(({ n, self, his, court, ...b }) => ({ ...b, club: at.name, court: R.courtName(cfg, court), by: self ? 'online' : his ? 'circolo' : 'altri' })) };
+  }],
 
   // --- accessi ---
   'GET /api/users': [STAFF, async ({ pool, me }) => ({

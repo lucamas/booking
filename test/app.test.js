@@ -1,7 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect, migrate } from '../src/db.js';
-import { createApp, firstUser } from '../src/server.js';
+import { createApp, firstUser, firstSuper } from '../src/server.js';
 import { codeMail } from '../src/mail.js';
 import * as R from '../public/rules.js';
 import * as CF from '../public/cf.js';
@@ -2054,4 +2054,59 @@ test('schede doppie: si uniscono quelle di due frequentatori, senza perdere null
   const refs = (await pool.query("SELECT DISTINCT conrelid::regclass::text AS t FROM pg_constraint WHERE contype = 'f' AND confrelid = 'people'::regclass")).rows.map(x => x.t);
   assert.deepEqual(refs.sort(), [...OWNED, 'bookings', 'users'].sort());
   await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = ANY ($1)", [[old.id, next.id, seat.id]]); await pool.query('DELETE FROM enrolments WHERE activity_id = $1', [act.id]); await pool.query('DELETE FROM activities WHERE id = $1', [act.id]);
+});
+
+test('sezione di TheClub: accesso, abbonamento, dati del circolo e persone registrate', async t => {
+  await apart(t);
+  const ok = async (c, ...a) => { const r = await c(...a); assert.equal(r.status, 200, JSON.stringify(r)); return r; };
+  // Un accesso che c'è già non prende i poteri, e una password corta non basta.
+  await pool.query('UPDATE users SET super = false');
+  await firstSuper(pool, 'capo', 'provvisoria-9'); await firstSuper(pool, 'admin', 'corta'); await firstSuper(pool, 'admin', undefined);
+  assert.equal((await pool.query('SELECT 1 FROM users WHERE super')).rows.length, 0);
+  await firstSuper(pool, 'Admin', 'provvisoria-9'); await firstSuper(pool, 'admin2', 'provvisoria-9');
+  assert.deepEqual((await pool.query('SELECT login, must_change FROM users WHERE super')).rows, [{ login: 'admin', must_change: true }]);
+  const top = await enter('admin', 'provvisoria-9', 'password-di-theclub');
+
+  // Gli altri non entrano, né nei dati né nella pagina.
+  const [{ id }] = (await ok(top, '/api/theclub/clubs')).clubs, sub = `/api/theclub/clubs/${id}/subscription`;
+  for (const c of [boss, desk, anna]) {
+    for (const [p, b] of [['/api/theclub/clubs'], ['/api/theclub/clubs/' + id], [sub, { start: '', end: '' }], ['/api/theclub/people/search', { q: '' }], ['/api/theclub/people/1']]) assert.equal((await c(p, b)).status, 403, p);
+  }
+  assert.equal((await client()('/api/theclub/clubs')).status, 401);
+  const page = async (c, p) => { const r = await fetch(base + p, { headers: { cookie: c?.cookie() ?? '' }, redirect: 'manual' }); return r.status === 302 ? r.headers.get('location') : /src="\/(\w+)\.js"/.exec(await r.text())[1]; };
+  assert.equal(await page(top, '/'), 'theclub'); assert.equal(await page(top, '/circolo'), 'app');
+  assert.equal(await page(boss, '/'), 'app'); assert.equal(await page(null, '/'), 'accesso');
+  for (const c of [boss, anna, null]) assert.equal(await page(c, '/circolo'), '/');
+
+  // Abbonamento.
+  for (const b of [{ start: '2027-01-01', end: '2027-01-01' }, { start: '2027-02-30', end: '' }, { start: 5, end: '' }]) assert.equal((await top(sub, b)).status, 400, JSON.stringify(b));
+  assert.equal((await top('/api/theclub/clubs/999/subscription', { start: '', end: '' })).status, 404);
+  const { club } = await ok(top, sub, { start: '2027-01-01', end: '2027-12-31' }); assert.deepEqual([club.start, club.end], ['2027-01-01', '2027-12-31']);
+  const st = now => R.subState(club, now)[0];
+  assert.deepEqual(['2026-12-31', '2027-01-01', '2027-11-30', '2027-12-01', '2027-12-31', '2028-01-01'].map(st), ['prima', 'attivo', 'attivo', 'quasi', 'quasi', 'scaduto']);
+  assert.equal((await ok(top, sub, { start: '', end: '' })).club.start, null);
+  const full = await ok(top, '/api/theclub/clubs/' + id);
+  assert.deepEqual(full.companies.map(c => c.id), ['fiscale', 'soci']); assert.ok(full.staff.some(u => u.login === 'capo')); assert.ok(!full.staff.some(u => u.login === 'admin' || 'pass' in u));
+  assert.equal('doc' in full.club, false);
+
+  // Persone: chi si registra non è in nessun circolo; alla prima prenotazione i dati passano, e resta scritto quando.
+  const f = { surname: 'Zanetti', name: 'Ivo', sex: 'M', birth: '1988-04-12', place: { code: 'A794', label: 'Bergamo (BG)' }, phone: '333 7654321', address: 'Via Roma 1', cap: '24100', city: 'Bergamo', prov: 'BG', email: 'ivo.zanetti@example.com', password: 'password-di-ivo' };
+  const ivo = client(); await ok(signUp, ivo, f);
+  const find = async q => (await ok(top, '/api/theclub/people/search', { q })).people, get = async pid => ok(top, '/api/theclub/people/' + pid);
+  let [p, ...rest] = await find('zanetti ivo'); assert.equal(rest.length, 0); assert.deepEqual(p.clubs, []);
+  for (const q of ['ivo.zanetti@example', '3337654321', 'Zanetti']) assert.deepEqual((await find(q)).map(x => x.id), [p.id], q);
+  let one = await get(p.id); assert.equal(one.person.data.cf.length, 16); assert.equal(one.total, 0); assert.ok(!('pass' in one.person));
+  const made = await ok(plays, ivo, 540, { date: R.add(R.today(), 12) });
+  one = await get(p.id); assert.deepEqual(one.person.clubs.map(c => [c.id, c.st, !!c.at]), [[id, 'passati', true]]);
+  assert.deepEqual(one.bookings.map(b => [b.id, b.by, b.st]), [[made.b.id, 'online', 'ok']]);
+  // Anche quelle fatte dalla segreteria a suo nome, e quelle in cui gioca con altri, senza dire con chi.
+  const { person } = (await pool.query('SELECT person_id AS person FROM users WHERE id = $1', [p.id])).rows[0];
+  await ok(desk, '/api/bookings', form({ date: R.add(D, 90), person, name: 'Zanetti Ivo' }));
+  const { b: [other] } = await ok(desk, '/api/bookings', form({ date: R.add(D, 91), name: 'Segreto' })); await ok(desk, `/api/bookings/${other.id}/player`, { rev: other.rev, i: 1, person });
+  one = await get(p.id); assert.deepEqual(one.bookings.map(b => b.by), ['altri', 'circolo', 'online']); assert.doesNotMatch(JSON.stringify(one), /Segreto/);
+  // Tolta la scheda, resta scritto che i dati erano passati.
+  const { rev } = (await pool.query('SELECT rev FROM people WHERE id = $1', [person])).rows[0]; await ok(desk, `/api/people/${person}/delete`, { rev });
+  assert.equal((await get(p.id)).person.clubs[0].st, 'tolta');
+  // Il personale non è tra le persone registrate.
+  const capo = (await pool.query("SELECT id FROM users WHERE login = 'capo'")).rows[0].id; assert.equal((await top('/api/theclub/people/' + capo)).status, 404);
 });
