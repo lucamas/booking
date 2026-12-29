@@ -461,6 +461,9 @@ UPDATE users u SET data = jsonb_build_object('surname', p.surname, 'name', p.nam
 -- Prima della PR 61 i dati passavano al circolo già alla registrazione.
 DROP INDEX IF EXISTS audit_shared;
 CREATE INDEX audit_shared ON audit (user_id) WHERE action IN ('persona registrata da sola', 'dati condivisi alla prima prenotazione', 'persona inserita alla prima prenotazione');
+`, `
+-- Sport che interessano al giocatore, uguali in ogni circolo. Vuoto: non ha scelto, e li vede tutti.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS sports text[] NOT NULL DEFAULT '{}';
 `];
 
 /** Le schede inserite prima della regola sulla forma dei dati (cf.js) si sistemano tutte insieme, con le prenotazioni da oggi in poi. */

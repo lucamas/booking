@@ -1,6 +1,7 @@
 // Accesso di tutti e registrazione dei giocatori. Il server la mostra in / a chi non è ancora entrato; poi lo stesso indirizzo apre l'app, secondo il ruolo.
 import * as CF from './cf.js';
 import { today } from './rules.js';
+import { picks, picked } from './pic.js';
 
 const app = document.querySelector('#app');
 const go = () => location.replace('/');
@@ -64,7 +65,7 @@ CF.tidyFields(document);
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const txt = (id, label, attrs, w) => `<label${w ? ' class="w"' : ''}>${label}<input id="${id}" required ${attrs}></label>`;
 function register() {
-  app.innerHTML = `<form class="reg"><h2>Registrati</h2><p class="mut">Tutti i dati sono obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>
+  app.innerHTML = `<form class="reg"><h2>Registrati</h2><p class="mut">Tutti i dati sono obbligatori, tranne gli sport. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>
  <fieldset><legend>Chi sei</legend><div class="f">
   ${txt('surname', 'Cognome', 'autocomplete="family-name" maxlength="60" autocapitalize="words"')}${txt('name', 'Nome', 'autocomplete="given-name" maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="sex" required><option value="">Scegli</option><option value="F">Femmina</option><option value="M">Maschio</option></select></label>
@@ -74,6 +75,7 @@ function register() {
  <fieldset><legend>Dove abiti</legend><div class="f">
   ${txt('address', 'Via e numero civico', 'autocomplete="street-address" maxlength="120"', 1)}
   <div class="w town">${txt('cap', 'CAP', 'autocomplete="postal-code" maxlength="12"')}${txt('city', 'Comune', 'autocomplete="address-level2" maxlength="80"')}${txt('prov', 'Prov.', 'autocomplete="address-level1" maxlength="2" autocapitalize="characters" class="up" title="EE se abiti all’estero"')}</div></div></fieldset>
+ <fieldset aria-describedby="likes-h"><legend>Sport che ti interessano</legend><p class="mut small" id="likes-h">Vedrai solo i campi di questi sport. Se non scegli nulla li vedi tutti; puoi cambiare idea quando vuoi da I miei dati.</p>${picks()}</fieldset>
  <fieldset><legend>Il tuo accesso</legend><div class="f">
   ${txt('phone', 'Telefono', 'type="tel" autocomplete="tel" maxlength="25"', 1)}
   ${txt('email', 'Email, sarà il tuo nome utente', 'type="email" autocomplete="username" maxlength="80" autocapitalize="none" spellcheck="false"', 1)}
@@ -124,7 +126,7 @@ function register() {
     await settle();
     if (!place) { input.setCustomValidity('Scegli il luogo di nascita dall’elenco.'); input.reportValidity(); return; }
     const d = Object.fromEntries(['surname', 'name', 'sex', 'birth', 'address', 'cap', 'city', 'prov', 'phone', 'email'].map(k => [k, v(k)]));
-    const data = { ...d, place, password: val('password') };
+    const data = { ...d, place, password: val('password'), sports: picked(app) };
     await call('/api/register/code', data);
     confirm(app.querySelector('.reg'), data);
   });

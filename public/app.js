@@ -2,7 +2,7 @@ import * as R from './rules.js';
 import * as CF from './cf.js';
 import * as CO from './company.js';
 import * as P from './printer.js';
-import { pic } from './pic.js';
+import { pic, picks, picked } from './pic.js';
 const { SPORTS, TYPES, ROLES, hm, day, add, today, split, shares, due, refund, isPaid, live, clash } = R;
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -31,7 +31,7 @@ const px = m => m * 56 / 60;
 
 // ---------- stato ----------
 let ME = null; // chi ha fatto l'accesso
-const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], hits: null, /* finché non arrivano dal server */ bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [], courses: [], late: [], course: null, pupils: [] });
+const empty = () => ({ cfg: null, b: [], cash: {}, purse: {}, used: {}, firms: {}, from: '', to: '', users: [], people: [], total: 0, cards: [], cardTotal: 0, types: [], articles: [], shop: {}, sales: [], saleTotal: 0, credits: [], creditTotal: 0, docs: { todo: [], done: [] }, slips: { todo: [], done: [] }, mycards: [], likes: [], hits: null, /* finché non arrivano dal server */ bal: null, acts: [], act: null, enrols: [], companies: [], coaches: [], courses: [], late: [], course: null, pupils: [] });
 let S = empty(); // ultima copia ricevuta dal server
 let D = null; // finestra aperta
 let undoOp = null;
@@ -890,13 +890,13 @@ function aboutCourt(id) {
 }
 function vPlay() {
   const C = S.cfg, ds = Array.from({ length: C.adv + 1 }, (_, i) => add(today(), i)); if (!ds.includes(U.pday)) U.pday = ds[0];
-  const kinds = R.sportsOf(C); if (!kinds.includes(U.sport)) U.sport = kinds[0];
+  const kinds = R.sportsFor(C, S.likes); if (!kinds.includes(U.sport)) U.sport = kinds[0];
   const fr = freeAt(U.sport, U.pday);
   // Dove singolo e doppio, o le luci dei campi, costano diverso si mostra il prezzo più basso: la scelta si fa nella finestra.
   const fixed = R.turnsOn(C, U.sport, U.pday), from = ({ t, dur, cs }) => { const ps = cs.flatMap(c => SPORTS[U.sport].pl.map(n => R.price(C, c.id, U.sport, R.catOn(S.mycards, U.pday), t, dur, n))), lo = Math.min(...ps); return (ps.some(p => p !== lo) ? 'da ' : '') + eur(lo); };
   const parts = [['Mattina', 0, 780], ['Pomeriggio', 780, 1080], ['Sera', 1080, 1440]].map(([l, a, z]) => [l, fr.filter(f => f.t >= a && f.t < z)]).filter(x => x[1].length);
   const mine = S.b.filter(b => b.mine && live(b) && R.instant(b.date, b.start + b.dur) > Date.now()), owed = S.b.filter(b => b.mine && b.st === 'tardiva' && due(b));
-  return `<div class="play"><section><h2 id="top" tabindex="-1">Prenota un campo</h2><button class="link toside" data-a="toside">Vai a tariffe${S.purse == null ? '' : ', credito'} e prenotazioni</button><div class="sports" role="group" aria-label="Sport">${kinds.map(k => { const s = SPORTS[k], q = courts().filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>
+  return `<div class="play"><section><h2 id="top" tabindex="-1">Prenota un campo</h2><button class="link toside" data-a="toside">Vai a tariffe${S.purse == null ? '' : ', credito'} e prenotazioni</button><div class="sports" role="group" aria-label="Sport">${kinds.map(k => { const s = SPORTS[k], q = courts().filter(c => c.sp.includes(k)).length; return `<button style="--c:var(--${k})" data-a="sport" data-v="${k}" ${on(U.sport === k)}>${pic([k])}<span>${s.n}<small>${q} ${q > 1 ? 'campi' : 'campo'}, ${C.sp[k].ext ? 'da ' : ''}${C.sp[k].dur} min</small></span></button>`; }).join('')}</div>${kinds.length < R.sportsOf(C).length ? '<p class="mut small only">Vedi solo gli sport che ti interessano. <button id="likes-open" class="link" data-a="me">Cambia</button></p>' : ''}
  <h3>${longD(U.pday)}</h3><div class="days" role="group" aria-label="Giorno">${ds.map(k => `<button data-a="pday" data-v="${k}" ${on(k === U.pday)} ${R.isClosed(C, k) ? 'disabled' : ''} aria-label="${longD(k)}${R.isClosed(C, k) ? ', chiuso' : ''}">${k === today() ? 'Oggi' : fmt(k, { weekday: 'short' })}<b>${day(k).getUTCDate()}</b>${R.isClosed(C, k) ? 'chiuso' : fmt(k, { month: 'short' })}</button>`).join('')}</div>${R.shutOn(C, U.pday).length && !R.isClosed(C, U.pday) ? `<p class="note">Quel giorno il circolo è chiuso ${R.shutText(C, U.pday)}.</p>` : ''}
  ${parts.map(([l, a]) => `<h3>${l}</h3><div class="hours">${a.map(f => `<button data-a="time" data-t="${f.t}"><b>${hm(f.t)}</b>${from(f)}<br>${fixed.some(([a]) => a === f.t) ? `<span>fino alle ${hm(f.t + f.dur)}</span><br>` : ''}<span>${f.cs.length} ${f.cs.length > 1 ? 'liberi' : 'libero'}</span></button>`).join('')}</div>`).join('') || '<div class="closed"><h3>Nessuna ora libera</h3><p class="mut">Prova un altro giorno.</p></div>'}</section>
  <aside id="side" tabindex="-1">${vPrices()}${S.purse == null ? '' : wallet({ credit: S.purse, surname: S.who || ME.name, name: '' }, '<button data-a="pmoves">Movimenti</button>')}<h3 style="margin:22px 0 8px">Le mie prenotazioni</h3>${mine.map(b => `<div class="mine"><b>${sn(b)}, ${cn(b.court)}</b><br>${longD(b.date)}<br>${hm(b.start)}-${hm(b.start + b.dur)}, ${due(b) ? 'da pagare al circolo ' + eur(due(b)) : 'pagata'}<br>${b.st === 'ok' && R.instant(b.date, b.start) > Date.now() ? R.isLate(S.cfg, b) ? `<span class="mut small">Mancano meno di ${S.cfg.free} ore: non si può più disdire.</span>` : `<button data-a="pcancel" data-id="${b.id}" class="danger">Disdici</button>` : ''}</div>`).join('') || '<p class="mut">Nessuna prenotazione. Scegli un’ora libera per iniziare.</p>'}${owed.map(b => `<div class="mine"><b>Disdetta tardiva</b><br>${longD(b.date)}, ${hm(b.start)}<br>Resta da pagare ${eur(due(b))}</div>`).join('')}</aside></div>`;
@@ -1026,7 +1026,7 @@ function vDlg() {
   }
   if (D.k === 'person') {
     const p = D.p, t = (k, l, a) => `<label${a.includes('data-w') ? ' class="w"' : ''}>${l}<input id="p-${k}" autocomplete="off" value="${esc(p[k])}" ${a}></label>`;
-    return `<h2 id="dt">${esc(D.title)}</h2>${D.own ? `<p class="mut" style="margin-bottom:12px">Sono tutti obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>` : D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono tutti per diventare socio. Solo i minorenni possono non avere l’email.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
+    return `<h2 id="dt">${esc(D.title)}</h2>${D.own ? `${D.back ? '' : likesBox()}<p class="mut" style="margin-bottom:12px">I dati qui sotto sono tutti obbligatori. Li conserva TheClub: un circolo li riceve quando prenoti lì per la prima volta.</p>` : D.sale ? `<p class="mut" style="margin-bottom:12px">Controlla e completa i dati: servono tutti per diventare socio. Solo i minorenni possono non avere l’email.</p><p class="tot">${esc(sellType(D.sale).name)}, ${sellSum(D.sale)}</p>`
       : `<div class="row kind"><span>Categoria: ${kind(p)}</span>${p.id ? sellBtn(p, 'data-a="person-sell"') : ''}</div>`}${p.id && !D.sale && (p.card || p.credit) ? wallet(p, '<button data-a="person-moves">Movimenti</button>' + (p.card ? '<button class="go" data-a="person-topup">Ricarica</button>' : '')) : ''}<div class="f">
   ${t('surname', 'Cognome', 'maxlength="60" autocapitalize="words"')}${t('name', 'Nome', 'maxlength="60" autocapitalize="words"')}
   <label>Sesso<select id="p-sex">${opts([['', 'Scegli'], ['F', 'Femmina'], ['M', 'Maschio']], p.sex)}</select></label>
@@ -1163,11 +1163,17 @@ function vDlg() {
   if (D.k === 'temp') return `<h2 id="dt">Password provvisoria</h2><p style="margin:10px 0">Per ${esc(D.user.name)}, nome utente <b>${esc(D.user.login)}</b>:</p><p class="tot temp">${esc(D.temp)}</p><p class="mut" style="margin-bottom:14px">Comunicala adesso: non si potrà rivedere. Al primo accesso ne sceglierà una sua.</p><button class="main" data-a="x">Fatto</button>`;
   if (D.k === 'me') {
     const p = D.me, x = (k, l, o, c = '') => `<label${c && ` class="${c}"`}>${l}<input name="${k}" id="me-${k}" value="${esc(p[k])}" ${o} required></label>`;
-    return `<h2 id="dt">I miei dati</h2><dl class="facts">${[['Nome', `${p.name} ${p.surname}`], ['Nascita', [p.birth && itD(p.birth), p.birth_place].filter(Boolean).join(', ')], ['Codice fiscale', p.cf], ['Email', p.email]].filter(([, v]) => v).map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><p class="mut small">Per correggere questi dati chiedi alla segreteria.</p>
+    return `<h2 id="dt">I miei dati</h2>${likesBox()}<dl class="facts">${[['Nome', `${p.name} ${p.surname}`], ['Nascita', [p.birth && itD(p.birth), p.birth_place].filter(Boolean).join(', ')], ['Codice fiscale', p.cf], ['Email', p.email]].filter(([, v]) => v).map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><p class="mut small">Per correggere questi dati chiedi alla segreteria.</p>
  <form data-f="me"><div class="f me-f">${x('phone', 'Telefono', 'type="tel" autocomplete="tel" maxlength="25"', 'w')}${x('address', 'Via e numero civico', 'autocomplete="street-address" maxlength="120"', 'w')}${x('city', 'Comune', 'autocomplete="address-level2" maxlength="80"', 'w')}${x('cap', 'CAP', 'autocomplete="postal-code" maxlength="12"')}${x('prov', 'Provincia (EE per l’estero)', 'autocomplete="address-level1" maxlength="2" autocapitalize="characters"')}</div>
  <p class="err" role="alert"></p><div class="row"><button class="main">Salva</button><button type="button" data-a="x">Chiudi</button></div></form>`;
   }
   if (D.k === 'pw') return `<h2 id="dt">Cambia password</h2>${pwForm()}`;
+}
+/** Gli sport che interessano al giocatore: si salvano appena toccati, anche se il resto della scheda è incompleto. */
+const likesBox = () => `<fieldset class="likes" aria-describedby="likes-h"><legend>Sport che ti interessano</legend><p class="mut small" id="likes-h">Quando prenoti vedi solo i campi di questi sport. Se non scegli nulla li vedi tutti. La scelta si salva subito.</p>${picks(S.likes)}</fieldset>`;
+async function saveLikes() {
+  try { S.likes = (await post('/api/play/sports', { sports: picked(dlg) })).likes; draw(); toast('Salvato'); }
+  catch (e) { for (const i of dlg.querySelectorAll('.picks input')) i.checked = S.likes.includes(i.value); throw e; }
 }
 /** La segreteria la apre da Configurazione, Accessi; il giocatore, che non ha l'ingranaggio, dalla barra in alto. */
 const pwForm = () => `<form class="login" style="margin:16px 0 0;max-width:none" data-f="password"><input type="text" autocomplete="username" value="${esc(ME.login)}" hidden>
@@ -1999,7 +2005,8 @@ dlg.addEventListener('focusout', e => {
   if (e.target.id === 'p-place') settlePlace().catch(x => toast(x.message)); if (e.target.id === 'p-cf' && D?.k === 'person') setTimeout(() => D?.k === 'person' && showCf()); });
 document.addEventListener('change', e => {
   const t = e.target, id = t.id;
-  if (id === 'cdate' && t.value) act(() => goto(t.value));
+  if (t.closest('.picks')) act(saveLikes);
+  else if (id === 'cdate' && t.value) act(() => goto(t.value));
   else if (id === 'd-np' || id === 'd-dur') { D[id.slice(2)] = +t.value; show(); }
   else if (id === 'u-role') { D.u.role = t.value; D.list = []; show(); }
   else if (id === 's-type' || id === 's-start') { D.f[id.slice(2)] = id === 's-type' ? +t.value : t.value; $('#s-sum').innerHTML = sellSum(); }

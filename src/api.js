@@ -364,11 +364,16 @@ function readOwn(q) {
   return p;
 }
 /** Dati di chi si registra: ai suoi si aggiunge l'email, che è il nome utente. */
+/** Sport che interessano a un giocatore, senza doppioni e sempre nello stesso ordine. Nessuno = tutti. */
+function readLikes(v) {
+  if (!Array.isArray(v) || v.some(k => !Object.hasOwn(R.SPORTS, k))) throw bad('Sport non valido.');
+  return Object.keys(R.SPORTS).filter(k => v.includes(k));
+}
 function readSignup(q) {
   text(q.email, 80, 'Scrivi l’email.');
   const p = readOwn(q), login = p.email.toLowerCase();
   if (!LOGIN.test(login)) throw bad('Questo indirizzo email non si può usare come nome utente: scrivine un altro.');
-  return { p, login, pass: password(q.password) };
+  return { p, login, pass: password(q.password), likes: readLikes(q.sports ?? []) };
 }
 /** L'accesso con questa email: null se non c'è. Chi non ha ancora prenotato si può registrare di nuovo, per esempio se ha sbagliato i dati: la segreteria non lo vede e non può aiutarlo. */
 async function sameLogin(db, login) {
@@ -479,7 +484,7 @@ export async function sendCode(pool, mail, q, limit) {
 }
 /** Secondo passo: con il codice giusto nasce l'accesso, con i dati solo in TheClub. Se il circolo ha già la sua scheda si collega subito, per trovare tariffa e credito; i dati nuovi però aspettano la prima prenotazione. */
 export async function register(pool, q) {
-  const { p, login, pass: plain } = readSignup(q);
+  const { p, login, pass: plain, likes } = readSignup(q);
   await checkCode(pool, 'registrazione', login, q.code);
   const pass = await A.hash(plain);
   return tx(pool, async c => {
@@ -488,9 +493,9 @@ export async function register(pool, q) {
     await lockMail(c, login);
     const again = await sameLogin(c, login), { x } = await findCard(c, p);
     if (again) await c.query('DELETE FROM sessions WHERE user_id = $1', [again.id]);
-    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, profile, data, pass, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,$5,$6,false)
-      ON CONFLICT (login) DO UPDATE SET name = excluded.name, phone = excluded.phone, person_id = excluded.person_id, profile = excluded.profile, data = excluded.data, pass = excluded.pass, must_change = false, active = true WHERE users.id = ${again?.id ?? 0} RETURNING *`,
-      [login, `${p.name} ${p.surname}`.slice(0, 60), x ? x.phone : p.phone, x?.id ?? null, p, pass])).rows[0];
+    const u = (await c.query(`INSERT INTO users (login, name, phone, role, person_id, profile, data, pass, sports, must_change) VALUES ($1,$2,$3,'giocatore',$4,$5,$5,$6,$7,false)
+      ON CONFLICT (login) DO UPDATE SET name = excluded.name, phone = excluded.phone, person_id = excluded.person_id, profile = excluded.profile, data = excluded.data, pass = excluded.pass, sports = excluded.sports, must_change = false, active = true WHERE users.id = ${again?.id ?? 0} RETURNING *`,
+      [login, `${p.name} ${p.surname}`.slice(0, 60), x ? x.phone : p.phone, x?.id ?? null, p, pass, likes])).rows[0];
     if (!u) throw new Fail(409, 'C’è già un accesso con questa email.');
     await c.query('DELETE FROM email_codes WHERE email = $1', [login]);
     if (x) await logPerson(c, u, 'persona già in anagrafica, registrata da sola', x.id);
@@ -1702,14 +1707,14 @@ export const routes = {
   // --- giocatore: degli altri vede solo gli orari occupati ---
   'GET /api/play': [['giocatore'], async ({ pool, me, q }) => {
     // Anche i dati di chi legge: senza una scheda, cambiarli non lascia traccia nel registro del circolo.
-    const t = R.today(), v = t + await version(pool) + createHash('sha256').update(`${me.who} ${me.fresh} ${me.person_id}`).digest('hex').slice(0, 8);
+    const t = R.today(), v = t + await version(pool) + createHash('sha256').update(`${me.who} ${me.fresh} ${me.person_id} ${me.sports}`).digest('hex').slice(0, 8);
     if (q.v === v) return { same: true };
     const cfg = await config(pool), cards = await cardsOf(pool, me.person_id);
     const r = await pool.query(`SELECT ${COLS} FROM bookings WHERE date >= $1 AND (user_id = $3 OR date <= $2) AND st <> 'annullata' ORDER BY date, start_min`, [t, R.add(t, cfg.adv), me.id]);
     const { doc, ...pub } = cfg; // il registratore riguarda solo la segreteria
     // Il conto crediti compare ai soci che l'hanno usato almeno una volta, e a chi non è più socio finché gli resta del credito.
     const sum = (await pool.query('SELECT sum(amount) AS n FROM credit_moves WHERE person_id = $1', [me.person_id])).rows[0].n, purse = sum || R.catOn(cards, t) === 'socio' ? sum : null;
-    return { v, cfg: pub, mycards: cards, who: me.who, share: me.fresh, need: !me.fresh && !me.person_id, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
+    return { v, cfg: pub, mycards: cards, likes: me.sports, who: me.who, share: me.fresh, need: !me.fresh && !me.person_id, purse, b: r.rows.filter(b => R.live(b) || b.by === me.id).map(b => b.by === me.id ? { ...b, mine: true }
       : { id: 'x' + b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, st: 'ok' }) };
   }],
   // I propri dati. Il giocatore cambia solo telefono e indirizzo: nome, nascita ed email dicono chi è, e li corregge la segreteria.
@@ -1731,6 +1736,12 @@ export const routes = {
     if (data) { for (const k of ['phone', 'address', 'cap', 'city', 'prov']) data[k] = row[k]; data.search = CF.searchText(data); await c.query('UPDATE users SET data = $2 WHERE id = $1', [me.id, data]); }
     return { me: mine(row) };
   })],
+  // Gli sport da mostrargli. È una sua preferenza di TheClub: vale in ogni circolo e il circolo non la vede. Non limita ciò che può prenotare.
+  'POST /api/play/sports': [['giocatore'], async ({ pool, me, q }) => {
+    const likes = readLikes(q.sports);
+    await pool.query('UPDATE users SET sports = $2 WHERE id = $1', [me.id, likes]);
+    return { likes };
+  }],
   // I movimenti del proprio conto crediti. La descrizione di una rettifica è un appunto del gestore: il giocatore non la riceve.
   'GET /api/play/credit': [['giocatore'], async ({ pool, me }) => {
     const r = (await pool.query(`${MOVES}\n      WHERE k.person = $1 ORDER BY k.id DESC LIMIT 200`, [me.person_id])).rows;
