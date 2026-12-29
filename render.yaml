@@ -11,6 +11,9 @@ services:
     startCommand: npm start
     healthCheckPath: /healthz
     autoDeployTrigger: checksPass
+    # Render aggiunge da solo www.theclub.center, che porta qui. I record DNS stanno su Hostinger.
+    domains:
+      - theclub.center
     envVars:
       - key: NODE_VERSION
         value: '22'
