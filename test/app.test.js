@@ -533,6 +533,50 @@ test('aggiornamento: gli orari del weekend partono uguali a quelli già in uso',
   await pool.query('UPDATE config SET data = $1', [data]);
 });
 
+test('tappabuchi: il giocatore non lascia 30 minuti vuoti, se il circolo lo ha attivato', async () => {
+  const d = R.add(R.today(), 12), set = (value, who = boss) => who('/api/config', { key: 'fill', value });
+  const clean = () => pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1", [d]);
+  const play = (court, sport, start, dur, who = marco) => who('/api/play', { court, sport, date: d, start, dur, np: R.SPORTS[sport].pl[0] });
+  const put = (court, sport, start, dur) => desk('/api/bookings', form({ dates: [d], court, sport, start, dur, np: R.SPORTS[sport].pl[0] }));
+  const yes = async (...a) => { const r = await play(...a); assert.equal(r.status, 200, `${a} ${r.error}`); }, no = async (...a) => { const r = await play(...a); assert.equal(r.status, 409, `${a}`); return r.error; };
+  await clean();
+  // Parte spento, e lo cambia solo il gestore.
+  assert.equal(R.defaultConfig().fill, false); assert.equal((await marco('/api/play')).cfg.fill, false);
+  await yes('p1', 'padel', 510, 90);
+  for (const w of [desk, marco]) assert.equal((await set(true, w)).status, 403);
+  assert.equal((await set('si')).status, 400); assert.equal((await set(true)).cfg.fill, true);
+
+  // Tennis, che si può allungare: prima e dopo una prenotazione, su quel campo soltanto.
+  assert.equal((await put('t1', 'tennis', 720, 60)).status, 200);
+  assert.match(await no('t1', 'tennis', 630, 60), /30 minuti vuoti dopo la tua prenotazione/); assert.match(await no('t1', 'tennis', 810, 60), /vuoti prima della tua/);
+  await yes('t2', 'tennis', 630, 60); await yes('t1', 'tennis', 630, 90); await yes('t1', 'tennis', 840, 60);
+  // Un'ora vuota va bene; mezz'ora verso l'apertura o la chiusura no.
+  assert.match(await no('t1', 'tennis', 510, 90), /vuoti prima e dopo la tua/); await no('t2', 'tennis', 1290, 60); await yes('t2', 'tennis', 1320, 60);
+  // La segreteria può; una prenotazione disdetta non conta.
+  assert.equal((await put('p2', 'padel', 510, 90)).status, 200);
+  await no('p2', 'padel', 630, 90); await pool.query("UPDATE bookings SET st = 'annullata' WHERE date = $1 AND court = 'p2'", [d]); await yes('p2', 'padel', 630, 90);
+  // Due ore tra due prenotazioni, padel da 90 minuti: il buco è inevitabile e si prenota lo stesso.
+  assert.equal((await put('p3', 'padel', 600, 90)).status, 200); assert.equal((await put('p3', 'padel', 810, 90)).status, 200);
+  await yes('p3', 'padel', 690, 90);
+  // Due giocatori nello stesso istante, con mezz'ora in mezzo: ne passa uno.
+  const both = await Promise.all([play('s1', 'squash', 600, 60), play('s1', 'squash', 690, 60, anna)]); assert.deepEqual(both.map(r => r.status).sort(), [200, 409]);
+  // Un turno fisso si prenota sempre; una chiusura di alcune ore conta come la chiusura.
+  const { cfg } = await boss('/api/config', { key: 'slots', value: { sport: 'tennis', days: [R.day(d).getUTCDay()], turns: [[1230, 1290]] } });
+  await yes('t2', 'tennis', 1230, 60);
+  await boss('/api/config', { key: 'slots-del', value: cfg.slots.at(-1).id });
+  const shut = { ...cfg, slots: [], closed: [{ id: 1, from: d, to: d, start: 900, end: 960 }] }, q = { court: 'p1', sport: 'padel', date: d, dur: 90 };
+  assert.ok(R.gapProblem(shut, [], { ...q, start: 780 })); assert.equal(R.gapProblem(shut, [], { ...q, start: 810 }), ''); assert.ok(R.gapProblem(shut, [], { ...q, start: 990 }));
+  // La mezz'ora già cominciata non la prenoterebbe comunque nessuno.
+  const late = R.instant(d, 490), early = R.instant(d, 470); assert.equal(R.gapProblem(shut, [], { ...q, start: 510 }, late), ''); assert.ok(R.gapProblem(shut, [], { ...q, start: 510 }, early));
+  // Se su quel campo si gioca anche mezz'ora, non è un buco.
+  const half = structuredClone(shut); half.sp.padel.dur = 30; assert.equal(R.gapProblem(half, [], { ...q, start: 780 }), '');
+
+  // Un circolo che c'era già parte con la regola spenta; chi l'ha accesa la tiene.
+  const again = async () => { await pool.query('DELETE FROM schema_version WHERE v >= 40'); await migrate(pool); return (await marco('/api/play')).cfg.fill; };
+  assert.equal(await again(), true); await pool.query("UPDATE config SET data = data - 'fill'"); assert.equal(await again(), false);
+  await clean();
+});
+
 test('turni fissi: vincolano i giocatori, non la segreteria', async () => {
   const d = R.add(R.today(), 12), w = R.day(d).getUTCDay(), all = [0, 1, 2, 3, 4, 5, 6], cfgOf = async () => (await boss(`/api/state?from=${d}&to=${d}`)).cfg;
   const save = (value, who = boss) => who('/api/config', { key: 'slots', value }), padel = { sport: 'padel', days: all, turns: [[1290, 1380], [1110, 1200], [1200, 1290]] };

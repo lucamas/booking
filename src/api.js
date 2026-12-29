@@ -1759,6 +1759,12 @@ export const routes = {
     if (!R.playerDurations(cfg, f.sport, f.date, f.start).includes(f.dur)) throw bad('Durata non disponibile.');
     const np = readNp(q, f.sport);
     if (await findClash(c, f)) throw new Fail(409, 'Qualcuno ha appena prenotato questo campo. Scegline un altro.');
+    if (cfg.fill) {
+      // Due giocatori insieme sullo stesso campo: il secondo aspetta e vede la prenotazione del primo.
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`campo ${f.court} ${f.date}`]);
+      const near = (await c.query(`SELECT ${COLS} FROM bookings WHERE court = $1 AND date = $2 AND st IN ('ok','assente')`, [f.court, f.date])).rows, gap = R.gapProblem(cfg, near, f);
+      if (gap) throw new Fail(409, gap);
+    }
     // Con la scheda collegata la prenotazione è di quella persona, come quelle fatte in segreteria.
     const card = await joinClub(c, me, q.share, q.mine), who = await booker(c, { type: 'gioco', person: card }), name = who ? fullName(who) : me.name;
     f.cat = R.catOn(await cardsOf(c, card), f.date);

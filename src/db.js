@@ -464,6 +464,9 @@ CREATE INDEX audit_shared ON audit (user_id) WHERE action IN ('persona registrat
 `, `
 -- Sport che interessano al giocatore, uguali in ogni circolo. Vuoto: non ha scelto, e li vede tutti.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS sports text[] NOT NULL DEFAULT '{}';
+`, `
+-- Tappabuchi: spento finché il circolo non lo attiva.
+UPDATE config SET data = '{"fill":false}' || data;
 `];
 
 /** Le schede inserite prima della regola sulla forma dei dati (cf.js) si sistemano tutte insieme, con le prenotazioni da oggi in poi. */
