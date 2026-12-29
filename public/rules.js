@@ -62,6 +62,11 @@ export const court = (cfg, id) => cfg.courts.find(c => c.id === id);
 export const courtName = (cfg, id) => court(cfg, id)?.n ?? '';
 /** Sport che si possono praticare nel circolo, nell'ordine di SPORTS. */
 export const sportsOf = cfg => Object.keys(SPORTS).filter(k => courts(cfg).some(c => c.sp.includes(k)));
+/** Sport del circolo da mostrare a un giocatore: quelli che gli interessano (likes), o tutti se non ha scelto o se qui non ce n'è nessuno. */
+export function sportsFor(cfg, likes) {
+  const all = sportsOf(cfg), his = all.filter(k => likes.includes(k));
+  return his.length ? his : all;
+}
 /** Nome ripulito di un campo, oppure { error }. Due campi in uso non possono avere lo stesso. */
 function readCourtName(cfg, v, id) {
   const n = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';

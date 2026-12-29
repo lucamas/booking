@@ -1928,6 +1928,27 @@ test('conto crediti del giocatore: vede solo il suo saldo e i suoi movimenti, se
   await pool.query("DELETE FROM credit_moves WHERE kind = 'rettifica'");
 });
 
+test('sport che interessano: si scelgono nella registrazione o dopo, e vale solo per ciò che si vede', async (t) => {
+  await apart(t);
+  const c = client(), { places: [place] } = await c('/api/register/places', { q: 'bergamo' });
+  const f = { surname: 'Sportiva', name: 'Pia', sex: 'F', birth: '1991-04-05', place, address: 'Via Roma 1', cap: '24100', city: 'Bergamo', prov: 'BG', phone: '347 5550001', email: 'pia@example.com', password: 'password-pia-1' };
+  for (const sports of [['golf'], 'padel', ['toString']]) assert.equal((await c('/api/register/code', { ...f, sports })).status, 400);
+  assert.equal((await signUp(c, { ...f, sports: ['padel', 'tennis', 'padel'] })).status, 200);
+  const { likes, v } = await c('/api/play'); assert.deepEqual(likes, ['tennis', 'padel']);
+  assert.equal((await c('/api/play?v=' + v)).same, true);
+  assert.equal((await c('/api/play/sports', { sports: ['golf'] })).status, 400); assert.equal((await c('/api/play/sports', {})).status, 400);
+  assert.deepEqual((await c('/api/play/sports', { sports: ['padel'] })).likes, ['padel']);
+  assert.deepEqual((await c('/api/play?v=' + v)).likes, ['padel'], 'la pagina già aperta altrove si aggiorna');
+  const { b, status } = await plays(c, 900); assert.equal(status, 200, 'può comunque prenotare un altro sport');
+  assert.ok(!JSON.stringify([await desk('/api/users'), await desk('/api/people/' + b.person)]).includes('"sports"'), 'il circolo non la vede');
+  assert.deepEqual((await c('/api/play/sports', { sports: [] })).likes, []);
+  assert.equal((await desk('/api/play/sports', { sports: [] })).status, 403);
+  // Chi non ha scelto li vede tutti, e anche dove non c'è nessuno dei suoi. Un campo con due sport resta per chi ne vuole uno solo.
+  const cfg = { courts: [{ id: 'a', n: 'A', sp: ['tennis', 'calcio'] }, { id: 'b', n: 'B', sp: ['padel'] }] };
+  assert.deepEqual([[], ['squash'], ['tennis'], ['padel', 'squash']].map(x => R.sportsFor(cfg, x)), [['tennis', 'padel', 'calcio'], ['tennis', 'padel', 'calcio'], ['tennis'], ['padel']]);
+  await pool.query("UPDATE bookings SET st = 'annullata' WHERE id = $1", [b.id]);
+});
+
 test('i miei dati: il giocatore cambia telefono e indirizzo della sua scheda, e nient’altro', async () => {
   const { person: p } = await desk('/api/people', { surname: 'Profilo', name: 'Lea', sex: 'F', birth: '1992-02-03', phone: '333 1110000', email: 'lea.profilo@example.com' });
   const r = await desk('/api/users', { login: 'lea.profilo', name: 'Lea', role: 'giocatore', person: p.id }), lea = await enter('lea.profilo', r.temp, 'password-lea-1');
@@ -2126,8 +2147,7 @@ test('sezione di TheClub: accesso, abbonamento, dati del circolo e persone regis
   // Aggiornamento: a chi si era registrato la copia si rifà dalla scheda, non a chi ha un accesso creato dalla segreteria.
   const { person: solo } = await ok(desk, '/api/people', { surname: 'Creato', name: 'Dalcircolo', phone: '3331234567' });
   const { user: his } = await ok(desk, '/api/users', { login: 'creato@example.com', name: 'Dalcircolo Creato', role: 'giocatore', person: solo.id });
-  const v = (await pool.query('SELECT max(v) AS v FROM schema_version')).rows[0].v;
-  await pool.query('UPDATE users SET data = NULL'); await pool.query('DELETE FROM schema_version WHERE v = $1', [v]); await migrate(pool);
+  await pool.query('UPDATE users SET data = NULL'); await pool.query('DELETE FROM schema_version WHERE v >= 38'); await migrate(pool);
   const copy = async uid => (await pool.query('SELECT data FROM users WHERE id = $1', [uid])).rows[0].data;
   assert.equal((await copy(p.id)).address, 'Via Nuova 2'); assert.equal((await copy(p.id)).birth, '1988-04-12'); assert.equal(await copy(his.id), null);
   // Il personale non è tra le persone registrate.
