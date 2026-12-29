@@ -46,6 +46,10 @@ L'app sta su Render e il database su Neon, entrambi a Francoforte.
 
 Per la sezione di TheClub aggiungi a mano su Render, in **Environment**, `THECLUB_LOGIN` e `THECLUB_PASSWORD`: a servizio già creato il Blueprint non le chiede.
 
+Il dominio `theclub.center` è scritto in `render.yaml`; Render aggiunge da solo `www`, che porta all'indirizzo principale, e il certificato.
+Nella zona DNS del dominio servono due record: `A` per `@` verso `216.24.57.1` e `CNAME` per `www` verso `booking-sviluppo.onrender.com`,
+senza altri record A, AAAA, ALIAS o CNAME su questi due nomi.
+
 Ogni modifica unita a `main` va online quando i test passano.
 
 Limiti: l'app si ferma dopo 15 minuti senza visite e impiega circa un minuto a ripartire; il database ha 1 GB,
