@@ -1772,6 +1772,8 @@ test('registrazione: senza il codice arrivato per email non si crea nulla', asyn
   const first = last(), { from, subject, text, html } = mails.at(-1), club = (await pool.query(`SELECT data->>'name' AS name FROM config`)).rows[0].name;
   assert.equal(from, 'TheClub'); assert.match(subject, /TheClub/); assert.ok(club && ![from, subject, text, html].some(x => x.includes(club)));
   assert.ok(mails.at(-1).text.includes(first)); assert.ok(mails.at(-1).html.includes(`>${first}<`));
+  // Il logo dell'email è su theclub.center: il file deve esserci, e uscire come PNG.
+  const logo = await fetch(base + new URL(html.match(/<img src="([^"]+)"/)[1]).pathname); assert.equal(logo.status, 200); assert.equal(logo.headers.get('content-type'), 'image/png');
   assert.ok(codeMail({ name: '<img src=x>', code: '123456', minutes: 15 }).html.includes('Ciao &#60;img src=x&#62;,')); // il nome lo scrive chiunque
   // Il codice vale solo per l'indirizzo a cui è arrivato.
   assert.equal((await c('/api/register', { ...f, email: 'altrui@example.com', code: first })).status, 409);

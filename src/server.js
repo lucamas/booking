@@ -11,7 +11,7 @@ import { PHOTO_MAX } from '../public/rules.js';
 
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const PUB = new URL('../public/', import.meta.url);
-const MIME = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' };
+const MIME = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml', png: 'image/png' };
 const files = new Map();
 for (const dir of ['', 'fonts/']) for (const f of readdirSync(new URL(dir, PUB))) {
   const type = MIME[f.split('.').pop()];

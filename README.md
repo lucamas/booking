@@ -79,7 +79,7 @@ TEST_DATABASE_URL=postgres://localhost/booking_test npm test
 - `src/luoghi.json`: comuni, anche soppressi, e Stati esteri con il loro codice. Si aggiorna con `tools/luoghi.mjs`, di solito una volta l'anno.
   Dati da [python-codicefiscale](https://github.com/fabiocaccamo/python-codicefiscale), licenza MIT, copyright Fabio Caccamo.
 - `src/api.js`: le operazioni, con i permessi di ogni ruolo.
-- `src/mail.js`: invio delle email con l'API di Brevo, perché Render gratuito blocca le porte SMTP.
+- `src/mail.js`: invio delle email con l'API di Brevo, perché Render gratuito blocca le porte SMTP. L'email con il codice ha i colori e il logo dell'accesso; il logo è `public/logo-email.png`, preso da `theclub.center`: se cambia `logo.svg` o il dominio, va aggiornato anche lì.
 - `src/pdf.js`: base dei documenti in PDF, fatti con `pdfkit` e con i caratteri in `src/fonts`: intestazione con dati e logo dell'azienda dei soci.
 - `src/member-form.js`: il modulo di tesseramento da firmare, dal messaggio dopo la vendita o dall'elenco Tessere. Riporta la scheda della persona com'è adesso (ciò che manca resta una riga da scrivere a penna) e la tessera venduta. I testi di ammissione e privacy sono lì, uguali per tutti.
 - `src/receipt.js`: la ricevuta in PDF dell'iscrizione a un corso. Non si conserva: ogni volta riporta i pagamenti di quel momento, con i dati, il logo e il testo in fondo dell'azienda dei soci.
