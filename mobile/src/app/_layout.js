@@ -31,7 +31,7 @@ function Screens({ fonts }) {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="conferma" />
       <Stack.Screen name="fatto" options={{ gestureEnabled: false, animation: 'fade' }} />
-      <Stack.Screen name="movimenti" /><Stack.Screen name="sport" /><Stack.Screen name="dati" /><Stack.Screen name="password" />
+      <Stack.Screen name="invito" /><Stack.Screen name="movimenti" /><Stack.Screen name="sport" /><Stack.Screen name="dati" /><Stack.Screen name="password" />
     </Stack.Protected>
     <Stack.Protected guard={inside}><Stack.Screen name="circoli" /></Stack.Protected>
   </Stack>;

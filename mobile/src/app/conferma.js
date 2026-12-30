@@ -22,7 +22,7 @@ export default function Conferma() {
   const dur = lens.includes(len) ? len : lens[0], { cs } = can(dur), court = cs.some(c => c.id === where) ? where : cs[0].id, { pl, dbl, n } = R.SPORTS[sport], np = size ?? pl[0], cat = R.catOn(S.mycards, date), price = R.price(k, court, sport, cat, t, dur, np);
   const send = async mine => {
     setBusy(true); setErr('');
-    try { const b = await book({ court, sport, date, start: t, dur, np, mine }); router.replace({ pathname: '/fatto', params: { court: b.court, date: b.date, start: b.start, dur: b.dur, price: b.price } }); }
+    try { const b = await book({ court, sport, date, start: t, dur, np, mine }); router.replace({ pathname: '/fatto', params: { id: b.id, court: b.court, date: b.date, start: b.start, dur: b.dur, price: b.price } }); }
     catch (e) { setBusy(false); if (e.ask) return setAsk(e.message); setAsk(''); setErr(e.message); if (e.status === 409) load().catch(() => {}); }
   };
   if (ask) return <><Bar back="Orari" /><View style={st.page}><T h s={26} w={700}>Hai già una scheda?</T><T s={17}>{ask}</T><Note>Se è la tua, sarà aggiornata con i dati della tua registrazione e la prenotazione sarà confermata.</Note><Btn label="Sì, sono io" busy={busy} onPress={() => send(true)} /><Btn kind="line" label="No, è un’altra persona" disabled={busy} onPress={() => send(false)} /></View></>;

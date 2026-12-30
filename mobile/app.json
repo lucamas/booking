@@ -52,7 +52,8 @@
           "image": "./assets/splash.png",
           "imageWidth": 220
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "updates": {
       "url": "https://u.expo.dev/aa5445ac-8b8f-4e99-bcc1-be0488296e9d"

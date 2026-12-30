@@ -13,5 +13,5 @@ export default function Fatto() {
     <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: C.ball, alignItems: 'center', justifyContent: 'center' }}><Icon n="check" s={38} c="#000" w={2.6} /></View>
     <T h s={40} w={700} c="#fff">Campo prenotato</T>
     <View><T s={20} w={700} c="#fff">{R.courtName(S.cfg, p.court)}</T><T s={20} c="#fff">{longDay(p.date)}, {span({ start: +p.start, dur: +p.dur })}</T><T s={20} c="#fff">{S.cfg.name}, {eur(+p.price)} da pagare al circolo</T></View>
-    <View style={{ gap: 10, marginTop: 10 }}><Btn kind="ball" label="Vedi le mie prenotazioni" onPress={() => router.dismissTo('/prenotazioni')} /><Btn kind="bare" label="Torna agli orari" onPress={() => router.dismissTo('/')} /></View></View>;
+    <View style={{ gap: 10, marginTop: 10 }}><Btn kind="ball" label="Invita alla partita" onPress={() => router.push({ pathname: '/invito', params: { id: p.id } })} /><Btn kind="line" label="Vedi le mie prenotazioni" onPress={() => router.dismissTo('/prenotazioni')} /><Btn kind="bare" label="Torna agli orari" onPress={() => router.dismissTo('/')} /></View></View>;
 }
