@@ -55,6 +55,10 @@ export function DataProvider({ children }) {
     pickClub() { store.set('club', '1').catch(() => {}); setClub(true); },
     async book(q) { const { b } = await post('/api/play', { ...q, share: S.share }); setS(s => ({ ...s, b: [...s.b, b] })); load().catch(() => {}); return b; },
     async cancel(id) { try { await post(`/api/play/${id}/cancel`); } finally { await load().catch(() => {}); } },
+    async saveMe(p) {
+      await post('/api/play/me', p);
+      setUser((await get('/api/me')).user); v.current = ''; await load().catch(() => {}); // nome e avviso nella conferma cambiano subito
+    },
     async setLikes(sports) { const { likes } = await post('/api/play/sports', { sports }); setS(s => ({ ...s, likes })); },
   }), [user, S, club, error, load, start, out]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
