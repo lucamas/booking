@@ -77,6 +77,7 @@ async function load() {
     if (conf() === 'art') next.articles = (await get('/api/articles')).articles;
     if (U.tab === 'courses' && U.course) Object.assign(next, await get('/api/courses/' + U.course)); // corso e iscritti
     else if (U.tab === 'courses' || conf() === 'courses') Object.assign(next, await get('/api/courses'));
+    if (conf() === 'lic') next.license = (await get('/api/license')).license;
     if (conf() === 'co') next.companies = (await get('/api/companies')).companies;
     if (U.tab === 'cards') { const r = await post('/api/memberships/search', { q: U.card }); next.cards = r.cards; next.cardTotal = r.total; }
     if (U.tab === 'shop') { const r = await post('/api/sales/search', { q: U.sale }); next.sales = r.sales; next.saleTotal = r.total; }
@@ -130,7 +131,8 @@ const CONF = [
     ['shut', 'Chiusure', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4M9.5 13l5 5M14.5 13l-5 5"/>'), () => vShuts()],
     ['slots', 'Turni fissi', ico('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/><path d="M7 13.7h10M7 17.3h10" stroke-width="2.6"/>'), () => vSlots()],
     ['fill', 'Tappabuchi', ico('<path d="M3 4.5h18M3 19.5h18"/><rect x="3" y="8" width="5.5" height="8" rx="1"/><rect x="15.5" y="8" width="5.5" height="8" rx="1"/><path d="M12 9.5v5M9.8 12h4.4"/>'), () => vFill()],
-    ['co', 'Aziende', ico('<path d="M4.5 21V4.5A1.5 1.5 0 0 1 6 3h7a1.5 1.5 0 0 1 1.5 1.5V21M14.5 9.5H18a1.5 1.5 0 0 1 1.5 1.5v10M2.5 21h19M8 7.5h3M8 12h3M8 16.5h3"/>'), () => vCompanies()]],
+    ['co', 'Aziende', ico('<path d="M4.5 21V4.5A1.5 1.5 0 0 1 6 3h7a1.5 1.5 0 0 1 1.5 1.5V21M14.5 9.5H18a1.5 1.5 0 0 1 1.5 1.5v10M2.5 21h19M8 7.5h3M8 12h3M8 16.5h3"/>'), () => vCompanies()],
+    ['lic', 'Licenza', ico('<circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 21.5l5-2.8 5 2.8-1.5-7.5M9.6 9.1l1.7 1.7 3.1-3.3"/>'), () => vLicense()]],
   ['Lezioni e corsi',
     ['coach', 'Maestri', ico('<circle cx="12" cy="7.5" r="4"/><path d="M4.5 21c0-4.2 3.3-6.8 7.5-6.8s7.5 2.6 7.5 6.8M12 14.2v3.3"/>'), () => vCoaches()],
     ['les', 'Tariffe lezioni', ico('<path d="M12.6 3H20a1 1 0 0 1 1 1v7.4L11.9 20.5a1.6 1.6 0 0 1-2.3 0l-6.1-6.1a1.6 1.6 0 0 1 0-2.3z"/><circle cx="16.6" cy="7.4" r="1.2"/>'), () => vLessonSet()],
@@ -149,7 +151,7 @@ function vConf() {
   const [, title, , view] = mine.flatMap(g => g[1]).find(x => x[0] === k);
   const item = ([v, l, i]) => { const todo = v === 'set' && !S.cfg.checked; return `<button id="sec-${v}" data-a="conf" data-v="${v}"${k === v ? ' aria-current="page"' : ''}>${i}<span>${l}${todo ? ' <small>Da controllare</small>' : ''}</span></button>`; };
   return `<div class="conf${U.menu ? ' menu' : ''}"><nav class="side" aria-label="Sezioni della configurazione"><h2>Configurazione</h2>${mine.map(([t, xs]) => `<div class="grp"${t ? ` role="group" aria-label="${t}"` : ''}>${t ? `<p>${t}</p>` : ''}${xs.map(item).join('')}</div>`).join('')}</nav>
- <div class="sec"><button class="link up-to" id="conf-back" data-a="conf-menu">‹ Configurazione</button>${['set', 'names', 'fill', 'co', 'les', 'credit', 'doc'].includes(k) ? `<div class="bar"><h2>${title}</h2></div>` : ''}${view()}</div></div>`;
+ <div class="sec"><button class="link up-to" id="conf-back" data-a="conf-menu">‹ Configurazione</button>${['set', 'names', 'fill', 'co', 'lic', 'les', 'credit', 'doc'].includes(k) ? `<div class="bar"><h2>${title}</h2></div>` : ''}${view()}</div></div>`;
 }
 const dateBar = x => `<div class="bar"><h2>${longD(U.date)}</h2><button data-a="go" data-v="-1" aria-label="Giorno precedente">‹</button><button data-a="go" data-v="0">Oggi</button><button data-a="go" data-v="1" aria-label="Giorno successivo">›</button><input type="date" id="cdate" value="${U.date}" aria-label="Vai al giorno"><div class="end">${x}</div></div>`;
 /** Sport mostrato toccando il nome di un campo: per i campi doppi il secondo, perché il primo si sceglie già dagli altri campi. */
@@ -267,6 +269,14 @@ function vNames() {
  <div class="bar" style="margin:26px 0 4px"><h3>Campi</h3></div><p class="mut">I campi e i loro sport li imposta TheClub${us() ? ', dalla scheda del circolo' : ': per aggiungerne o toglierne uno contattaci'}. Superficie e copertura descrivono il campo ai giocatori: ciò che resta da indicare non si mostra. Dove le luci sono comprese il prezzo non aumenta con il buio e il giocatore lo legge accanto alla tariffa; dove sono a parte si aggiunge, dalle ${hm(C.luci)}, il costo scritto in Orari e tariffe.</p>
  <datalist id="floors">${R.FLOORS.map(f => `<option value="${f}">`).join('')}</datalist>
  <div class="courts">${courts().map(c => { const p = `about.${c.id}.`, d = R.about(C, c.id); return `<div class="nm" role="group" aria-label="${esc(c.n)}">${pic(c.sp)}<div>${x('courts.' + c.id, sportNames(c.sp).join(' e '), c.n)}${x(p + 'fondo', 'Superficie', d.fondo).replace('<input', '<input list="floors" placeholder="Da indicare"')}${sel(p + 'cop', 'Copertura', d.cop, [['si', 'Coperto'], ['no', 'Scoperto']])}${sel(p + 'luci', 'Luci in tariffa', d.luci, [['si', 'Comprese'], ['no', 'A parte']])}</div></div>`; }).join('')}</div>`;
+}
+/** La licenza di TheClub, in sola lettura anche per il gestore. Qui andranno anche i pacchetti abilitati e non. */
+function vLicense() {
+  const l = S.license, [k, state] = R.subState(l), left = k === 'quasi' ? Math.round((Date.parse(l.end) - Date.parse(today())) / 864e5) : 0, day = d => d ? itD(d) : '<span class="mut">Da impostare</span>';
+  const note = { quasi: left ? `${left === 1 ? 'Manca 1 giorno' : `Mancano ${left} giorni`} alla scadenza.` : 'La licenza scade oggi.', scaduto: 'La licenza è scaduta.' }[k];
+  return `<p class="mut">La licenza con cui il circolo usa TheClub.</p>
+ <section class="card" aria-label="Licenza"><dl class="facts"><div><dt>Stato</dt><dd><span class="tag ${k}">${state}</span></dd></div><div><dt>Attivazione</dt><dd>${day(l.start)}</dd></div><div><dt>Scadenza</dt><dd>${day(l.end)}</dd></div></dl>${note ? `<p style="margin-top:12px"><b>${note}</b></p>` : ''}</section>
+ <p class="mut small" style="margin-top:12px">${l.end ? 'La scadenza è l’ultimo giorno compreso. ' : ''}Le date le imposta TheClub${us() ? ', dalla scheda del circolo' : ': per cambiarle o rinnovare la licenza contattaci'}.</p>`;
 }
 /** Valori rifiutati: restano nella casella con il motivo, finché non si correggono. */
 let badCo = {};
@@ -1309,8 +1319,8 @@ function put(b) { S.b = S.b.map(x => x.id === b.id ? b : x); show(); draw(); }
 const at = b => `/api/bookings/${b.id}`;
 const goto = async d => { U.date = d; if (S.from <= d && add(d, 6) <= S.to) draw(); await refresh(); };
 const ACT = {
-  async tab(e) { if (D) hide(); U.tab = e.v; U.act = U.course = 0; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'acts', 'courses', 'shop', 'credit', 'docs'].includes(U.tab) || ['bal', 'users', 'cards', 'acts', 'co', 'art', 'courses'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
-  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['bal', 'shut', 'users', 'cards', 'acts', 'co', 'art', 'courses'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
+  async tab(e) { if (D) hide(); U.tab = e.v; U.act = U.course = 0; U.menu = e.v === 'conf'; U.conf = conf() || U.conf; if (['people', 'cards', 'acts', 'courses', 'shop', 'credit', 'docs'].includes(U.tab) || ['bal', 'users', 'cards', 'acts', 'co', 'lic', 'art', 'courses'].includes(conf())) await load(); draw(); if (e.v === 'shop') await ACT.till(); if (e.v === 'credit') openTop(); },
+  async conf(e) { U.conf = e.v; U.menu = false; badCo = {}; if (['bal', 'shut', 'users', 'cards', 'acts', 'co', 'lic', 'art', 'courses'].includes(conf())) await load(); draw(); scrollTo(0, 0); $('#conf-back')?.focus({ preventScroll: true }); },
   'conf-menu'() { U.menu = true; draw(); scrollTo(0, 0); $('#sec-' + conf()).focus({ preventScroll: true }); },
   filter(e) { U.filter = e.v; draw(); const k = $('#cal'); k.scrollLeft = 0; if (e.v === 'tutti') k.focus({ preventScroll: true }); }, range(e) { U.range = +e.v; draw(); }, all() { U.all = !U.all; draw(); },
   go: e => goto(+e.v ? add(U.date, +e.v) : today()),

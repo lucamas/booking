@@ -2151,6 +2151,9 @@ test('sezione di TheClub: accesso, abbonamento, dati del circolo e persone regis
   const { club } = await ok(top, sub, { start: '2027-01-01', end: '2027-12-31' }); assert.deepEqual([club.start, club.end], ['2027-01-01', '2027-12-31']);
   const st = now => R.subState(club, now)[0];
   assert.deepEqual(['2026-12-31', '2027-01-01', '2027-11-30', '2027-12-01', '2027-12-31', '2028-01-01'].map(st), ['prima', 'attivo', 'attivo', 'quasi', 'quasi', 'scaduto']);
+  // Il gestore legge le stesse date in Licenza; segreteria e giocatori no.
+  assert.deepEqual((await ok(boss, '/api/license')).license, { start: '2027-01-01', end: '2027-12-31' });
+  for (const c of [desk, anna]) assert.equal((await c('/api/license')).status, 403);
   assert.equal((await ok(top, sub, { start: '', end: '' })).club.start, null);
   const full = await ok(top, '/api/theclub/clubs/' + id);
   assert.deepEqual(full.companies.map(c => c.id), ['fiscale', 'soci']); assert.ok(full.staff.some(u => u.login === 'capo')); assert.ok(!full.staff.some(u => u.login === 'admin' || 'pass' in u));

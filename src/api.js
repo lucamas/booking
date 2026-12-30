@@ -1196,6 +1196,9 @@ export const routes = {
     return { company };
   })],
 
+  // La licenza del circolo: le stesse date dell'abbonamento, che scrive solo TheClub. Il gestore le legge.
+  'GET /api/license': [['gestore'], async ({ pool }) => ({ license: (await pool.query('SELECT sub_start AS start, sub_end AS "end" FROM clubs ORDER BY id LIMIT 1')).rows[0] })],
+
   // --- TheClub: circoli e persone registrate ---
   'GET /api/theclub/clubs': [SUPER, async ({ pool }) => ({ clubs: (await pool.query(`${CLUB} ORDER BY lower(k.data->>'name'), c.id`)).rows.map(club) })],
   'GET /api/theclub/clubs/:id': [SUPER, async ({ pool, id }) => ({
