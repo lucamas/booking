@@ -1,5 +1,5 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useState } from 'react';
+import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
@@ -61,10 +61,12 @@ export const Err = ({ children, c = C.err }) => children ? <T w={600} c={c} acce
 export const Note = ({ children }) => <View style={{ backgroundColor: C.pan, borderRadius: 14, padding: 14 }}><T>{children}</T></View>;
 
 /** Barra nera in alto; dà lo spazio per l'orologio e la fotocamera del telefono. */
-export function Bar({ title, back, children }) {
+export function Bar({ title, back, onBack, children }) {
   const { top } = useSafeAreaInsets();
+  // onBack = tornare a un passo della stessa pagina: vale anche per il tasto Indietro di Android.
+  useEffect(() => { if (!onBack) return; const s = BackHandler.addEventListener('hardwareBackPress', () => { onBack(); return true; }); return () => s.remove(); }, [onBack]);
   return <View style={[st.bar, { paddingTop: top + 10 }]}>
-    {back != null && <Pressable accessibilityRole="button" accessibilityLabel={'Torna a ' + back} hitSlop={8} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} style={st.back}><Icon n="back" c="#fff" /><T s={18} w={600} c="#fff">{back}</T></Pressable>}
+    {back != null && <Pressable accessibilityRole="button" accessibilityLabel={'Torna a ' + back} hitSlop={8} onPress={() => onBack ? onBack() : router.canGoBack() ? router.back() : router.replace('/')} style={st.back}><Icon n="back" c="#fff" /><T s={18} w={600} c="#fff">{back}</T></Pressable>}
     {title && <T h s={24} w={700} c="#fff" style={{ lineHeight: 44 }}>{title}</T>}{children}</View>;
 }
 /** Scelta tra poche voci: [[valore, scritta]...]. */
@@ -74,6 +76,12 @@ export const Choice = ({ label, items, value, onPick }) => <View style={{ gap: 8
 })}</View></View>;
 export const Row = ({ icon, label, value, onPress, last, c = C.ink }) => <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [st.row, !last && { borderBottomWidth: 1, borderBottomColor: '#e4e6e0' }, pressed && { opacity: 0.6 }]}><Icon n={icon} c={c} /><T s={17} w={500} c={c} style={{ flex: 1 }}>{label}</T>{value ? <T c={C.mut}>{value}</T> : null}<Icon n="go" s={20} c={c} /></Pressable>;
 export const Box = ({ children }) => <View style={st.box}>{children}</View>;
+/** Pagina con un modulo: le caselle scorrono, errore e pulsante restano in vista sopra la tastiera. */
+export function FormPage({ title, children, err, info, busy, label, onSend, foot }) {
+  const { bottom } = useSafeAreaInsets();
+  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={st.page}><T h s={26} w={700}>{title}</T>{children}</ScrollView>
+    <View style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: bottom + 12, gap: 10, borderTopWidth: 1, borderTopColor: C.line }}><Err>{err}</Err>{!!info && <T c={C.mut} accessibilityLiveRegion="polite">{info}</T>}<Btn label={label} busy={busy} onPress={onSend} />{foot}</View></KeyboardAvoidingView>;
+}
 /** Primo caricamento, o motivo per cui non è riuscito. */
 export const Wait = ({ error, retry }) => <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 16 }}>{error ? <><T style={{ textAlign: 'center' }}>{error}</T><Btn small kind="line" label="Riprova" onPress={retry} style={{ alignSelf: 'center' }} /></> : <ActivityIndicator size="large" color="#000" accessibilityLabel="Caricamento" />}</View>;
 

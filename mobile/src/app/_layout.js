@@ -25,7 +25,7 @@ function Screens({ fonts }) {
   if (user === undefined) return <View style={{ flex: 1, backgroundColor: '#fff' }}><Wait error={error} retry={start} /></View>;
   const inside = !!user && !user.must_change;
   return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#fff' } }}>
-    <Stack.Protected guard={!user}><Stack.Screen name="accesso" /></Stack.Protected>
+    <Stack.Protected guard={!user}><Stack.Screen name="accesso" /><Stack.Screen name="recupero" /><Stack.Screen name="registrati" /></Stack.Protected>
     <Stack.Protected guard={!!user && !!user.must_change}><Stack.Screen name="nuova-password" /></Stack.Protected>
     <Stack.Protected guard={inside && club}>
       <Stack.Screen name="(tabs)" />

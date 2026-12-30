@@ -49,7 +49,8 @@ export function DataProvider({ children }) {
 
   const value = useMemo(() => ({
     user, S, club, error, load, start,
-    async login(login, password) { const { user: u } = await post('/api/login', { login, password }); who.current++; v.current = ''; setS(null); setUser(u); },
+    /** Accesso, registrazione o nuova password: ognuno, se riesce, fa entrare. */
+    async enter(path, body) { const { user: u } = await post(path, body); who.current++; v.current = ''; setS(null); setUser(u); },
     async password(current, next) { await post('/api/password', { current, next }); setUser(u => ({ ...u, must_change: false })); },
     async logout() { try { await post('/api/logout'); } catch { /* senza rete si esce lo stesso da questo telefono */ } await forget(); await store.del('club').catch(() => {}); setClub(false); out(); },
     pickClub() { store.set('club', '1').catch(() => {}); setClub(true); },
