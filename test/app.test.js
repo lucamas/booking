@@ -2202,3 +2202,31 @@ test('sezione di TheClub: accesso, abbonamento, dati del circolo e persone regis
   // Il personale non è tra le persone registrate.
   const capo = (await pool.query("SELECT id FROM users WHERE login = 'capo'")).rows[0].id; assert.equal((await top('/api/theclub/people/' + capo)).status, 404);
 });
+
+test('app per telefono: sessione senza cookie, più lunga, e solo per i giocatori', async () => {
+  const app = (path, body, token, extra) => fetch(base + path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { 'x-app': '1', 'x-client': 'app', ...token && { authorization: 'Bearer ' + token }, ...extra } })
+    .then(async r => ({ status: r.status, set: r.headers.get('set-cookie'), ...await r.json() }));
+  const days = async () => +(await pool.query("SELECT max(extract(epoch FROM expires_at - now()) / 86400) AS d FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.login = 'anna'")).rows[0].d;
+  const web = client(); assert.equal((await web('/api/login', { login: 'anna', password: 'password-anna' })).token, undefined, 'il sito non riceve il codice nella risposta');
+  assert.ok(await days() < 15);
+  const r = await app('/api/login', { login: 'anna', password: 'password-anna' });
+  assert.equal(r.status, 200); assert.equal(r.set, null); assert.match(r.token, /^[\w-]{20,}$/); assert.equal(r.user.role, 'giocatore'); assert.ok(await days() > 89);
+  // Ogni apertura fa ripartire i 90 giorni, solo dall'app.
+  await pool.query("UPDATE sessions SET expires_at = now() + interval '3 days' WHERE user_id = $1", [r.user.id]);
+  assert.equal((await web('/api/me')).user.login, 'anna'); assert.ok(await days() < 4);
+  assert.equal((await app('/api/me', null, r.token)).user.login, 'anna'); assert.ok(await days() > 89);
+  assert.equal((await app('/api/play', null, r.token)).status, 200);
+  // Il cookie non vale per l'app, il codice dell'app non vale senza la sua intestazione.
+  assert.equal((await app('/api/play', null, null, { cookie: web.cookie() })).status, 401);
+  assert.equal((await app('/api/play', null, r.token, { 'x-client': 'altro' })).status, 401);
+  assert.equal((await app('/api/play', null, 'inventato')).status, 401);
+  // Gestore e segreteria usano il sito: niente sessione, e quella del sito non passa dall'app.
+  const open = async () => +(await pool.query('SELECT count(*) AS n FROM sessions')).rows[0].n, n = await open();
+  const no = await app('/api/login', { login: 'segreteria', password: 'password-segreteria' });
+  assert.equal(no.status, 403); assert.equal(no.token, undefined); assert.equal(await open(), n);
+  assert.equal((await app('/api/state?from=' + D + '&to=' + D, null, desk.cookie().slice(4))).status, 403);
+  // La nuova password apre un'altra sessione e chiude quella vecchia; uscendo si chiude anche questa.
+  const next = await app('/api/password', { current: 'password-anna', next: 'password-anna-2' }, r.token);
+  assert.equal(next.status, 200); assert.ok(next.token); assert.equal((await app('/api/me', null, r.token)).user, null);
+  assert.equal((await app('/api/logout', {}, next.token)).status, 200); assert.equal((await app('/api/me', null, next.token)).user, null);
+});

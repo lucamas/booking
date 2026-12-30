@@ -875,19 +875,7 @@ function vClubs() {
 }
 /** Dall'elenco al circolo e ritorno: si riparte dall'inizio della pagina. */
 function moved() { hide(); draw(); scrollTo(0, 0); $('#top')?.focus({ preventScroll: true }); }
-/** Ore libere con i campi (cs). Senza una durata vale la più breve che si può prenotare a quell'ora. */
-function freeAt(sport, date, want, C = S.cfg) {
-  const { open, close: shutAt } = R.hours(C, date), o = [];
-  for (let t = open; t < shutAt; t += R.SLOT) {
-    if (R.instant(date, t) <= Date.now()) continue;
-    for (const dur of want ? [want] : R.playerDurations(C, sport, date, t)) {
-      if (t + dur > shutAt || R.inShut(C, { date, start: t, dur })) continue;
-      const cs = courts().filter(c => c.sp.includes(sport) && !clash(S.b, c.id, date, t, t + dur) && !R.gapProblem(C, S.b, { court: c.id, sport, date, start: t, dur }));
-      if (cs.length) { o.push({ t, dur, cs }); break; }
-    }
-  }
-  return o;
-}
+const freeAt = (sport, date, want, C = S.cfg) => R.freeAt(C, S.b, sport, date, want);
 /** Tariffa di chi prenota, con ciò che cambia il prezzo: fascia serale e luci. */
 function playRate({ court, sport, date, t, np }, dur) {
   const C = S.cfg, cat = R.catOn(S.mycards, date), lit = R.light(C, court, sport, t, dur), fee = at => R.fee(C, sport, cat, at, dur, np);

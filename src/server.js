@@ -58,7 +58,20 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
     return { user: publicUser(u), cookie: await A.openSession(pool, u.id) };
   }
 
-  const tokenOf = req => /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
+  // L'app per telefono non usa i cookie: riceve il codice della sessione nella risposta e lo rimanda in Authorization.
+  const isApp = req => req.headers['x-client'] === 'app';
+  const tokenOf = req => (isApp(req) ? /^Bearer ([\w-]+)$/.exec(req.headers.authorization ?? '') : /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? ''))?.[1];
+  /** Dall'app entrano solo i giocatori: chi lavora nel circolo usa il sito. */
+  async function appApi(req, url) {
+    const { cookie, ...out } = await api(req, url);
+    if (!cookie) return out;
+    if (out.user && (out.user.role !== 'giocatore' || out.user.super)) {
+      await A.closeSession(pool, cookie);
+      throw new Fail(403, 'L’app è solo per i giocatori. Gestore e segreteria entrano dal sito.');
+    }
+    await A.keepSession(pool, cookie);
+    return { ...out, token: cookie };
+  }
   async function api(req, url) {
     const token = tokenOf(req);
     // Una pagina di un altro sito non può inviare questa intestazione a nome dell'utente.
@@ -78,6 +91,10 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
     if (at === 'POST /api/register/places') { open(req, 'p:', 1000); return places(q); }
     if (at === 'POST /api/logout') { if (token) await A.closeSession(pool, token); return { cookie: '' }; }
     const me = await A.sessionUser(pool, token);
+    if (me && isApp(req)) {
+      if (me.role !== 'giocatore' || me.super) throw new Fail(403, 'L’app è solo per i giocatori.');
+      if (at === 'GET /api/me') await A.keepSession(pool, token);
+    }
     if (at === 'GET /api/me') return { user: me && publicUser(me) };
     if (!me) throw new Fail(401, 'Accedi per continuare.');
     if (me.must_change && at !== 'POST /api/password') throw new Fail(403, 'Prima scegli una nuova password.');
@@ -100,7 +117,7 @@ export function createApp(pool, { secure = false, trustProxy = false, mail = nul
       const url = new URL(req.url, 'http://x');
       if (url.pathname === '/healthz') return send(200, { ok: true }); // senza database: i controlli continui dell'hosting lo terrebbero sempre acceso
       if (url.pathname.startsWith('/api/')) {
-        const { cookie, ...out } = await api(req, url);
+        const { cookie, ...out } = await (isApp(req) ? appApi : api)(req, url);
         if (out.file) {
           // L'indirizzo contiene la versione: la copia nel browser resta valida finché l'immagine non cambia.
           // Un documento con un nome invece cambia a ogni pagamento: si apre nel browser e non se ne tiene copia.

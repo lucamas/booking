@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "TheClub",
+    "slug": "theclub",
+    "scheme": "theclub",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": { "bundleIdentifier": "center.theclub.app", "supportsTablet": false, "infoPlist": { "CFBundleDevelopmentRegion": "it", "ITSAppUsesNonExemptEncryption": false } },
+    "android": { "package": "center.theclub.app", "adaptiveIcon": { "backgroundColor": "#000000", "foregroundImage": "./assets/android-icon.png" } },
+    "web": { "output": "single", "favicon": "./assets/icon.png" },
+    "extra": { "api": "https://theclub.center" },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      ["expo-splash-screen", { "backgroundColor": "#000000", "image": "./assets/splash.png", "imageWidth": 220 }]
+    ]
+  }
+}
