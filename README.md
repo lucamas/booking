@@ -55,6 +55,23 @@ Ogni modifica unita a `main` va online quando i test passano.
 Limiti: l'app si ferma dopo 15 minuti senza visite e impiega circa un minuto a ripartire; il database ha 1 GB,
 100 ore di calcolo al mese e si può riportare indietro solo di 6 ore. Usarla solo con dati di prova.
 
+## App per iPhone e Android
+
+Sta in `mobile/` ed è solo per i giocatori: gestore e segreteria usano il sito. È fatta con Expo (React Native), un solo programma per i due telefoni.
+Prezzi, orari e ore libere vengono da `public/rules.js`, lo stesso file del sito e del server.
+
+```sh
+cd mobile
+npm ci
+npx expo start
+```
+
+Poi si inquadra il codice con Expo Go, l'app gratuita per le prove. L'app usa `https://theclub.center`; per un altro server si scrive l'indirizzo in `EXPO_PUBLIC_API`,
+per esempio `EXPO_PUBLIC_API=http://192.168.1.10:3000 npx expo start`.
+
+L'app non usa i cookie: con l'intestazione `X-Client: app` il server risponde all'accesso con un codice, che resta nel portachiavi del telefono e vale 90 giorni dall'ultima apertura.
+Registrazione, password dimenticata e modifica dei propri dati per ora aprono il sito.
+
 ## Test
 
 I test svuotano il database indicato, che deve avere "test" nel nome.

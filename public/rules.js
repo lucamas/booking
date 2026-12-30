@@ -290,6 +290,19 @@ export function gapProblem(cfg, bs, { court: id, sport, date, start, dur }, now 
   if (!other) return '';
   return `Così resterebbero 30 minuti vuoti ${after(start + dur) ? (before(start) ? 'prima e ' : '') + 'dopo la' : 'prima della'} tua prenotazione. Scegli un altro orario${cfg.sp[sport].ext ? ', un’altra durata' : ''} o un altro campo.`;
 }
+/** Ore che un giocatore può prenotare quel giorno: [{ t, dur, cs: campi liberi }]. bs = prenotazioni note; senza una durata (want) vale la più breve possibile a quell'ora. */
+export function freeAt(cfg, bs, sport, date, want) {
+  const { open, close } = hours(cfg, date), o = [];
+  for (let t = open; t < close; t += SLOT) {
+    if (instant(date, t) <= Date.now()) continue;
+    for (const dur of want ? [want] : playerDurations(cfg, sport, date, t)) {
+      if (t + dur > close || inShut(cfg, { date, start: t, dur })) continue;
+      const cs = courts(cfg).filter(c => c.sp.includes(sport) && !clash(bs, c.id, date, t, t + dur) && !gapProblem(cfg, bs, { court: c.id, sport, date, start: t, dur }));
+      if (cs.length) { o.push({ t, dur, cs }); break; }
+    }
+  }
+  return o;
+}
 /** Un giorno qualunque con quel giorno della settimana, per leggerne gli orari. */
 const sample = d => add('2026-01-04', d);
 /** Turni di una regola che in alcuni dei suoi giorni non valgono, perché fuori dall'orario di apertura: [{ turn, days }]. */
