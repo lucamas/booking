@@ -70,7 +70,6 @@ Poi si inquadra il codice con Expo Go, l'app gratuita per le prove. L'app usa `h
 per esempio `EXPO_PUBLIC_API=http://192.168.1.10:3000 npx expo start`.
 
 L'app non usa i cookie: con l'intestazione `X-Client: app` il server risponde all'accesso con un codice, che resta nel portachiavi del telefono e vale 90 giorni dall'ultima apertura.
-Registrazione, password dimenticata e modifica dei propri dati per ora aprono il sito.
 
 ## Test
 

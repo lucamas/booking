@@ -3,8 +3,7 @@ import { Platform } from 'react-native';
 import * as Secure from 'expo-secure-store';
 
 // EXPO_PUBLIC_API serve solo per le prove, con un TheClub che gira altrove.
-export const SITE = Constants.expoConfig.extra.api;
-const API = process.env.EXPO_PUBLIC_API ?? SITE;
+const API = process.env.EXPO_PUBLIC_API ?? Constants.expoConfig.extra.api;
 
 // Il codice della sessione sta nel portachiavi del telefono. Nel browser, usato solo per le prove, il portachiavi non c'è.
 const web = Platform.OS === 'web';
